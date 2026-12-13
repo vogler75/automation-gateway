@@ -17,12 +17,14 @@ include('lib-core',
 
 dependencyResolutionManagement {
     repositories {
-        mavenLocal()
-        maven {
-            url = uri('https://repo.maven.apache.org/maven2/')
-        }
+        mavenCentral()
         maven {
             url = uri('https://maven.mangoautomation.net/repository/ias-release/')
+            content {
+                includeGroup('com.infiniteautomation')
+                includeGroup('lohbihler')
+            }
         }
+        mavenLocal()
     }
 }

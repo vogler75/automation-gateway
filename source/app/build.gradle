@@ -12,18 +12,20 @@ dependencies {
     implementation project(':lib-opensearch')
     implementation project(':lib-cassandra')
 
-    implementation "io.vertx:vertx-core:$vertxVersion"
-    implementation "io.vertx:vertx-lang-kotlin:$vertxVersion"
-    implementation "io.vertx:vertx-config-yaml:$vertxVersion"
-    implementation "io.vertx:vertx-service-discovery:$vertxVersion"
+    implementation libs.vertx.core
+    implementation libs.vertx.lang.kotlin
+    implementation libs.vertx.config.yaml
+    implementation libs.vertx.service.discovery
 
-    runtimeOnly 'org.hsqldb:hsqldb:2.7.4'
-    runtimeOnly 'org.postgresql:postgresql:42.7.4'
-    runtimeOnly 'io.crate:crate-jdbc:2.7.0'
-    runtimeOnly 'com.microsoft.sqlserver:mssql-jdbc:12.8.1.jre11'
-    runtimeOnly 'mysql:mysql-connector-java:8.0.33'
-    //runtimeOnly group: 'com.mysql', name: 'mysql-connector-j', version: '9.1.0' // by adding this we are getting an error: ClassNotFoundException: com.google.protobuf.GeneratedMessageV3$ExtendableMessageOrBuilder
-
+    runtimeOnly libs.slf4j.simple
+    runtimeOnly libs.hsqldb
+    runtimeOnly libs.postgresql
+    runtimeOnly libs.crate.jdbc
+    runtimeOnly libs.mssql.jdbc
+    runtimeOnly(libs.mysql.connector.j) {
+        // Protobuf is only used for MySQL X DevAPI and conflicts with Protobuf 3 from IoTDB/Tahu
+        exclude group: 'com.google.protobuf', module: 'protobuf-java'
+    }
 }
 
 application {

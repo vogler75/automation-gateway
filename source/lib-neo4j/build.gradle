@@ -5,9 +5,10 @@ plugins {
 dependencies {
     api project(':lib-core')
 
-    implementation "io.vertx:vertx-core:$vertxVersion"
-    implementation "io.vertx:vertx-lang-kotlin:$vertxVersion"
-    implementation "io.vertx:vertx-config-yaml:$vertxVersion"
-    implementation "io.vertx:vertx-service-discovery:$vertxVersion"
-    implementation 'org.neo4j.driver:neo4j-java-driver:5.14.0'
+    implementation libs.vertx.core
+    implementation libs.vertx.lang.kotlin
+    implementation libs.vertx.config.yaml
+    implementation libs.vertx.service.discovery
+
+    implementation libs.neo4j.java.driver
 }

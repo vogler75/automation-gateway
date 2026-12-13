@@ -12,17 +12,18 @@ dependencies {
     implementation project(':lib-neo4j')
     implementation project(':lib-opensearch')
 
-    implementation "io.vertx:vertx-core:$vertxVersion"
-    implementation "io.vertx:vertx-lang-kotlin:$vertxVersion"
-    implementation "io.vertx:vertx-config-yaml:$vertxVersion"
-    implementation "io.vertx:vertx-service-discovery:$vertxVersion"
+    implementation libs.vertx.core
+    implementation libs.vertx.lang.kotlin
+    implementation libs.vertx.config.yaml
+    implementation libs.vertx.service.discovery
 
-    implementation 'org.apache.plc4x:plc4j-api:0.13.1'
-    runtimeOnly 'org.apache.plc4x:plc4j-driver-s7:0.13.1'
-    runtimeOnly 'org.apache.plc4x:plc4j-driver-modbus:0.13.1'
-    runtimeOnly 'org.apache.plc4x:plc4j-driver-simulated:0.13.1'
+    implementation libs.plc4j.api
+    runtimeOnly libs.plc4j.driver.s7
+    runtimeOnly libs.plc4j.driver.modbus
+    runtimeOnly libs.plc4j.driver.simulated
 
-    runtimeOnly 'org.postgresql:postgresql:42.2.27'
+    runtimeOnly libs.slf4j.simple
+    runtimeOnly libs.postgresql
 }
 
 application {

@@ -5,9 +5,10 @@ plugins {
 dependencies {
     api project(':lib-core')
 
-    implementation "io.vertx:vertx-core:$vertxVersion"
-    implementation "io.vertx:vertx-lang-kotlin:$vertxVersion"
-    implementation "io.vertx:vertx-config-yaml:$vertxVersion"
-    implementation "io.vertx:vertx-service-discovery:$vertxVersion"
-    implementation "org.apache.cassandra:java-driver-core:4.18.1" // note: 4.19 does not work
+    implementation libs.vertx.core
+    implementation libs.vertx.lang.kotlin
+    implementation libs.vertx.config.yaml
+    implementation libs.vertx.service.discovery
+
+    implementation libs.cassandra.driver.core
 }

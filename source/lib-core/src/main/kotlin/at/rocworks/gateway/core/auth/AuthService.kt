@@ -68,12 +68,23 @@ class AuthService(
         logger.warning("Default admin user created - change password immediately in production!")
     }
 
+    private fun <T : Any> executeBlockingNonNull(block: () -> T): Future<T> {
+        val promise = Promise.promise<T>()
+        vertx.executeBlocking(java.util.concurrent.Callable { block() })
+            .onSuccess { result ->
+                if (result != null) promise.complete(result)
+                else promise.fail(IllegalStateException("Blocking operation returned null"))
+            }
+            .onFailure { promise.fail(it) }
+        return promise.future()
+    }
+
     /**
      * Authenticate user with username and password.
      * Returns a JWT token on success.
      */
     fun authenticate(username: String, password: String): Future<AuthToken> {
-        return vertx.executeBlocking(java.util.concurrent.Callable {
+        return executeBlockingNonNull {
             val user = users[username]
                 ?: throw AuthenticationException("Invalid credentials")
 
@@ -85,7 +96,7 @@ class AuthService(
             val token = generateToken(user)
             logger.info("Successful authentication for user: $username")
             token
-        })
+        }
     }
 
     /**
@@ -116,7 +127,7 @@ class AuthService(
      * Validate JWT token and extract claims.
      */
     fun validateToken(token: String): Future<Claims> {
-        return vertx.executeBlocking(java.util.concurrent.Callable {
+        return executeBlockingNonNull {
             try {
                 Jwts.parser()
                     .verifyWith(signingKey)
@@ -127,7 +138,7 @@ class AuthService(
                 logger.warning("Token validation failed: ${e.message}")
                 throw AuthenticationException("Invalid or expired token", e)
             }
-        })
+        }
     }
 
     /**
@@ -151,7 +162,7 @@ class AuthService(
      * In production, this would integrate with external identity provider.
      */
     fun addUser(username: String, password: String, roles: Set<String>, email: String? = null): Future<User> {
-        return vertx.executeBlocking(java.util.concurrent.Callable {
+        return executeBlockingNonNull {
             if (users.containsKey(username)) {
                 throw AuthenticationException("User already exists")
             }
@@ -166,20 +177,20 @@ class AuthService(
             users[username] = user
             logger.info("Created user: $username with roles: $roles")
             user
-        })
+        }
     }
 
     /**
      * Remove a user from the system (admin only).
      */
     fun removeUser(username: String): Future<Boolean> {
-        return vertx.executeBlocking(java.util.concurrent.Callable {
+        return executeBlockingNonNull {
             val removed = users.remove(username) != null
             if (removed) {
                 logger.info("Removed user: $username")
             }
             removed
-        })
+        }
     }
 
     /**
@@ -197,7 +208,7 @@ class AuthService(
      * }
      */
     fun loadUsersFromConfig(config: JsonObject): Future<Int> {
-        return vertx.executeBlocking(java.util.concurrent.Callable {
+        return executeBlockingNonNull {
             val usersArray = config.getJsonArray("users") ?: JsonArray()
             var count = 0
 
@@ -218,7 +229,7 @@ class AuthService(
 
             logger.info("Loaded $count users from configuration")
             count
-        })
+        }
     }
 }
 

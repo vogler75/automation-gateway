@@ -74,9 +74,10 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
         router.errorHandler(403) { routingContext: RoutingContext ->
             val failure = routingContext.failure()
             val origin = routingContext.request().getHeader("Origin")
-            logger.severe("${failure.message} [$origin]")
+            val message = failure?.message ?: "Forbidden"
+            logger.severe("$message [$origin]")
             val response = routingContext.response()
-            response.setStatusCode(403).end(failure.message)
+            response.setStatusCode(403).end(message)
         }
 
         // GraphQL Handler with CORS
@@ -132,7 +133,7 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     private fun checkAuthorization(env: DataFetchingEnvironment) {
         val routingContext: RoutingContext = env.graphQlContext.get(RoutingContext::class.java)
         val token = routingContext.get<String>("Authorization")
-        if (!tokens.containsKey(token)) {
+        if (token == null || !tokens.containsKey(token)) {
             throw Exception("Unauthorized!")
         } else {
             tokens[token] = Instant.now()

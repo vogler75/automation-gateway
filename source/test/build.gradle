@@ -4,9 +4,12 @@ plugins {
 
 dependencies {
     implementation project(':lib-core')
-    implementation 'io.vertx:vertx-core:4.0.3'
-    implementation 'io.vertx:vertx-config-yaml:4.0.3'
-    implementation 'io.vertx:vertx-service-discovery:4.0.3'
+
+    implementation libs.vertx.core
+    implementation libs.vertx.config.yaml
+    implementation libs.vertx.service.discovery
+
+    runtimeOnly libs.slf4j.simple
 }
 
 application {

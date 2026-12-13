@@ -5,10 +5,10 @@ plugins {
 dependencies {
     api project(':lib-core')
 
-    implementation "io.vertx:vertx-core:$vertxVersion"
-    implementation "io.vertx:vertx-lang-kotlin:$vertxVersion"
-    implementation "io.vertx:vertx-config-yaml:$vertxVersion"
-    implementation "io.vertx:vertx-service-discovery:$vertxVersion"
+    implementation libs.vertx.core
+    implementation libs.vertx.lang.kotlin
+    implementation libs.vertx.config.yaml
+    implementation libs.vertx.service.discovery
 
-    implementation 'com.infiniteautomation:bacnet4j:5.0.2'
+    implementation libs.bacnet4j
 }

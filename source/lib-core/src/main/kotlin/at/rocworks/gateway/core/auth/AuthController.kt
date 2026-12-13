@@ -53,6 +53,10 @@ class AuthController(
     private fun handleLogin(context: RoutingContext) {
         try {
             val body = context.body().asJsonObject()
+            if (body == null) {
+                sendError(context, 400, "Invalid request body")
+                return
+            }
             val username = body.getString("username")
             val password = body.getString("password")
 
@@ -133,6 +137,10 @@ class AuthController(
             JWTAuthHandler.requireRole(context, "admin")
 
             val body = context.body().asJsonObject()
+            if (body == null) {
+                sendError(context, 400, "Invalid request body")
+                return
+            }
             val username = body.getString("username")
             val password = body.getString("password")
             val rolesArray = body.getJsonArray("roles")

@@ -5,11 +5,11 @@ plugins {
 dependencies {
     api project(':lib-core')
 
-    implementation "io.vertx:vertx-core:$vertxVersion"
-    implementation "io.vertx:vertx-lang-kotlin:$vertxVersion"
-    implementation "io.vertx:vertx-config-yaml:$vertxVersion"
-    implementation "io.vertx:vertx-service-discovery:$vertxVersion"
+    implementation libs.vertx.core
+    implementation libs.vertx.lang.kotlin
+    implementation libs.vertx.config.yaml
+    implementation libs.vertx.service.discovery
 
-    implementation "org.influxdb:influxdb-java:2.24"
-    implementation "com.influxdb:influxdb-client-java:6.6.0"
+    implementation libs.influxdb.java
+    implementation libs.influxdb.client.java
 }

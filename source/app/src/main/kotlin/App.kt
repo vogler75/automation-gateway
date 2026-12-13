@@ -1,3 +1,4 @@
+import at.rocworks.gateway.core.bacnet.BacNetServer
 import at.rocworks.gateway.core.opcua.KeyStoreLoader
 import at.rocworks.gateway.core.service.Common
 import at.rocworks.gateway.core.service.Component
@@ -28,6 +29,7 @@ object App {
 
         fun factory(type: Component.ComponentType, config: JsonObject): Component? {
             return Component.defaultFactory(type, config) ?: when (type) {
+                Component.ComponentType.BacNetServer     -> BacNetServer(config)
                 Component.ComponentType.InfluxDBLogger   -> InfluxDBLogger.create(config)
                 Component.ComponentType.IoTDBLogger      -> IoTDBLogger(config)
                 Component.ComponentType.KafkaLogger      -> KafkaLogger(config)

@@ -20,7 +20,7 @@ abstract class Component(val config: JsonObject) : AbstractVerticle() {
 
     enum class ComponentType {
         None,
-        GraphQLServer, MqttServer, OpcUaServer,
+        GraphQLServer, MqttServer, OpcUaServer, BacNetServer,
         OpcUaDriver, MqttDriver, Plc4xDriver,
         InfluxDBLogger,
         QuestDBLogger,

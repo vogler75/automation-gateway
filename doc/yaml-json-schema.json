@@ -26,10 +26,16 @@
                         },
                         "OpcUa": {
                             "type": "array",
-                            "items": { 
+                            "items": {
                                 "$ref": "#/definitions/OpcUaServer"
                             }
-                        }               
+                        },
+                        "BacNet": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/BacNetServer"
+                            }
+                        }
                     }    
                 },
                 "Drivers": {                    
@@ -502,7 +508,7 @@
         }, 
         "OpcUaServerTopics": {
             "type": "array",
-            "items": {                                     
+            "items": {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
@@ -513,9 +519,75 @@
                 "required": [
                     "Topic"
                 ],
-                "title": "Topic"                    
+                "title": "Topic"
             }
-        },        
+        },
+        "BacNetServerTopics": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "Topic": {
+                        "type": "string"
+                    },
+                    "ObjectId": {
+                        "type": "integer",
+                        "description": "Fixed BACnet analog-value instance number. If omitted, a hash-based ID is generated."
+                    }
+                },
+                "required": [
+                    "Topic"
+                ],
+                "title": "BacNetTopic"
+            }
+        },
+        "BacNetServer": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "Id": { "type": "string" },
+                "Enabled": { "type": "boolean" },
+                "LogLevel": { "$ref": "#/definitions/LogLevel" },
+                "DeviceId": {
+                    "type": "integer",
+                    "default": 1234,
+                    "description": "Unique BACnet device instance number (0-4194303)"
+                },
+                "Port": {
+                    "type": "integer",
+                    "default": 47808,
+                    "description": "BACnet/IP port (default 47808 = 0xBAC0)"
+                },
+                "BindAddress": {
+                    "type": "string",
+                    "default": "0.0.0.0",
+                    "description": "Local address to bind to"
+                },
+                "BroadcastAddress": {
+                    "type": "string",
+                    "default": "255.255.255.255",
+                    "description": "Broadcast address for BACnet/IP"
+                },
+                "DeviceName": {
+                    "type": "string",
+                    "default": "Automation Gateway BACnet Server",
+                    "description": "BACnet device object name"
+                },
+                "AnnounceInterval": {
+                    "type": "integer",
+                    "default": 60,
+                    "description": "Interval in seconds to broadcast I-Am announcements (0 = disabled)"
+                },
+                "Topics": {
+                    "$ref": "#/definitions/BacNetServerTopics"
+                }
+            },
+            "required": [
+                "Id"
+            ],
+            "title": "BACnet Server"
+        },
         "MqttClient": {
             "type": "object",
             "additionalProperties": false,

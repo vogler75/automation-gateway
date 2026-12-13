@@ -5,6 +5,7 @@ plugins {
 dependencies {
     implementation project(':lib-core')
     implementation project(':lib-plc4x')
+    implementation project(':lib-bacnet')
 
     implementation project(':lib-influxdb')
     implementation project(':lib-iotdb')

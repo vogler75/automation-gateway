@@ -8,6 +8,7 @@ include('app', 'app-plc4x', 'test')
 
 include('lib-core',
         'lib-plc4x',
+        'lib-bacnet',
         'lib-influxdb',
         'lib-iotdb',
         'lib-neo4j',
@@ -19,6 +20,9 @@ dependencyResolutionManagement {
         mavenLocal()
         maven {
             url = uri('https://repo.maven.apache.org/maven2/')
+        }
+        maven {
+            url = uri('https://maven.mangoautomation.net/repository/ias-release/')
         }
     }
 }

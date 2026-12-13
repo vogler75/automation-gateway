@@ -22,7 +22,8 @@ class ComponentHandler(
             get() = when (type) {
                 Component.ComponentType.GraphQLServer,
                 Component.ComponentType.OpcUaServer,
-                Component.ComponentType.MqttServer -> Component.ComponentGroup.Server
+                Component.ComponentType.MqttServer,
+                Component.ComponentType.BacNetServer -> Component.ComponentGroup.Server
                 Component.ComponentType.OpcUaDriver,
                 Component.ComponentType.MqttDriver,
                 Component.ComponentType.Plc4xDriver -> Component.ComponentGroup.Driver

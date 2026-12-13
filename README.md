@@ -1,6 +1,6 @@
 # Frankenstein Automation Gateway
 
-Connect one or more OPC UA servers, PLC4X devices or MQTT brokers to the gateway and access the data with a GraphQL, a MQTT, or an OPC UA client. The Gateway additionally offers functionality to log value changes from OPC UA, MQTT and PLC4X in a range of databases and platforms, including QuestDB, InfluxDB, Kafka, among others. Tested with up to 250000 value changes per second on comodity hardware.  
+Connect one or more OPC UA servers, PLC4X devices or MQTT brokers to the gateway and access the data with a GraphQL, a MQTT, an OPC UA, or a BACnet client. The Gateway additionally offers functionality to log value changes from OPC UA, MQTT and PLC4X in a range of databases and platforms, including QuestDB, InfluxDB, Kafka, among others. Tested with up to 250000 value changes per second on comodity hardware.  
 
 Available logger sinks:  
 * JDBC
@@ -22,7 +22,7 @@ Available logger sinks:
 
 The Gateway passes values through, it does not store data internally. The MQTT Broker is not a fully complient MQTT Broker. It does not keep values in memory. If you subscribe to a virtual MQTT-Topic, which must follow certain rules, then it will connect to the tags in OPC UA or PLC4X and will pass the values to the client. If multiple clients subscribe to the same virtual topic, then only one subscription to the device is made and the Gateway will distribute the values to all the clients.  
 
-The Gateway also has an integrated OPC UA server. You can define what kind of data from MQTT brokers, other OPC UA servers and from PLC4X devices you want to have in the integraded OPC UA server. 
+The Gateway also has an integrated OPC UA server. You can define what kind of data from MQTT brokers, other OPC UA servers and from PLC4X devices you want to have in the integraded OPC UA server. Similarly, the integrated BACnet server exposes gateway data as BACnet objects, making it accessible to building automation systems.
 
 Docker images can be found on [Docker Hub](https://hub.docker.com/r/rocworks/automation-gateway).
 
@@ -39,6 +39,7 @@ Here is a tutorial on [YouTube](https://youtu.be/1xL89R0NBsk?si=6rXNbYKleGygzCui
 - [Configuration](#configuration)
 - [OPCUA Schema in GraphQL](#opcua-schema-in-graphql)
 - [Topic Mapping](#topic-mapping)
+- [BACnet Server](#bacnet-server)
 - [Logger Configuration](#logger-configuration)
 - [OPCUA Driver](#opcua-driver)
 - [PLC4X Driver](#plc4x-driver)
@@ -48,7 +49,7 @@ Here is a tutorial on [YouTube](https://youtu.be/1xL89R0NBsk?si=6rXNbYKleGygzCui
 
 # Build and Run
 
-It needs [Java 17](https://openjdk.java.net/projects/jdk/17/) or higher. There is an issue with Java 8 update 292 and bouncycastl encryption. [here](https://github.com/bcgit/bc-java/issues/941) you can find more information about this issue..
+It needs [Java 21](https://openjdk.org/projects/jdk/21/) or higher (managed via Gradle toolchains).
 
 You can open the project in IntelliJ IDEA IDE and build it there or use grade to build it from command line. Use the included "gradlew" command. Tt will download and use the right gradle version.
 
@@ -107,6 +108,16 @@ Servers:
       Topics:
         - Topic: opc/demo1/path/#
         - Topic: opc/demo2/path/#  
+
+  BacNet:
+    - Id: BacNet1
+      Enabled: true
+      DeviceId: 1234
+      Port: 47808
+      DeviceName: "Automation Gateway"
+      Topics:
+        - Topic: opc/demo1/path/#
+        - Topic: plc/modbus1/path/#
 
   GraphQL:
     - Id: GraphQL
@@ -214,6 +225,42 @@ Wildcard "+" can also be used as a browsename
 
 Be careful when using wildcards when there are a lot of nodes, it can lead to a lot of browsing round trips  
 > opc / test / path / Objects / Test / + / float
+
+## BACnet Server
+
+The Gateway includes a BACnet/IP server that exposes gateway data as BACnet objects. Any data from OPC UA, MQTT, or PLC4X drivers can be made available to BACnet clients (e.g. building automation controllers, SCADA systems, or tools like YABE).
+
+Data points are dynamically mapped to BACnet objects based on their value type:
+- Numeric values become **Analog Value** objects
+- Boolean values become **Binary Value** objects
+- String values become **Multi-State Value** objects
+
+BACnet object instance numbers are generated deterministically from the topic path, so they remain stable across gateway restarts. You can also assign a fixed instance number to a topic using the optional `ObjectId` property (pre-registered as an **Analog Value** object).
+
+The BACnet server also supports write-back: when a BACnet client writes to an object's present value, the write is forwarded through the gateway to the originating driver.
+
+```yaml
+Servers:
+  BacNet:
+    - Id: BacNet1
+      Enabled: true
+      LogLevel: INFO
+      DeviceId: 1234                          # Unique BACnet device ID (0-4194303)
+      Port: 47808                             # BACnet/IP port (default 47808 = 0xBAC0)
+      BindAddress: "0.0.0.0"                  # Local bind address
+      BroadcastAddress: "255.255.255.255"     # Broadcast address
+      DeviceName: "Automation Gateway"        # BACnet device object name
+      AnnounceInterval: 60                    # Periodic I-Am broadcast interval in seconds (0 = disabled)
+      Topics:
+        - Topic: plc/modbus1/path/#           # All Modbus data via PLC4X
+        - Topic: opc/demo1/path/Objects/#     # OPC UA data
+        - Topic: mqtt/home/path/sensors/temp  # Optional fixed BACnet instance number
+          ObjectId: 1
+```
+
+The `Topics` follow the same rules as the [OPC UA Server](#topic-mapping) topics. Wildcards (`#` and `+`) can be used to subscribe to multiple data points.
+
+The BACnet server uses the [BACnet4J](https://github.com/RadixIoT/BACnet4J) library.
 
 ## Logger Configuration
 Loggers for different type of sinks can be defined in the configuration file. All of them share a common configuration and can have additonal sink specific configuration. Sink specific configuration can be found in the example configuration files or in the version history.

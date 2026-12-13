@@ -122,7 +122,7 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
             val info = (if (it.metadata?.isReadSupported == true) "Read " else " ") +
                     (if (it.metadata?.isWriteSupported == true) "Write " else " ") +
                     if (it.metadata?.isSubscribeSupported == true) "Subscribe " else " "
-            logger.info("This connection supports: $info")
+            logger.fine("This connection supports: $info")
         }
     }
 

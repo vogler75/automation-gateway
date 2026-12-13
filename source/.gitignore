@@ -12,3 +12,6 @@ security
 
 # Bin Folder
 bin
+
+# Ignore Kotlin specific files
+.kotlin

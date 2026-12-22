@@ -46,7 +46,7 @@ Drivers:
   - Id: "demo1"
     Enabled: true
     LogLevel: INFO
-    EndpointUrl: "opc.tcp://192.168.1.3:62540/server"
+    EndpointUrl: "opc.tcp://192.168.1.4:62540/server"
     UpdateEndpointUrl: true
     SecurityPolicyUri: http://opcfoundation.org/UA/SecurityPolicy#None
     KeepAliveFailuresAllowed: 0
@@ -56,7 +56,7 @@ Drivers:
     Enabled: true
     LogLevel: INFO
     WriteSchemaToFile: false
-    EndpointUrl: "opc.tcp://192.168.1.3:62541"
+    EndpointUrl: "opc.tcp://192.168.1.4:62541"
     UpdateEndpointUrl: true
     SecurityPolicyUri: http://opcfoundation.org/UA/SecurityPolicy#None
     KeepAliveFailuresAllowed: 0
@@ -113,7 +113,7 @@ Drivers:
   Mqtt:
     - Id: "mqtt1"
       LogLevel: INFO
-      Host: 192.168.1.3
+      Host: 192.168.1.4
       Port: 1883
       Format: Json
       CustomJson: 
@@ -124,8 +124,8 @@ Drivers:
 Loggers:
   Mqtt:
     - Id: Mqtt1
-      Enabled: false
-      Host: linux0.rocworks.local
+      Enabled: true
+      Host: scada
       Port: 1883
       Ssl: false
       Topic: demo
@@ -156,9 +156,9 @@ Loggers:
         - Topic: opc/demo2/path/Objects/Demo/SimulationMass/SimulationMass_XmlElement/XmlElement_00
   Kafka:
     - Id: Kafka1
-      Enabled: false
+      Enabled: true
       LogLevel: INFO
-      Servers: linux0.rocworks.local:9092
+      Servers: scada:9092
       Configs:
         batch.size: 25000
         enable.auto.commit: true

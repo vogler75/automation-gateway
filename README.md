@@ -4,7 +4,7 @@ Automation Gateway connects OPC UA servers, MQTT brokers and industrial controll
 
 [Quickstart](doc/getting-started.md) · [Manual](doc/index.md) · [Configuration reference](doc/configuration.md) · [Build from source](source/README.md)
 
-![OPC UA servers, MQTT brokers and PLCs send updates through Automation Gateway to client applications, message streams and databases.](doc/Automation-Gateway.png)
+![OPC UA servers, MQTT brokers and PLCs send updates through Automation Gateway to client applications, message streams and databases.](images/Automation-Gateway.png)
 
 ## What you can do
 
@@ -31,7 +31,7 @@ Both distributions serve GraphQL, MQTT, OPC UA and BACnet/IP clients. See the [c
 
 Suppose a Modbus register holds a tank temperature. Configure a PLC4X driver named `line1` and select the topic `plc/line1/node/holding-register:1:INT`. A BACnet controller can read the temperature as an Analog Value while an InfluxDB logger records changes from the same subscription.
 
-![OPC UA, MQTT and PLC4X drivers publish data points on the Vert.x event bus. Servers expose live values and loggers forward selected updates.](doc/Architecture-Overview.png)
+![OPC UA, MQTT and PLC4X drivers publish data points on the Vert.x event bus. Servers expose live values and loggers forward selected updates.](images/Architecture-Overview.png)
 
 The gateway routes live updates by topic. Each data point carries a value, status and timestamps. For historical queries, configure a logger that supports history reads.
 

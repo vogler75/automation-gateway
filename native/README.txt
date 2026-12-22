@@ -57,11 +57,22 @@ classpath.args there to avoid the Windows command length limit.
 
 The executables and supporting DLLs are written to the native directory.
 Keep jaas.dll and w2k_lsa_auth.dll alongside the executables when copying them.
-For a faster development build, set the following before running either command:
+Use the default optimization level or set "NATIVE_IMAGE_OPTS=-O2 -J-Xmx14g"
+before either build. Avoid quick builds (-Ob) on Windows. During repeated
+multi-service startup tests some quick builds crashed after MQTT bound its port.
+Clear custom options with set "NATIVE_IMAGE_OPTS=".
 
-set "NATIVE_IMAGE_OPTS=-Ob -J-Xmx14g"
+On Windows the native executables use the JDK DNS resolver by default. With
+GraalVM CE 21.0.2 the Vert.x resolver can stall the process during garbage
+collection even after the MQTT listener reports a successful bind. DNS lookups
+still work through the system resolver. JVM and Linux defaults are unchanged.
+For older Windows binaries, pass the property before the configuration file:
 
-Clear these options with set "NATIVE_IMAGE_OPTS=" to use GraalVM defaults.
+app.exe -Dvertx.disableDnsResolver=true ..\source\app\config-example.yaml
+
+The shared JJWT reflection and service metadata is packaged by lib-core under
+META-INF/native-image/at.rocworks/gateway. After changing JJWT versions, rebuild
+both binaries and verify login and token validation.
 
 ######################
 # Docker

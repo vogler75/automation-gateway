@@ -1539,6 +1539,26 @@
   "methods":[{"name":"from","parameterTypes":["int"] }]
 },
 {
+  "name":"org.eclipse.milo.opcua.stack.core.types.enumerated.BrowseDirection",
+  "methods":[{"name":"from","parameterTypes":["int"] }]
+},
+{
+  "name":"org.eclipse.milo.opcua.stack.core.types.enumerated.FilterOperator",
+  "methods":[{"name":"from","parameterTypes":["int"] }]
+},
+{
+  "name":"org.eclipse.milo.opcua.stack.core.types.enumerated.MonitoringMode",
+  "methods":[{"name":"from","parameterTypes":["int"] }]
+},
+{
+  "name":"org.eclipse.milo.opcua.stack.core.types.enumerated.SecurityTokenRequestType",
+  "methods":[{"name":"from","parameterTypes":["int"] }]
+},
+{
+  "name":"org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn",
+  "methods":[{"name":"from","parameterTypes":["int"] }]
+},
+{
   "name":"org.eclipse.milo.opcua.stack.core.types.enumerated.IdType",
   "allDeclaredFields":true,
   "queryAllDeclaredMethods":true

@@ -10,7 +10,6 @@ import at.rocworks.gateway.logger.iotdb.IoTDBLogger
 import at.rocworks.gateway.logger.neo4j.Neo4jLogger
 import at.rocworks.gateway.logger.opensearch.OpenSearchLogger
 
-import io.vertx.core.Vertx
 import io.vertx.core.VertxOptions
 import io.vertx.core.json.JsonObject
 import java.util.concurrent.TimeUnit
@@ -23,7 +22,7 @@ object App {
         val options = VertxOptions()
         options.warningExceptionTime = 2
         options.warningExceptionTimeUnit = TimeUnit.SECONDS
-        val vertx = Vertx.vertx(options)
+        val vertx = Common.createVertx(options)
         val logger = Logger.getLogger(javaClass.simpleName)
 
         fun factory(type: Component.ComponentType, config: JsonObject): Component? {

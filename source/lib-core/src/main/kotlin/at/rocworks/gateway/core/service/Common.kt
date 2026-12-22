@@ -6,6 +6,7 @@ import io.vertx.config.ConfigRetriever
 import io.vertx.config.ConfigRetrieverOptions
 import io.vertx.config.ConfigStoreOptions
 import io.vertx.core.Vertx
+import io.vertx.core.VertxOptions
 import io.vertx.core.json.JsonObject
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.File
@@ -21,6 +22,18 @@ object Common {
     private val logger = Logger.getLogger(javaClass.simpleName)
 
     private lateinit var configFileName : String
+
+    fun createVertx(options: VertxOptions = VertxOptions()): Vertx {
+        // On Windows Native Image the Vert.x DNS resolver can stall the first GC.
+        // Select the JDK resolver before Vert.x starts, respecting explicit overrides.
+        if (System.getProperty("org.graalvm.nativeimage.imagecode") == "runtime" &&
+            System.getProperty("os.name").startsWith("Windows") &&
+            System.getProperty("vertx.disableDnsResolver") == null
+        ) {
+            System.setProperty("vertx.disableDnsResolver", "true")
+        }
+        return Vertx.vertx(options)
+    }
 
     //private var configFileName : String = "config"
     //private var configFileAvailable : Boolean = false

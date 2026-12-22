@@ -1,0 +1,8 @@
+{
+  "resources": {
+    "includes": [
+      {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Serializer\\E"},
+      {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Deserializer\\E"}
+    ]
+  }
+}

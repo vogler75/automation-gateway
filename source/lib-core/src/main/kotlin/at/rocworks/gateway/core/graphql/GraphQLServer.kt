@@ -70,14 +70,17 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
-        fun build(schema: String, wiring: RuntimeWiring.Builder): GraphQL{
+        fun buildAndListen(schema: String, wiring: RuntimeWiring.Builder) {
             try {
                 val typeDefinitionRegistry = SchemaParser().parse(schema)
                 val graphQLSchema = SchemaGenerator().makeExecutableSchema(typeDefinitionRegistry, wiring.build())
-                return GraphQL.newGraphQL(graphQLSchema).build()
+                startGraphQLServer(GraphQL.newGraphQL(graphQLSchema).build())
+                    .onSuccess { startPromise.complete() }
+                    .onFailure { startPromise.fail(it) }
             } catch (e: Exception) {
-                e.printStackTrace()
-                throw java.lang.Exception(e.message)
+                startPromise.fail(e)
+            } catch (e: LinkageError) {
+                startPromise.fail(e)
             }
         }
         thread {
@@ -85,9 +88,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             if (schemas.isEmpty) {
                 logger.fine { "Default schema..." }
                 getGenericSchema().let { (schema, wiring) ->
-                    startGraphQLServer(build(schema, wiring))
-                    logger.info("GraphQL ready")
-                    startPromise.complete()
+                    buildAndListen(schema, wiring)
                 }
             } else {
                 logger.fine { "Build schema..." }
@@ -123,17 +124,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     if (writeSchemaFiles)
                         File("graphql.gql").writeText(schema)
 
-                    try {
-                        logger.info("Generate GraphQL schema...")
-                        val graphql = build(schema, wiring)
-                        logger.info("Startup GraphQL server...")
-                        startGraphQLServer(graphql)
-                        logger.info("GraphQL ready")
-                        startPromise.complete()
-                    } catch (e: Exception) {
-                        logger.severe(e.message)
-                        startPromise.fail(e)
-                    }
+                    buildAndListen(schema, wiring)
                 }
             }
         }
@@ -364,7 +355,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         return Pair(schema, runtimeWiring)
     }
 
-    private fun startGraphQLServer(graphql: GraphQL) {
+    private fun startGraphQLServer(graphql: GraphQL): Future<Void> {
         val router = Router.router(vertx)
         router.route().handler(BodyHandler.create())
 
@@ -413,9 +404,11 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             .setWebSocketSubProtocols(listOf("graphql-transport-ws"))
         val httpServer = vertx.createHttpServer(httpServerOptions)
         val httpPort = config.getInteger("Port", 4000)
-        httpServer.requestHandler(router).listen(httpPort)
-
-        logger.info("GraphQL server started on port $httpPort (auth: $authEnabled)")
+        val host = config.getString("Host", "0.0.0.0")
+        return httpServer.requestHandler(router).listen(httpPort, host).map { server ->
+            logger.info("GraphQL server started on port ${server.actualPort()} (auth: $authEnabled)")
+            null
+        }
     }
 
     private fun getServerInfo(): DataFetcher<CompletableFuture<Map<String, Any?>>> {

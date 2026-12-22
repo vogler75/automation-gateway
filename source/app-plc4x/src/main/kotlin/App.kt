@@ -11,7 +11,6 @@ import at.rocworks.gateway.logger.neo4j.Neo4jLogger
 import kotlin.Throws
 import kotlin.jvm.JvmStatic
 
-import io.vertx.core.Vertx
 import io.vertx.core.json.JsonObject
 
 import java.lang.Exception
@@ -22,7 +21,7 @@ object App {
     @JvmStatic
     fun main(args: Array<String>) {
         System.setProperty("io.netty.util.HashedWheelTimer.maxInstances", "0") // suppress warning for many PLC connections
-        val vertx = Vertx.vertx()
+        val vertx = Common.createVertx()
         val logger = Logger.getLogger(javaClass.simpleName)
 
         fun factory(type: Component.ComponentType, config: JsonObject): Component? {

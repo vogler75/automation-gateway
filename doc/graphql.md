@@ -1,6 +1,6 @@
 # Automation Gateway GraphQL API
 
-Configure `Servers.GraphQL` to expose the data API. The default port is 4000. The HTTP and WebSocket endpoint is `/graphql`. Use a separate GraphQL client. The data server does not mount a GraphiQL web page.
+Configure `Servers.GraphQL` to expose the data API. The default listener is `0.0.0.0:4000`. Set `Host: "127.0.0.1"` to restrict access to the local machine. The HTTP and WebSocket endpoint is `/graphql`. Use a separate GraphQL client. The data server does not mount a GraphiQL web page.
 
 ## Sign in and test a query
 

@@ -363,6 +363,7 @@
             "additionalProperties": false,
             "properties": {
                 "Id": { "type": "string" },
+                "Host": { "type": "string", "default": "0.0.0.0" },
                 "Port": {
                     "description": "Default: 4000",
                     "type": "integer"

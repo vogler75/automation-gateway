@@ -23,7 +23,7 @@ Servers:
     - Port: 4001
       Enabled: true
       LogLevel: INFO
-      GraphiQL: true      
+      AuthEnabled: true
       Schemas:
       #  - System: scada
        - System: demo1

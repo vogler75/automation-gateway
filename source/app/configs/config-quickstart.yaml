@@ -1,0 +1,5 @@
+Servers:
+  GraphQL:
+    - Id: api
+      Port: 4000
+      AuthEnabled: true

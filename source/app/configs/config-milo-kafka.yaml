@@ -7,7 +7,7 @@ Servers:
   GraphQL:
     - Port: 4000
       LogLevel: INFO
-      GraphiQL: true
+      AuthEnabled: true
       WriteSchemaToFile: false
       Schemas:
         - System: milo

@@ -21,13 +21,14 @@ The project follows a modular architecture with these main components:
    - OPC UA Server (`lib-core/src/main/kotlin/at/rocworks/gateway/core/opcua/OpcUaServer.kt`)
    - MQTT Server (`lib-core/src/main/kotlin/at/rocworks/gateway/core/mqtt/MqttServer.kt`)
    - GraphQL Server (`lib-core/src/main/kotlin/at/rocworks/gateway/core/graphql/GraphQLServer.kt`)
+   - BACnet/IP Server (`lib-bacnet`)
 
 3. **Loggers** - Database and storage backends:
    - InfluxDB (`lib-influxdb`)
    - IoTDB (`lib-iotdb`)
    - Neo4j (`lib-neo4j`)
    - OpenSearch (`lib-opensearch`)
-   - Kafka, JDBC, MQTT loggers in `lib-core`
+   - Kafka, JDBC, MQTT and Imply loggers in `lib-core`
 
 4. **Event System**:
    - Central EventBus (`lib-core/src/main/kotlin/at/rocworks/gateway/core/data/EventBus.kt`)
@@ -44,10 +45,10 @@ All components extend `Component` abstract class and are managed by `ComponentHa
 ./gradlew build
 
 # Run the main application
-./gradlew :app:run
+./gradlew :app:run --args="configs/config-quickstart.yaml"
 
 # Run the PLC4X application
-./gradlew :app-plc4x:run
+./gradlew :app-plc4x:run --args="config-example.yaml"
 
 # Run tests
 ./gradlew test
@@ -85,8 +86,8 @@ All components extend `Component` abstract class and are managed by `ComponentHa
 
 ## Key Dependencies
 
-- Vert.x 4.5.11 - Reactive application framework
-- Kotlin JDK 8 - Primary language
+- Vert.x and Kotlin versions are managed in `gradle/libs.versions.toml`
+- JVM toolchain 21 is configured in `buildSrc`
 - JUnit Jupiter - Testing framework
 - Database-specific clients for each logger implementation
 

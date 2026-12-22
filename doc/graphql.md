@@ -1,0 +1,104 @@
+# Automation Gateway GraphQL API
+
+Configure `Servers.GraphQL` to expose the data API. The default port is 4000. The HTTP and WebSocket endpoint is `/graphql`. Use a separate GraphQL client. The data server does not mount a GraphiQL web page.
+
+## Sign in and test a query
+
+Set `ADMIN_PASSWORD` and `JWT_SECRET` before startup as described in the [quickstart](getting-started.md). Use a random signing secret of at least 32 bytes. Without an explicit secret the server generates one at startup. `AuthEnabled` defaults to true. Disabling it removes the GraphQL authentication check while the authentication routes remain mounted.
+
+In Bash with curl and jq, run this in a shell with the same `ADMIN_PASSWORD` as the gateway. Use loopback for this local HTTP example.
+
+```bash
+base=http://127.0.0.1:4000
+token=$(jq -n '{username:"admin", password:env.ADMIN_PASSWORD}' |
+  curl -fsS -H 'Content-Type: application/json' --data-binary @- "$base/auth/login" |
+  jq -er .access_token)
+curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d '{"query":"{ __typename }"}' "$base/graphql"
+```
+
+The response should be `{"data":{"__typename":"Query"}}`. Send other operations in the JSON `query` field or paste the GraphQL into a client with the same Authorization header. Check `errors` even when HTTP returns 200.
+
+| Route | Behavior |
+| --- | --- |
+| `POST /auth/login` | Accepts `username` and `password`. Returns `access_token`, `token_type`, `expires_in`, `username` and `roles`. Default lifetime is 900 seconds. |
+| `GET /auth/me` | Returns the authenticated user's details. |
+| `POST /auth/logout` | Client must discard the token. Logout does not revoke a signed token. |
+| `POST /auth/users` | Admin creates a user with `username`, `password`, an array of `roles` and optional `email`. |
+| `DELETE /auth/users/{username}` | Admin removes an account. |
+| `GET /healthz`, `GET /ready` | Public status checks for the HTTP service. |
+
+Users are in memory. Restarting recreates the initial admin account. User administration checks the admin role. Do not rely on a viewer label to restrict GraphQL writes or SQL. See [access precautions](operations.md).
+
+## Browse and read OPC UA nodes
+
+With an [OPC UA driver](opcua.md) named `line1`, browse the Objects folder and read server time.
+
+```graphql
+query InspectLine {
+  BrowseNode(Type: Opc, System: "line1", NodeId: "i=85") {
+    BrowseName DisplayName NodeId NodeClass
+  }
+  NodeValue(Type: Opc, System: "line1", NodeId: "i=2258") {
+    Value DataType StatusCode SourceTime ServerTime
+  }
+}
+```
+
+`System` is the driver ID. `Type` defaults to `Opc`. The enum also includes `Plc` and `Mqtt`. Operations depend on driver support. Use MQTT path subscriptions for broker topics.
+
+- `ServerInfo(System: "line1") { Namespace BuildInfo ServerStatus }` returns OPC UA server information.
+- `BrowseNode` lists children. `FindNodes` searches the hierarchy. `Filter` matches the entire browse name as a regular expression, for example `".*Speed.*"`. A node can return `Nodes`, `BrowsePath(Full: true)`, `Value` or `History`.
+- `NodeValues(Type: Opc, System: "line1", NodeIds: ["i=2258", "i=2259"]) { NodeId Value StatusCode }` reads several addresses. The GraphQL `Value` scalar field is a string. Inspect `DataType` before conversion.
+
+## Subscribe and write
+
+Open a WebSocket on `/graphql` using `graphql-transport-ws`. With authentication enabled the HTTP upgrade request must carry the Bearer header. Use a client capable of setting handshake headers.
+
+```graphql
+subscription WatchTime {
+  NodeValue(Type: Opc, System: "line1", NodeId: "i=2258") {
+    NodeId Value SourceTime StatusCode
+  }
+}
+```
+
+`NodeValues` subscriptions accept `NodeIds` and emit individual values. For a write, use an authorized simulator with a writable variable. The mutation returns a Boolean. Read back the node to verify the result.
+
+```graphql
+mutation SetSimulator {
+  NodeValue(Type: Opc, System: "sim", NodeId: "ns=2;s=Setpoint", Value: "21.5")
+}
+```
+
+For batch writes use `NodeValues` with parallel `NodeIds` and `Values` arrays. Inspect each Boolean result.
+
+## Query logged history
+
+Configure a [history-capable logger](databases.md) with ID `history` and log this node first. `Log` defaults to `default` if omitted.
+
+```graphql
+query RecentValues {
+  QueryHistory(Log: "history", System: "line1", NodeId: "i=2258", LastSeconds: 300) {
+    SourceTime ServerTime Value StatusCode
+  }
+}
+```
+
+For a fixed range supply `From` and `To` with ISO date-times including a UTC offset. Omit `LastSeconds` when supplying a fixed start. `ExecuteLogSQL(Log: ..., SQL: ...)` forwards SQL to a supporting logger. Restrict database permissions and API access accordingly.
+
+## Generate a typed OPC UA schema
+
+```yaml
+Servers:
+  GraphQL:
+    - Id: api
+      Port: 4000
+      WriteSchemaToFile: true
+      Schemas:
+        - System: line1
+          FieldName: BrowseName
+          RootNodes: ["ns=2;s=Tank"]
+```
+
+Each `System` must match an OPC UA driver. The gateway browses the configured roots before serving the generated schema. The default root is `i=85` and the default field source is `DisplayName`. Select narrow roots to reduce startup time. Duplicate names can hide nodes. Inspect `graphql.gql` and `graphql-line1.gql` in the working directory for generated names. Query the generated `Systems` field using those names. Generic queries remain available.

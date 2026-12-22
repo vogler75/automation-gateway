@@ -8,7 +8,7 @@
             "additionalProperties": false,
             "properties": {
                 "Servers": {
-                    "titel": "Servers",
+                    "title": "Servers",
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
@@ -104,22 +104,10 @@
                                 "$ref": "#/definitions/Neo4jLogger"
                             }
                         },
-                        "DuckDB": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/DuckDBLogger"
-                            }
-                        },
                         "OpenSearch": {
                             "type": "array",
                             "items": {
                                 "$ref": "#/definitions/OpenSearchLogger"
-                            }
-                        },
-                        "Zenoh": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/ZenohLogger"
                             }
                         },
                         "Imply": {
@@ -175,6 +163,7 @@
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
                 "Logging": {  "$ref": "#/definitions/Logging" },                        
                 "Servers": { "type": "string", "default": "localhost:9092" },
+                "BulkMessages": { "type": "boolean", "default": false },
                 "TopicName": { "type": "string" },   
                 "KeyName": { "type": "string" },
                 "Format": { "type": "string", "enum": ["Raw", "Json", "JsonSimple", "SparkplugB"]},
@@ -182,20 +171,6 @@
             },
             "required": ["Id", "Servers"]               
         },
-        "ZenohLogger": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {  
-                "Id": { "type": "string" },
-                "Enabled": { "type": "boolean" },
-                "LogLevel": { "$ref": "#/definitions/LogLevel" },
-                "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },   
-                "Format": { "type": "string", "enum": ["Raw", "Json", "JsonSimple", "SparkplugB"]},
-                "Key": { "type": "string", "default": "gateway" }
-            },
-            "required": ["Id"]
-        },        
         "JdbcLogger": {
             "type": "object",
             "additionalProperties": false,
@@ -205,7 +180,7 @@
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
                 "Logging": {  "$ref": "#/definitions/Logging" },   
-                "Url": { "type": "string", "default": "jdbc:postgresql://localhost:5432/gateway" },
+                "Url": { "type": "string", "default": "jdbc:postgresql://localhost:5432/postgres" },
                 "Username": { "type": "string" },
                 "Password": { "type": "string" },
                 "SqlDbType": { "type": "string", "enum": ["QuestDB", "RisingWave"]},
@@ -278,20 +253,6 @@
             },
             "required": ["Id", "Url"]
         },
-        "DuckDBLogger": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {  
-                "Id": { "type": "string" },
-                "Enabled": { "type": "boolean" },
-                "LogLevel": { "$ref": "#/definitions/LogLevel" },
-                "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },   
-                "Url": { "type": "string", "default": "jdbc:duckdb:" },
-                "SqlTableName": { "type": "string" }
-            },
-            "required": ["Id"]
-        },
         "OpenSearchLogger": {
             "type": "object",
             "additionalProperties": false,
@@ -301,7 +262,7 @@
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
                 "Logging": {  "$ref": "#/definitions/Logging" },   
-                "Host": { "type": "string", "default": "localhost" },
+                "Host": { "type": "string", "default": "http://localhost" },
                 "Port": { "type": "integer", "default": 9200 },
                 "Username": { "type": "string", "default": "" },
                 "Password": { "type": "string", "default": "" },
@@ -322,7 +283,7 @@
                 "ApiKey": { "type": "string", "default": ""},
                 "ProjectId": { "type": "string", "default": ""},
                 "ConnectionName": { "type": "string", "default": "gateway"},
-                "TableName": { "type": "string", "default": "gateway"}
+                "DataSource": { "type": "string", "default": "gateway"}
 
             },
             "required": ["Id", "Host", "ApiKey", "ProjectId"]
@@ -412,9 +373,8 @@
                 "LogLevel": {
                     "$ref": "#/definitions/LogLevel"
                 },
-                "GraphiQL": {
-                    "type": "boolean"
-                },
+                "AuthEnabled": { "type": "boolean", "default": true },
+                "JWTSecret": { "type": "string" },
                 "WriteSchemaToFile": {
                     "type": "boolean"
                 },
@@ -567,6 +527,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" } },
                 "Id": { "type": "string" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
@@ -613,6 +574,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" } },
                 "Id": {
                     "type": "string"
                 },
@@ -754,6 +716,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" } },
                 "Id": {
                     "type": "string"
                 },

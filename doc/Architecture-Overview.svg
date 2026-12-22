@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="612" viewBox="0 0 1200 612" font-family="Segoe UI, Arial, sans-serif" role="img" aria-labelledby="title description">
+<title id="title">Automation Gateway architecture</title><desc id="description">Drivers publish data points on the Vert.x event bus. Servers and loggers subscribe to updates.</desc>
+<rect x="0" y="0" width="1200" height="612" rx="0" fill="#F1F6FA" stroke="none" stroke-width="1.5"/>
+<text x="46" y="50" font-size="19" fill="#007762" font-weight="700" text-anchor="start" letter-spacing="2.5">DRIVERS</text>
+<text x="1154" y="50" font-size="21" fill="#445E75" font-weight="400" text-anchor="end" letter-spacing="0">Read and monitor source values</text>
+<rect x="46" y="72" width="354" height="80" rx="14" fill="white" stroke="#B6DAD4" stroke-width="1.5"/>
+<g transform="translate(124 92)" stroke="#007762" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<rect x="1" y="3" width="38" height="14" rx="4"/><rect x="1" y="23" width="38" height="14" rx="4"/><path d="M8 10h3m-3 20h3m10-20h10M21 30h10"/></g>
+<text x="189" y="122" font-size="28" fill="#102339" font-weight="650" text-anchor="start" letter-spacing="0">OPC UA</text>
+<path d="M223 153v58m-8-9 8 9 8-9" stroke="#007762" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="423" y="72" width="354" height="80" rx="14" fill="white" stroke="#B6DAD4" stroke-width="1.5"/>
+<g transform="translate(501 92)" stroke="#007762" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<path d="M5 5a21 21 0 0 0 0 30M35 5a21 21 0 0 1 0 30M12 12a11 11 0 0 0 0 16M28 12a11 11 0 0 1 0 16"/><circle cx="20" cy="20" r="3"/></g>
+<text x="566" y="122" font-size="28" fill="#102339" font-weight="650" text-anchor="start" letter-spacing="0">MQTT</text>
+<path d="M600 153v58m-8-9 8 9 8-9" stroke="#007762" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="800" y="72" width="354" height="80" rx="14" fill="white" stroke="#B6DAD4" stroke-width="1.5"/>
+<g transform="translate(878 92)" stroke="#007762" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<rect x="1" y="4" width="38" height="32" rx="3"/><path d="M15 4v32M27 4v32M7 11h2m11 0h2m10 0h2M7 24v5m13-5v5m12-5v5"/></g>
+<text x="943" y="122" font-size="28" fill="#102339" font-weight="650" text-anchor="start" letter-spacing="0">PLC4X</text>
+<path d="M977 153v58m-8-9 8 9 8-9" stroke="#007762" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="46" y="218" width="1108" height="108" rx="16" fill="#102339" stroke="none" stroke-width="1.5"/>
+<text x="80" y="264" font-size="32" fill="#F5FBFF" font-weight="700" text-anchor="start" letter-spacing="0">Vert.x event bus</text>
+<text x="80" y="299" font-size="21" fill="#AEC4D8" font-weight="400" text-anchor="start" letter-spacing="0">Routes updates by topic</text>
+<path d="M473 272h101m-9-8 9 8-9 8" stroke="#66E7C3" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="473" cy="272" r="5" fill="#66E7C3"/>
+<rect x="613" y="243" width="508" height="58" rx="12" fill="#204256" stroke="none" stroke-width="1.5"/>
+<text x="867" y="280" font-size="25" fill="#66E7C3" font-weight="600" text-anchor="middle" letter-spacing="0">DataPoint  =  Topic  +  TopicValue</text>
+<path d="M317 326v53m-8-9 8 9 8-9" stroke="#007762" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="46" y="386" width="543" height="188" rx="16" fill="white" stroke="#CBDAE6" stroke-width="1.5"/>
+<g transform="translate(73 413)" stroke="#007762" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<rect x="1" y="3" width="38" height="27" rx="4"/><path d="M20 31v6m-8 0h16M7 19h6l4-9 5 13 4-7h7"/></g>
+<text x="132" y="442" font-size="30" fill="#102339" font-weight="700" text-anchor="start" letter-spacing="0">Servers</text>
+<text x="75" y="481" font-size="22" fill="#42596F" font-weight="400" text-anchor="start" letter-spacing="0">Expose live data to clients</text>
+<text x="75" y="531" font-size="22" fill="#007762" font-weight="650" text-anchor="start" letter-spacing="0">GraphQL   ·   MQTT   ·   OPC UA   ·   BACnet/IP</text>
+<path d="M882 326v53m-8-9 8 9 8-9" stroke="#205FAD" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="611" y="386" width="543" height="188" rx="16" fill="white" stroke="#CBDAE6" stroke-width="1.5"/>
+<g transform="translate(638 413)" stroke="#205FAD" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<ellipse cx="20" cy="8" rx="16" ry="6"/><path d="M4 8v24a16 6 0 0 0 32 0V8M4 20a16 6 0 0 0 32 0"/></g>
+<text x="697" y="442" font-size="30" fill="#102339" font-weight="700" text-anchor="start" letter-spacing="0">Loggers</text>
+<text x="640" y="481" font-size="22" fill="#42596F" font-weight="400" text-anchor="start" letter-spacing="0">Queue and forward selected updates</text>
+<text x="640" y="531" font-size="23" fill="#205FAD" font-weight="650" text-anchor="start" letter-spacing="0">MQTT   ·   Kafka   ·   Database writers</text>
+</svg>

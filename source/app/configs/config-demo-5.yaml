@@ -40,7 +40,7 @@ Servers:
   GraphQL:
     - Port: 4000
       LogLevel: INFO
-      GraphiQL: true
+      AuthEnabled: true
 
   Mqtt:
     - Port: 1883

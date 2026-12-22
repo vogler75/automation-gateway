@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="490" viewBox="0 0 1200 490" font-family="Segoe UI, Arial, sans-serif" role="img" aria-labelledby="title description">
+<title id="title">Automation Gateway connections</title><desc id="description">OPC UA servers, MQTT brokers and PLCs supply updates to client applications, message streams and databases.</desc>
+<rect x="0" y="0" width="1200" height="490" rx="0" fill="#09192B" stroke="none" stroke-width="1.5"/>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="12" cy="12" r="1" fill="#253C50"/></pattern></defs><rect width="1200" height="490" fill="url(#grid)"/>
+<text x="42" y="59" font-size="19" fill="#66E7C3" font-weight="700" text-anchor="start" letter-spacing="3">DATA SOURCES</text>
+<text x="842" y="59" font-size="19" fill="#85C5FF" font-weight="700" text-anchor="start" letter-spacing="3">DESTINATIONS</text>
+<rect x="40" y="88" width="320" height="96" rx="14" fill="#102339" stroke="#2B435A" stroke-width="1.5"/>
+<g transform="translate(62 116)" stroke="#66E7C3" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<rect x="1" y="3" width="38" height="14" rx="4"/><rect x="1" y="23" width="38" height="14" rx="4"/><path d="M8 10h3m-3 20h3m10-20h10M21 30h10"/></g>
+<text x="123" y="133" font-size="24" fill="#F5FBFF" font-weight="650" text-anchor="start" letter-spacing="0">OPC UA servers</text>
+<text x="123" y="161" font-size="19" fill="#AEC4D8" font-weight="400" text-anchor="start" letter-spacing="0">Machines and SCADA</text>
+<path d="M360 136 C414 136 404 203 452 203" stroke="#66E7C3" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="360" cy="136" r="4" fill="#66E7C3"/>
+<path d="M444 196l9 7-9 7" stroke="#66E7C3" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="840" y="88" width="320" height="96" rx="14" fill="#102339" stroke="#2B435A" stroke-width="1.5"/>
+<g transform="translate(862 116)" stroke="#85C5FF" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<rect x="1" y="3" width="38" height="27" rx="4"/><path d="M20 31v6m-8 0h16M7 19h6l4-9 5 13 4-7h7"/></g>
+<text x="923" y="133" font-size="24" fill="#F5FBFF" font-weight="650" text-anchor="start" letter-spacing="0">Client applications</text>
+<text x="923" y="161" font-size="19" fill="#AEC4D8" font-weight="400" text-anchor="start" letter-spacing="0">APIs and dashboards</text>
+<path d="M742 203 C796 203 786 136 834 136" stroke="#85C5FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="742" cy="203" r="4" fill="#85C5FF"/>
+<path d="M826 129l9 7-9 7" stroke="#85C5FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="40" y="216" width="320" height="96" rx="14" fill="#102339" stroke="#2B435A" stroke-width="1.5"/>
+<g transform="translate(62 244)" stroke="#66E7C3" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<path d="M5 5a21 21 0 0 0 0 30M35 5a21 21 0 0 1 0 30M12 12a11 11 0 0 0 0 16M28 12a11 11 0 0 1 0 16"/><circle cx="20" cy="20" r="3"/></g>
+<text x="123" y="261" font-size="24" fill="#F5FBFF" font-weight="650" text-anchor="start" letter-spacing="0">MQTT brokers</text>
+<text x="123" y="289" font-size="19" fill="#AEC4D8" font-weight="400" text-anchor="start" letter-spacing="0">Sensor topics</text>
+<path d="M360 264 C414 264 404 264 452 264" stroke="#66E7C3" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="360" cy="264" r="4" fill="#66E7C3"/>
+<path d="M444 257l9 7-9 7" stroke="#66E7C3" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="840" y="216" width="320" height="96" rx="14" fill="#102339" stroke="#2B435A" stroke-width="1.5"/>
+<g transform="translate(862 244)" stroke="#85C5FF" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<circle cx="7" cy="20" r="5"/><circle cx="32" cy="7" r="5"/><circle cx="32" cy="33" r="5"/><path d="M12 18l15-9m-15 13 15 9"/></g>
+<text x="923" y="261" font-size="24" fill="#F5FBFF" font-weight="650" text-anchor="start" letter-spacing="0">Message streams</text>
+<text x="923" y="289" font-size="19" fill="#AEC4D8" font-weight="400" text-anchor="start" letter-spacing="0">MQTT and Kafka</text>
+<path d="M742 264 C796 264 786 264 834 264" stroke="#85C5FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="742" cy="264" r="4" fill="#85C5FF"/>
+<path d="M826 257l9 7-9 7" stroke="#85C5FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="40" y="344" width="320" height="96" rx="14" fill="#102339" stroke="#2B435A" stroke-width="1.5"/>
+<g transform="translate(62 372)" stroke="#66E7C3" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<rect x="1" y="4" width="38" height="32" rx="3"/><path d="M15 4v32M27 4v32M7 11h2m11 0h2m10 0h2M7 24v5m13-5v5m12-5v5"/></g>
+<text x="123" y="389" font-size="24" fill="#F5FBFF" font-weight="650" text-anchor="start" letter-spacing="0">PLCs</text>
+<text x="123" y="417" font-size="19" fill="#AEC4D8" font-weight="400" text-anchor="start" letter-spacing="0">S7 and Modbus</text>
+<path d="M360 392 C414 392 404 325 452 325" stroke="#66E7C3" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="360" cy="392" r="4" fill="#66E7C3"/>
+<path d="M444 318l9 7-9 7" stroke="#66E7C3" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="840" y="344" width="320" height="96" rx="14" fill="#102339" stroke="#2B435A" stroke-width="1.5"/>
+<g transform="translate(862 372)" stroke="#85C5FF" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+<ellipse cx="20" cy="8" rx="16" ry="6"/><path d="M4 8v24a16 6 0 0 0 32 0V8M4 20a16 6 0 0 0 32 0"/></g>
+<text x="923" y="389" font-size="24" fill="#F5FBFF" font-weight="650" text-anchor="start" letter-spacing="0">Databases</text>
+<text x="923" y="417" font-size="19" fill="#AEC4D8" font-weight="400" text-anchor="start" letter-spacing="0">History and analytics</text>
+<path d="M742 325 C796 325 786 392 834 392" stroke="#85C5FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="742" cy="325" r="4" fill="#85C5FF"/>
+<path d="M826 385l9 7-9 7" stroke="#85C5FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="458" y="95" width="284" height="338" rx="26" fill="#12333D" stroke="#66E7C3" stroke-width="1.5"/>
+<g transform="translate(600 192)">
+<rect x="-67" y="-10" width="134" height="18" rx="6" fill="#42BBA1" stroke="none" stroke-width="1.5"/>
+<rect x="-50" y="-45" width="100" height="98" rx="18" fill="#66E7C3" stroke="none" stroke-width="1.5"/>
+<path fill="#102B38" d="M-50 -19v-15q0-18 18-18h64q18 0 18 18v15L34-30 20-18 6-30-8-18-22-30-35-18Z"/>
+<path d="M-29 -6l25 -3m-19 -3 1 10m9-11 1 10" stroke="#158774" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="-21" cy="14" r="7" fill="#102339"/>
+<circle cx="21" cy="14" r="7" fill="#102339"/>
+<path d="M-12 33q12 8 24 0" stroke="#102339" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<text x="600" y="300" font-size="36" fill="#F5FBFF" font-weight="700" text-anchor="middle" letter-spacing="0">Automation</text>
+<text x="600" y="341" font-size="36" fill="#F5FBFF" font-weight="700" text-anchor="middle" letter-spacing="0">Gateway</text>
+<text x="600" y="390" font-size="17" fill="#66E7C3" font-weight="700" text-anchor="middle" letter-spacing="3">FRANKENSTEIN</text>
+</svg>

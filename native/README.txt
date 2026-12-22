@@ -72,7 +72,38 @@ app.exe -Dvertx.disableDnsResolver=true ..\source\app\config-example.yaml
 
 The shared JJWT reflection and service metadata is packaged by lib-core under
 META-INF/native-image/at.rocworks/gateway. After changing JJWT versions, rebuild
-both binaries and verify login and token validation.
+both binaries and verify login and token validation with the tests below.
+
+######################
+# Test the native executables
+######################
+Build both variants for the current OS first. Run from the source directory
+with JDK 21. The task runs the existing binaries in native/ on every invocation.
+
+# Windows
+gradlew.bat :test:nativeTest
+
+# Linux / WSL
+./gradlew :test:nativeTest
+
+The tests use temporary working directories and dynamically assigned loopback
+ports. No external broker, PLC or database is required. Each variant runs three times:
+
+* startsWithoutKeystore starts with no certificate, checks creation of the
+  PKCS12 file and connects to the MQTT listener within a 60-second startup limit.
+* routesMqttMessages uses a temporary keystore created by the JDK's keytool.
+  Two clients check 64 MiB of binary delivery through the gateway. A local test broker
+  then sends a nested JSON reading through the MQTT driver. The test verifies
+  the subscription path, output topic, driver ID, value and source timestamp.
+* servesMultipleProtocols runs OPC UA, GraphQL and both MQTT listeners together.
+  It checks anonymous rejection, login, a signed GraphQL request, repeated MQTT
+  connections over TCP and an MQTT handshake over WebSocket at /mqtt.
+
+To isolate routing, append --tests "*routesMqttMessages" to the command.
+To isolate first startup, append --tests "*startsWithoutKeystore".
+The HTML report is in source/test/build/reports/tests/nativeTest/index.html.
+The regular Gradle test task excludes these checks so JVM builds do not need
+native binaries. These tests do not exercise PLC hardware or database loggers.
 
 ######################
 # Docker

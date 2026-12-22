@@ -8,8 +8,24 @@ dependencies {
     implementation libs.vertx.core
     implementation libs.vertx.config.yaml
     implementation libs.vertx.service.discovery
+    testImplementation libs.vertx.mqtt
 
     runtimeOnly libs.slf4j.simple
+}
+
+tasks.named('test') {
+    useJUnitPlatform { excludeTags 'native' }
+}
+
+tasks.register('nativeTest', Test) {
+    group = 'verification'
+    description = 'Exercise the two prebuilt native gateway executables over MQTT.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'native' }
+    systemProperty 'native.dir', rootProject.file('../native').absolutePath
+    outputs.upToDateWhen { false }
+    testLogging { exceptionFormat = 'full' }
 }
 
 application {

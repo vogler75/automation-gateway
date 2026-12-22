@@ -2,6 +2,10 @@ plugins {
     id 'gateway.kotlin-application-conventions'
 }
 
+configurations {
+    kafkaBroker
+}
+
 dependencies {
     implementation project(':lib-core')
 
@@ -9,8 +13,17 @@ dependencies {
     implementation libs.vertx.config.yaml
     implementation libs.vertx.service.discovery
     testImplementation libs.vertx.mqtt
+    testImplementation libs.vertx.kafka.client
+    kafkaBroker 'org.apache.kafka:kafka_2.13:4.2.0'
+    kafkaBroker libs.slf4j.simple
 
     runtimeOnly libs.slf4j.simple
+}
+
+// Keep the test broker's Scala and server libraries off the gateway classpath.
+def brokerLibs = tasks.register('nativeTestBrokerLibs', Sync) {
+    from configurations.kafkaBroker
+    into layout.buildDirectory.dir('nativeTestBroker')
 }
 
 tasks.named('test') {
@@ -19,7 +32,9 @@ tasks.named('test') {
 
 tasks.register('nativeTest', Test) {
     group = 'verification'
-    description = 'Exercise the two prebuilt native gateway executables over MQTT.'
+    description = 'Exercise the two prebuilt native gateway executables with local services.'
+    dependsOn brokerLibs
+    systemProperty 'kafka.test.libs', brokerLibs.get().destinationDir.absolutePath
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform { includeTags 'native' }

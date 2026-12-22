@@ -87,7 +87,7 @@ gradlew.bat :test:nativeTest
 ./gradlew :test:nativeTest
 
 The tests use temporary working directories and dynamically assigned loopback
-ports. No external broker, PLC or database is required. Each variant runs three times:
+ports. No external broker, PLC or database is required. Each variant runs four times:
 
 * startsWithoutKeystore starts with no certificate, checks creation of the
   PKCS12 file and connects to the MQTT listener within a 60-second startup limit.
@@ -98,7 +98,12 @@ ports. No external broker, PLC or database is required. Each variant runs three 
 * servesMultipleProtocols runs OPC UA, GraphQL and both MQTT listeners together.
   It checks anonymous rejection, login, a signed GraphQL request, repeated MQTT
   connections over TCP and an MQTT handshake over WebSocket at /mqtt.
+* writesKafkaRecords starts a temporary Kafka broker and sends a reading through
+  the MQTT driver and Kafka logger. An independent consumer checks the record
+  key, numeric value and source timestamp on the gateway topic. Gradle downloads
+  the broker libraries for the native tests only. Docker is not required.
 
+To isolate Kafka delivery, append --tests "*writesKafkaRecords" to the command.
 To isolate routing, append --tests "*routesMqttMessages" to the command.
 To isolate first startup, append --tests "*startsWithoutKeystore".
 The HTML report is in source/test/build/reports/tests/nativeTest/index.html.

@@ -11,6 +11,9 @@ import io.vertx.mqtt.MqttClientOptions
 import io.vertx.mqtt.MqttEndpoint
 import io.vertx.mqtt.MqttServer
 import io.vertx.mqtt.messages.MqttPublishMessage
+import org.apache.kafka.clients.consumer.KafkaConsumer
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.serialization.StringDeserializer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Tag
@@ -70,6 +73,54 @@ class NativeGatewayTest {
         }
     }
 
+    private fun plantBroker(vertx: Vertx, subscriptions: LinkedBlockingQueue<Pair<MqttEndpoint, String>>): Int {
+        val broker = MqttServer.create(vertx).endpointHandler { endpoint ->
+            endpoint.subscribeHandler { request ->
+                val topics = request.topicSubscriptions()
+                endpoint.subscribeAcknowledge(request.messageId(), topics.map { AT_MOST_ONCE })
+                topics.forEach { subscriptions.add(endpoint to it.topicName()) }
+            }
+            endpoint.accept(false)
+        }
+        return broker.listen(0, host).awaitResult().actualPort()
+    }
+
+    @ParameterizedTest(name = "{0} delivers a timestamped reading to Kafka")
+    @ValueSource(strings = ["app", "app-plc4x"])
+    fun writesKafkaRecords(name: String) {
+        createKeystore()
+        val vertx = Vertx.vertx()
+        try {
+            val subscriptions = LinkedBlockingQueue<Pair<MqttEndpoint, String>>()
+            val plant = plantBroker(vertx, subscriptions)
+            KafkaTestBroker(workDir).run { kafkaPort ->
+                withGateway(executable(name), plant, kafkaPort = kafkaPort) { _, _ ->
+                    val (driver, path) = subscriptions.poll(10, SECONDS) ?: error("No Kafka input subscription")
+                    assertEquals("room/one", path)
+                    val payload = Buffer.buffer("""{"reading":{"temperature":21.5},"time":1767225600000}""")
+                    driver.publish(path, payload, AT_MOST_ONCE, false, false).awaitResult()
+
+                    val properties = mapOf(
+                        "bootstrap.servers" to "$host:$kafkaPort",
+                        "enable.auto.commit" to "false",
+                        "auto.offset.reset" to "earliest"
+                    )
+                    KafkaConsumer(properties, StringDeserializer(), StringDeserializer()).use { consumer ->
+                        consumer.assign(listOf(TopicPartition("gateway", 0)))
+                        val record = consumer.poll(Duration.ofSeconds(25)).firstOrNull()
+                            ?: error("No record read back from gateway")
+                        assertEquals(path, record.key())
+                        val value = JsonObject(record.value()).getJsonObject("Value")
+                        assertEquals(21.5, value.getDouble("value"))
+                        assertEquals(1767225600000L, value.getLong("sourceTimeMs"))
+                    }
+                }
+            }
+        } finally {
+            vertx.close().awaitResult()
+        }
+    }
+
     @ParameterizedTest(name = "{0} routes binary MQTT and timestamped JSON")
     @ValueSource(strings = ["app", "app-plc4x"])
     fun routesMqttMessages(name: String) {
@@ -77,18 +128,8 @@ class NativeGatewayTest {
         createKeystore()
         val vertx = Vertx.vertx()
         try {
-            // Act as the plant broker. Only publish once the driver has subscribed.
             val subscriptions = LinkedBlockingQueue<Pair<MqttEndpoint, String>>()
-            val broker = MqttServer.create(vertx).endpointHandler { endpoint ->
-                endpoint.subscribeHandler { request ->
-                    val topics = request.topicSubscriptions()
-                    endpoint.subscribeAcknowledge(request.messageId(), topics.map { AT_MOST_ONCE })
-                    topics.forEach { subscriptions.add(endpoint to it.topicName()) }
-                }
-                endpoint.accept(false)
-            }
-            broker.listen(0, host).awaitResult()
-            withGateway(executable, broker.actualPort()) { port, _ ->
+            withGateway(executable, plantBroker(vertx, subscriptions)) { port, _ ->
                 val messages = LinkedBlockingQueue<MqttPublishMessage>()
                 val acks = LinkedBlockingQueue<List<Int>>()
                 val subscriber = MqttClient.create(vertx, MqttClientOptions().setMaxMessageSize(1024 * 1024))
@@ -192,6 +233,7 @@ class NativeGatewayTest {
         executable: File,
         brokerPort: Int? = null,
         opcPort: Int? = null,
+        kafkaPort: Int? = null,
         test: (Int, String) -> Unit
     ) {
         val config = File(workDir, "config-test.yaml")
@@ -235,6 +277,17 @@ class NativeGatewayTest {
                     Value: reading.temperature
                     TimestampMs: time
         """.trimIndent())
+        if (kafkaPort != null) config.appendText("\n" + """
+            Loggers:
+              Kafka:
+                - Id: Kafka1
+                  Servers: "$host:$kafkaPort"
+                  TopicName: gateway
+                  Format: Json
+                  LogLevel: FINE
+                  Logging:
+                    - Topic: mqtt/plant/path/room/one
+        """.trimIndent())
         val log = StringBuffer()
         val process = ProcessBuilder(executable.absolutePath, config.name)
             .directory(workDir)
@@ -259,7 +312,8 @@ class NativeGatewayTest {
                 val driverReady = brokerPort == null || "MqttDriver/plant started successfully" in output
                 val servicesReady = opcPort == null || ("GraphQL server started on port" in output &&
                     "OpcUaDriver/demo started successfully" in output && "MqttServer/ws started successfully" in output)
-                if (port != null && driverReady && servicesReady) {
+                val kafkaReady = kafkaPort == null || "KafkaLogger/Kafka1 started successfully" in output
+                if (port != null && driverReady && servicesReady && kafkaReady) {
                     test(port, output)
                     check(process.isAlive) { "Gateway exited during the test" }
                     return

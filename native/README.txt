@@ -1,48 +1,82 @@
 ######################
-graalvm-jdk-17.0.8+9.1
-openjdk 17.0.8.1 2023-08-22 LTS
+GraalVM for JDK 21 (e.g. GraalVM CE 21.0.2+)
 ######################
 
 ######################
-# Linux
+# Linux / WSL
 ######################
-sudo apt-get install build-essential libz-dev zlib1g-dev
-sudo yum install zlib-devel 
+sudo apt-get install build-essential zlib1g-dev
+# or on RHEL/Fedora:
+sudo yum install gcc glibc-devel zlib-devel
 
 ######################
 # Windows
 ######################
-Download and Install Visual Stdio Build Tools:
-https://visualstudio.microsoft.com/thank-you-downloading-visual-studio/?sku=BuildTools&rel=16
+Download and install Visual Studio Build Tools with:
+* Desktop development with C++
+* Windows 10/11 SDK
 
-Check the 
-* Desktop development with C++ box in the main window. 
-* On the right side under Installation Details, choose Windows 10 SDK
-Click the Install button.
+Open the x64 Native Tools Command Prompt for Visual Studio (cmd.exe).
+Set JAVA_HOME to your GraalVM JDK 21 installation and put its bin directory
+first on PATH. Replace the example path with your installation directory.
 
-After the installation completes, reboot your system.
-
-On Windows, the native-image builder will only work when it’s executed from the x64 Native Tools Command Prompt
-> "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-or
-> "C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Auxiliary\Build\vcvars64.bat"
+set "JAVA_HOME=C:\Tools\graalvm-community-openjdk-21.0.2+13.1"
+set "PATH=%JAVA_HOME%\bin;%PATH%"
+native-image --version
+where cl
 
 ######################
-# Build
+# Build (Linux / WSL)
 ######################
-> build-source.sh  # build and copy java distribution of app to source and get classpath
-> build-config.sh  # start the java distribution with agento to collect GraalVM configs
-> build-native.sh  # build native image with GraalVM
+# Standard gateway (app):
+./build-source.sh             # build and unpack ../source/app distribution
+./build-native.sh             # compile native executable ./app
+
+# PLC4X variant (app-plc4x):
+./build-source.sh -plc4x      # build and unpack ../source/app-plc4x distribution
+./build-native.sh -plc4x      # compile native executable ./app-plc4x
+
+# Optional: refresh GraalVM reachability metadata with the tracing agent
+./build-config.sh "" config-example.yaml
+./build-config.sh -plc4x config-example-plc4x.yaml
+
+######################
+# Build (Windows)
+######################
+Run these commands from the native directory, one at a time.
+
+# Standard gateway (app.exe):
+build-native.bat
+
+# PLC4X variant (builds app-plc4x.exe):
+build-native.bat -plc4x
+
+Each invocation runs the Gradle distZip task and unpacks the current distribution
+under source\app or source\app-plc4x. The script writes the ordered classpath to
+classpath.args there to avoid the Windows command length limit.
+
+The executables and supporting DLLs are written to the native directory.
+Keep jaas.dll and w2k_lsa_auth.dll alongside the executables when copying them.
+For a faster development build, set the following before running either command:
+
+set "NATIVE_IMAGE_OPTS=-Ob -J-Xmx14g"
+
+Clear these options with set "NATIVE_IMAGE_OPTS=" to use GraalVM defaults.
+
+######################
+# Docker
+######################
+# Build container from the compiled Linux native binary (./app):
+./Dockerfile.build
+# Or for app-plc4x:
+docker build --build-arg APP_NAME=app-plc4x -t frankenstein-plc4x .
+
+# Run container:
+./Dockerfile.run
 
 ######################
 # Notes
 ######################
-
-Lin: tar xf ../source/app/build/distributions/app.tar -C source
-Win: powershell -command "Expand-Archive ../source/app/build/distributions/app.zip source"
-
-Set JAVA_OPTS="-agentlib:native-image-agent=config-merge-dir=config" to enable the agent.
-> set JAVA_OPTS=-agentlib:native-image-agent=config-merge-dir=config
-> export JAVA_OPTS=-agentlib:native-image-agent=config-merge-dir=config
-
-Copy the CLASSPATH from app\bin\app to the build.sh script!
+- Pass extra native-image options via NATIVE_IMAGE_OPTS (e.g. export NATIVE_IMAGE_OPTS="-J-Xmx8g" on Linux).
+- The classpath is extracted automatically from the Gradle start script in source/app*/bin/
+  to preserve exact dependency order (such as slf4j-simple taking precedence over logback).

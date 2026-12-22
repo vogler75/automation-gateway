@@ -1,11 +1,17 @@
-echo "Build..."
-cd ../source
-./gradlew build
+#!/usr/bin/env bash
+set -euo pipefail
 
-echo "Unpack..."
-cd ../native
-rm -rf source/app$1
-tar xf ../source/app$1/build/distributions/app$1.tar -C source
-echo `cat source/app$1/bin/app$1 | grep "^CLASSPATH" | sed "s/^CLASSPATH=//"` > classpath.txt
+SUFFIX="${1:-}"
+APP_NAME="app${SUFFIX}"
 
-echo "Ready."
+echo "Building ${APP_NAME} distribution..."
+(cd ../source && ./gradlew ":${APP_NAME}:distTar")
+
+echo "Unpacking ${APP_NAME}..."
+mkdir -p source
+rm -rf "source/${APP_NAME}"
+tar xf "../source/${APP_NAME}/build/distributions/${APP_NAME}.tar" -C source
+
+grep "^CLASSPATH=" "source/${APP_NAME}/bin/${APP_NAME}" | sed 's/^CLASSPATH=//' > classpath.txt
+
+echo "Ready (${APP_NAME})."

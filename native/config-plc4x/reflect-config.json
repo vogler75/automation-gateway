@@ -307,6 +307,14 @@
   "fields":[{"name":"refCnt"}]
 },
 {
+  "name":"io.netty.buffer.AdaptivePoolingAllocator$Magazine",
+  "fields":[{"name":"nextInLine"}]
+},
+{
+  "name":"io.netty.buffer.AdaptivePoolingAllocator$SizeClassedChunk",
+  "fields":[{"name":"state"}]
+},
+{
   "name":"io.netty.channel.AbstractChannelHandlerContext",
   "fields":[{"name":"handlerState"}]
 },
@@ -368,7 +376,7 @@
 },
 {
   "name":"io.netty.handler.codec.MessageToMessageDecoder",
-  "methods":[{"name":"channelRead","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
+  "methods":[{"name":"channelRead","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }, {"name":"channelReadComplete","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }]
 },
 {
   "name":"io.netty.handler.codec.MessageToMessageEncoder",
@@ -401,6 +409,9 @@
 },
 {
   "name":"io.netty.resolver.dns.DnsNameResolver$1"
+},
+{
+  "name":"io.netty.resolver.dns.DnsNameResolver$2"
 },
 {
   "name":"io.netty.resolver.dns.DnsNameResolver$3"
@@ -438,12 +449,33 @@
   "queryAllDeclaredMethods":true
 },
 {
+  "name":"io.netty.util.concurrent.ConcurrentSkipListIntObjMultimap",
+  "fields":[{"name":"head"}],
+  "methods":[{"name":"acquireFenceFallback","parameterTypes":[] }]
+},
+{
+  "name":"io.netty.util.concurrent.ConcurrentSkipListIntObjMultimap$Index",
+  "fields":[{"name":"right"}]
+},
+{
+  "name":"io.netty.util.concurrent.ConcurrentSkipListIntObjMultimap$Node",
+  "fields":[{"name":"next"}, {"name":"val"}]
+},
+{
   "name":"io.netty.util.concurrent.DefaultPromise",
   "fields":[{"name":"result"}]
 },
 {
+  "name":"io.netty.util.concurrent.MpscIntQueue$MpscAtomicIntegerArrayQueue",
+  "fields":[{"name":"consumerIndex"}, {"name":"producerIndex"}, {"name":"producerLimit"}]
+},
+{
   "name":"io.netty.util.concurrent.SingleThreadEventExecutor",
-  "fields":[{"name":"state"}, {"name":"threadProperties"}]
+  "fields":[{"name":"accumulatedActiveTimeNanos"}, {"name":"consecutiveBusyCycles"}, {"name":"consecutiveIdleCycles"}, {"name":"state"}, {"name":"threadProperties"}]
+},
+{
+  "name":"io.netty.util.internal.RefCnt",
+  "fields":[{"name":"value"}]
 },
 {
   "name":"io.netty.util.internal.shaded.org.jctools.queues.BaseMpscLinkedArrayQueueColdProducerFields",
@@ -458,6 +490,14 @@
   "fields":[{"name":"producerIndex"}]
 },
 {
+  "name":"io.netty.util.internal.shaded.org.jctools.queues.MpmcArrayQueueConsumerIndexField",
+  "fields":[{"name":"consumerIndex"}]
+},
+{
+  "name":"io.netty.util.internal.shaded.org.jctools.queues.MpmcArrayQueueProducerIndexField",
+  "fields":[{"name":"producerIndex"}]
+},
+{
   "name":"io.netty.util.internal.shaded.org.jctools.queues.MpscArrayQueueConsumerIndexField",
   "fields":[{"name":"consumerIndex"}]
 },
@@ -468,6 +508,14 @@
 {
   "name":"io.netty.util.internal.shaded.org.jctools.queues.MpscArrayQueueProducerLimitField",
   "fields":[{"name":"producerLimit"}]
+},
+{
+  "name":"io.vertx.core.eventbus.impl.DeliveryContextBase",
+  "fields":[{"name":"interceptorIdx"}]
+},
+{
+  "name":"io.vertx.core.eventbus.impl.EventBusImpl",
+  "fields":[{"name":"inboundInterceptors"}, {"name":"outboundInterceptors"}]
 },
 {
   "name":"io.vertx.core.http.impl.Http1xOrH2CHandler",
@@ -620,7 +668,16 @@
 },
 {
   "name":"java.lang.Thread",
-  "fields":[{"name":"threadLocalRandomProbe"}]
+  "fields":[{"name":"threadLocalRandomProbe"}],
+  "methods":[{"name":"isVirtual","parameterTypes":[] }, {"name":"ofVirtual","parameterTypes":[] }]
+},
+{
+  "name":"java.lang.Thread$Builder",
+  "methods":[{"name":"factory","parameterTypes":[] }]
+},
+{
+  "name":"java.lang.Thread$Builder$OfVirtual",
+  "methods":[{"name":"name","parameterTypes":["java.lang.String","long"] }]
 },
 {
   "name":"java.lang.Throwable",
@@ -725,7 +782,7 @@
 },
 {
   "name":"java.nio.Bits",
-  "fields":[{"name":"UNALIGNED"}]
+  "fields":[{"name":"MAX_MEMORY"}, {"name":"UNALIGNED"}]
 },
 {
   "name":"java.nio.Buffer",
@@ -733,11 +790,11 @@
 },
 {
   "name":"java.nio.ByteBuffer",
-  "methods":[{"name":"alignedSlice","parameterTypes":["int"] }]
+  "methods":[{"name":"alignedSlice","parameterTypes":["int"] }, {"name":"put","parameterTypes":["int","java.nio.ByteBuffer","int","int"] }, {"name":"put","parameterTypes":["int","byte[]","int","int"] }, {"name":"slice","parameterTypes":["int","int"] }]
 },
 {
   "name":"java.nio.DirectByteBuffer",
-  "methods":[{"name":"<init>","parameterTypes":["long","int"] }]
+  "methods":[{"name":"<init>","parameterTypes":["long","int"] }, {"name":"<init>","parameterTypes":["long","long"] }]
 },
 {
   "name":"java.nio.channels.NetworkChannel",
@@ -802,6 +859,10 @@
 {
   "name":"java.util.PropertyPermission",
   "methods":[{"name":"<init>","parameterTypes":["java.lang.String","java.lang.String"] }]
+},
+{
+  "name":"java.util.SplittableRandom",
+  "methods":[{"name":"nextBytes","parameterTypes":["byte[]"] }]
 },
 {
   "name":"java.util.UUID",
@@ -912,6 +973,16 @@
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
 {
+  "name":"org.apache.kafka.common.metrics.JmxReporter",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.kafka.common.security.oauthbearer.DefaultJwtRetriever"
+},
+{
+  "name":"org.apache.kafka.common.security.oauthbearer.DefaultJwtValidator"
+},
+{
   "name":"org.apache.kafka.common.serialization.StringSerializer",
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
@@ -922,6 +993,10 @@
 {
   "name":"org.apache.kafka.common.utils.AppInfoParser$AppInfoMBean",
   "queryAllPublicMethods":true
+},
+{
+  "name":"org.apache.kafka.shaded.com.google.protobuf.ExtensionRegistry",
+  "methods":[{"name":"getEmptyRegistry","parameterTypes":[] }]
 },
 {
   "name":"org.apache.plc4x.java.modbus.ModbusDriver$ByteLengthEstimator",
@@ -963,6 +1038,10 @@
 },
 {
   "name":"org.bouncycastle.jcajce.provider.asymmetric.COMPOSITE$Mappings",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.bouncycastle.jcajce.provider.asymmetric.CompositeSignatures$Mappings",
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
 {

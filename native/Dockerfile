@@ -1,23 +1,17 @@
-# Use the smallest Debian base image
+# Use a minimal Debian base image
 FROM debian:bookworm-slim
 
-# Install any essential dependencies your "app" needs (if any)
-# Example:
-# RUN apt-get update && apt-get install -y \
-#     libssl-dev \
-#     # ... other dependencies ... \
-# && rm -rf /var/lib/apt/lists/*
+ARG APP_NAME=app
 
 # Create a directory for your application
 WORKDIR /app
 
-# Copy your application executable into the container
-COPY app .
-COPY logging.properties .
+# Copy your native executable and default logging config into the container
+COPY ${APP_NAME} /app/app
+COPY logging.properties /app/logging.properties
 
-# Make your application executable (if necessary)
+# Make your application executable
 RUN chmod +x /app/app
 
 # Set the entrypoint to directly run your application
 ENTRYPOINT ["/app/app"]
-

@@ -1,6 +1,8 @@
 app
+app-plc4x
 config.yaml
 *.exe
 *.dll
-app.build_artifacts.txt
+*.build_artifacts.txt
 classpath.txt
+svm_err_*.md

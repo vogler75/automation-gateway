@@ -43,6 +43,8 @@ Loggers:
 
 `Servers` defaults to `localhost:9092` and `TopicName` to `Gateway`. `Configs` supplies Kafka producer properties. Single records use the resolved browse path or node as key unless overridden by `KeyName`. Bulk records omit that key. The producer converts buffers to strings. Use JSON for interoperability. Binary Sparkplug payloads can be corrupted by string conversion.
 
+To verify delivery, set the Kafka logger's `LogLevel` to `FINE` and check for `Kafka send completed` with the expected topic, partition and offset. A nonnegative offset confirms the broker assigned the record an offset. With `acks=0` the producer cannot confirm delivery. The earlier `Got value` message only shows that the logger received input. Producer creation alone does not confirm broker connectivity.
+
 ## MQTT and Kafka payload formats
 
 `Logging[].Topic` selects the input. Omit the format suffix or use `:json`. LoggerBase filters out `:value` inputs. The logger's `Format` selects the output.

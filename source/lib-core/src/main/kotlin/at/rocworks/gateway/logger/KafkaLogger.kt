@@ -9,6 +9,7 @@ import io.vertx.core.json.JsonObject
 
 import io.vertx.kafka.client.producer.KafkaProducer
 import io.vertx.kafka.client.producer.KafkaProducerRecord
+import java.util.logging.Level
 
 class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
     private val servers = config.getString("Servers", "localhost:9092")
@@ -20,8 +21,7 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
     private var producer: KafkaProducer<String, String>? = null
 
     override fun open(): Future<Unit> {
-        val result = Promise.promise<Unit>()
-        try {
+        return try {
             val config: MutableMap<String, String> = HashMap()
             config["bootstrap.servers"] = servers
 
@@ -29,19 +29,20 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
             config["value.serializer"] = "org.apache.kafka.common.serialization.StringSerializer"
 
             configs?.forEach {
-                logger.info("Kafka config: ${it.key}=${it.value}")
                 config[it.key] = it.value.toString()
             }
 
             producer = KafkaProducer.create(vertx, config)
-            logger.info("Kafka connected.")
-            result.complete()
+            logger.info("Kafka producer created for topic [$topicName]")
+            Future.succeededFuture(Unit)
+        } catch (e: LinkageError) {
+            // Kafka loads default classes by name during static initialization.
+            logger.log(Level.SEVERE, "Kafka producer initialization failed", e)
+            Future.failedFuture(e)
         } catch (e: Exception) {
-            logger.severe("Kafka connect failed! [${e.message}]", )
-            e.printStackTrace()
-            result.fail(e)
+            logger.log(Level.SEVERE, "Kafka producer creation failed", e)
+            Future.failedFuture(e)
         }
-        return result.future()
     }
 
     override fun close(): Future<Unit> {
@@ -60,19 +61,23 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
         val destination = topicName?:topic.systemName
         val key = keyName?:topic.getBrowsePathOrNode().toString()
         val record = KafkaProducerRecord.create<String, String>(destination, key, payload.toString())
-        producer?.write(record)?.onComplete {
-            valueCounterOutput++
-        }?.onFailure {
-            logger.severe("Error writing record [${it.message}]")
-        }
+        send(record, 1)
     }
 
     override fun publish(topics: List<Topic>, payload: Buffer) {
         val record = KafkaProducerRecord.create<String, String>(topicName, payload.toString())
-        producer?.write(record)?.onComplete {
-            valueCounterOutput+=topics.size
-        }?.onFailure {
-            logger.severe("Error writing record [${it.message}]")
+        send(record, topics.size)
+    }
+
+    private fun send(record: KafkaProducerRecord<String, String>, count: Int) {
+        val client = checkNotNull(producer) { "Kafka producer is closed" }
+        client.send(record).onSuccess { metadata ->
+            valueCounterOutput += count
+            logger.fine {
+                "Kafka send completed: topic=${metadata.topic} partition=${metadata.partition} offset=${metadata.offset} values=$count"
+            }
+        }.onFailure { error ->
+            logger.log(Level.SEVERE, "Kafka send failed for topic [${record.topic()}]", error)
         }
     }
 }

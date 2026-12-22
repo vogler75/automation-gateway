@@ -981,8 +981,18 @@
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
 {
+  "name":"org.apache.kafka.common.metrics.JmxReporter",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
   "name":"org.apache.kafka.common.metrics.KafkaMetric",
   "fields":[{"name":"metricValueProvider"}]
+},
+{
+  "name":"org.apache.kafka.common.security.oauthbearer.DefaultJwtRetriever"
+},
+{
+  "name":"org.apache.kafka.common.security.oauthbearer.DefaultJwtValidator"
 },
 {
   "name":"org.apache.kafka.common.serialization.StringSerializer",

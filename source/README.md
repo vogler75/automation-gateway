@@ -45,7 +45,6 @@ Example configurations are available in `app/configs/` for various setups (OPC U
 | `lib-iotdb` | IoTDB logger |
 | `lib-neo4j` | Neo4j logger |
 | `lib-opensearch` | OpenSearch logger |
-| `lib-cassandra` | Cassandra logger |
 | `test` | Test application |
 
 ## Testing

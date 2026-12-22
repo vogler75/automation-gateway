@@ -27,7 +27,6 @@ The project follows a modular architecture with these main components:
    - IoTDB (`lib-iotdb`)
    - Neo4j (`lib-neo4j`)
    - OpenSearch (`lib-opensearch`)
-   - Cassandra (`lib-cassandra`)
    - Kafka, JDBC, MQTT loggers in `lib-core`
 
 4. **Event System**:
@@ -79,7 +78,7 @@ All components extend `Component` abstract class and are managed by `ComponentHa
 - `app/` - Main application entry point
 - `app-plc4x/` - PLC4X specific application variant
 - `lib-core/` - Core functionality, drivers, servers, and base loggers
-- `lib-influxdb/`, `lib-iotdb/`, `lib-neo4j/`, `lib-opensearch/`, `lib-cassandra/` - Database-specific logger implementations
+- `lib-influxdb/`, `lib-iotdb/`, `lib-neo4j/`, `lib-opensearch/` - Database-specific logger implementations
 - `lib-plc4x/` - PLC4X driver implementation
 - `test/` - Test application
 - `buildSrc/` - Gradle build conventions

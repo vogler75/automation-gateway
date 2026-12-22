@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-This repository contains an Automation Gateway built mainly in Kotlin with Gradle. The Gradle project lives under `source/`; run Gradle commands from that directory. Key modules are `app` for the main gateway, `app-plc4x` for the PLC4X-enabled variant, `lib-core` for shared drivers, servers, data routing, and common loggers, and `lib-*` modules for optional integrations such as InfluxDB, IoTDB, Neo4j, OpenSearch, Cassandra, BACnet, and PLC4X. Source files follow standard layouts such as `source/lib-core/src/main/kotlin` and `source/lib-core/src/main/java`. Example YAML configurations are in `source/app/configs/` and `source/app-plc4x/`. Docker packaging is in `docker/`; Graal/native packaging assets are in `native/`; shared schema/docs are in `doc/`.
+This repository contains an Automation Gateway built mainly in Kotlin with Gradle. The Gradle project lives under `source/`; run Gradle commands from that directory. Key modules are `app` for the main gateway, `app-plc4x` for the PLC4X-enabled variant, `lib-core` for shared drivers, servers, data routing, and common loggers, and `lib-*` modules for optional integrations such as InfluxDB, IoTDB, Neo4j, OpenSearch, BACnet, and PLC4X. Source files follow standard layouts such as `source/lib-core/src/main/kotlin` and `source/lib-core/src/main/java`. Example YAML configurations are in `source/app/configs/` and `source/app-plc4x/`. Docker packaging is in `docker/`; Graal/native packaging assets are in `native/`; shared schema/docs are in `doc/`.
 
 ## Build, Test, and Development Commands
 

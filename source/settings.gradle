@@ -12,8 +12,7 @@ include('lib-core',
         'lib-influxdb',
         'lib-iotdb',
         'lib-neo4j',
-        'lib-opensearch',
-        'lib-cassandra')
+        'lib-opensearch')
 
 dependencyResolutionManagement {
     repositories {

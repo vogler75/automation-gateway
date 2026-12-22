@@ -10,7 +10,6 @@ dependencies {
     implementation project(':lib-iotdb')
     implementation project(':lib-neo4j')
     implementation project(':lib-opensearch')
-    implementation project(':lib-cassandra')
 
     implementation libs.vertx.core
     implementation libs.vertx.lang.kotlin

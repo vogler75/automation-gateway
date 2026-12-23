@@ -1,5 +1,6 @@
 [versions]
 vertx = "4.5.37"
+netty = "4.2.19.Final"
 milo = "0.6.16"
 rxjava2 = "2.2.21"
 jjwt = "0.13.0"
@@ -21,6 +22,8 @@ mssqlJdbc = "13.6.3.jre11"
 mysqlConnector = "9.7.0"
 
 [libraries]
+netty-bom = { module = "io.netty:netty-bom", version.ref = "netty" }
+
 # Vert.x
 vertx-core = { module = "io.vertx:vertx-core", version.ref = "vertx" }
 vertx-codegen = { module = "io.vertx:vertx-codegen", version.ref = "vertx" }

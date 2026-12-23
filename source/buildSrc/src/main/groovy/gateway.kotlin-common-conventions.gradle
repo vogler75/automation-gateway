@@ -11,6 +11,9 @@ dependencies {
     // Align versions of all Kotlin components
     implementation platform('org.jetbrains.kotlin:kotlin-bom')
 
+    // Keep Vert.x, Milo and PLC4X codecs aligned with Neo4j's Netty transport.
+    implementation platform(libs.netty.bom)
+
     // Use JUnit Jupiter for testing.
     testImplementation platform('org.junit:junit-bom:5.14.5')
     testImplementation 'org.junit.jupiter:junit-jupiter'

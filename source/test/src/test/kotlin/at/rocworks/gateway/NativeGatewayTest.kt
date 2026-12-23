@@ -4,6 +4,7 @@ import io.netty.handler.codec.mqtt.MqttQoS.AT_MOST_ONCE
 import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.http.UpgradeRejectedException
 import io.vertx.core.http.WebSocketConnectOptions
 import io.vertx.core.json.JsonObject
 import io.vertx.mqtt.MqttClient
@@ -16,6 +17,7 @@ import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -29,6 +31,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit.SECONDS
 
@@ -184,9 +187,10 @@ class NativeGatewayTest {
         val opcPort = ServerSocket(0, 1, InetAddress.getByName(host)).use { it.localPort }
         val vertx = Vertx.vertx()
         try {
-            withGateway(executable(name), opcPort = opcPort) { mqttPort, output ->
+            val simulatedPlc = name == "app-plc4x"
+            withGateway(executable(name), opcPort = opcPort, simulatedPlc = simulatedPlc) { mqttPort, output ->
                 val httpPort = Regex("GraphQL server started on port ([0-9]+)").find(output)!!.groupValues[1]
-                HttpClient.newHttpClient().use { client ->
+                val namespaceIndex = HttpClient.newHttpClient().use { client ->
                     fun post(path: String, body: JsonObject, token: String? = null): HttpResponse<String> {
                         val request = HttpRequest.newBuilder(URI("http://$host:$httpPort/$path"))
                             .timeout(Duration.ofSeconds(10))
@@ -195,14 +199,40 @@ class NativeGatewayTest {
                         if (token != null) request.header("Authorization", "Bearer $token")
                         return client.send(request.build(), HttpResponse.BodyHandlers.ofString())
                     }
-                    val query = JsonObject().put("query", "{ __typename }")
+                    // Read the local OPC UA server's standard ProductName node through the driver.
+                    val query = JsonObject().put("query", """
+                        {
+                          NodeValue(System: "demo", NodeId: "i=2261") { Value StatusCode }
+                          NodeValues(System: "demo", NodeIds: ["i=2261", "s=Missing"]) { StatusCode }
+                          BrowseNode(System: "demo", NodeId: "i=85") { BrowseName }
+                          ServerInfo(System: "demo") { Namespace }
+                        }
+                    """.trimIndent())
                     assertEquals(401, post("graphql", query).statusCode())
                     val login = post("auth/login", JsonObject().put("username", "admin").put("password", password))
                     assertEquals(200, login.statusCode())
                     val token = JsonObject(login.body()).getString("access_token")
                     val response = post("graphql", query, token)
                     assertEquals(200, response.statusCode())
-                    assertEquals("Query", JsonObject(response.body()).getJsonObject("data").getString("__typename"))
+                    val body = JsonObject(response.body())
+                    check(!body.containsKey("errors")) { response.body() }
+                    val data = body.getJsonObject("data")
+                    assertEquals("Automation Gateway OPC UA Server", data.getJsonObject("NodeValue").getString("Value"))
+                    assertEquals("Good", data.getJsonObject("NodeValue").getString("StatusCode"))
+                    val statuses = data.getJsonArray("NodeValues").map { (it as JsonObject).getString("StatusCode") }
+                    assertEquals(listOf("Good", "Bad_NodeIdUnknown"), statuses)
+                    check(data.getJsonArray("BrowseNode").any { (it as JsonObject).getString("BrowseName") == "Server" })
+                    if (simulatedPlc) {
+                        val plcQuery = """{ NodeValue(Type: Plc, System: "sim", NodeId: "RANDOM/sensor:INT") { Value } }"""
+                        val plc = post("graphql", JsonObject().put("query", plcQuery), token)
+                        val value = JsonObject(plc.body()).getJsonObject("data")?.getJsonObject("NodeValue")?.getString("Value")
+                        check(value?.toIntOrNull() != null) { plc.body() }
+                    }
+                    checkGraphQLSubscription(vertx, httpPort.toInt(), token)
+                    val namespaces = data.getJsonObject("ServerInfo").getJsonArray("Namespace")
+                    namespaces.toList().indexOf("urn:rocworks:automation-gateway:opcua:server").also {
+                        check(it > 0) { "Gateway namespace missing from $namespaces" }
+                    }
                 }
                 // A bound socket can still stop responding after the initial handshake.
                 repeat(6) { attempt ->
@@ -211,6 +241,24 @@ class NativeGatewayTest {
                     client.connect(mqttPort, host).awaitResult()
                     client.disconnect().awaitResult()
                 }
+                // The gateway mirrors ProductName into its own namespace. Monitor the mirror
+                // so the test exercises the managed address space as well as the client.
+                val messages = LinkedBlockingQueue<MqttPublishMessage>()
+                val monitor = MqttClient.create(vertx).publishHandler { messages.add(it) }
+                monitor.connect(mqttPort, host).awaitResult()
+                val topics = listOf(
+                    "Opc/demo/Node/ns=$namespaceIndex;s=Opc/demo/Node/i=2261",
+                    "Opc/demo/Path/Objects/Server/ServerStatus/BuildInfo/ProductName"
+                )
+                for (topic in topics) {
+                    monitor.subscribe(topic, 0).awaitResult()
+                    val notification = messages.poll(10, SECONDS) ?: error("No OPC UA data change on $topic")
+                    assertEquals(topic, notification.topicName())
+                    val value = JsonObject(notification.payload()).getJsonObject("value")
+                    assertEquals("Automation Gateway OPC UA Server", value.getString("value"))
+                    monitor.unsubscribe(topic).awaitResult()
+                }
+                monitor.disconnect().awaitResult()
                 val wsPort = Regex("port ([0-9]+) Websocket").find(output)!!.groupValues[1].toInt()
                 val options = WebSocketConnectOptions().setHost(host).setPort(wsPort)
                     .setURI("/mqtt").addSubProtocol("mqtt")
@@ -229,11 +277,44 @@ class NativeGatewayTest {
         }
     }
 
+    private fun checkGraphQLSubscription(vertx: Vertx, port: Int, token: String) {
+        val options = WebSocketConnectOptions().setHost(host).setPort(port)
+            .setURI("/graphql").addSubProtocol("graphql-transport-ws")
+        val client = vertx.createWebSocketClient()
+        val rejected = assertThrows(ExecutionException::class.java) {
+            client.connect(options.putHeader("Authorization", "Bearer invalid")).awaitResult()
+        }
+        assertEquals(401, (rejected.cause as UpgradeRejectedException).status)
+
+        val socket = client.connect(options.putHeader("Authorization", "Bearer $token")).awaitResult()
+        try {
+            val messages = LinkedBlockingQueue<String>()
+            socket.textMessageHandler { messages.add(it) }
+            fun receive() = JsonObject(messages.poll(10, SECONDS) ?: error("No GraphQL WebSocket response"))
+            socket.writeTextMessage("""{"type":"connection_init"}""").awaitResult()
+            assertEquals("connection_ack", receive().getString("type"))
+
+            val query = """subscription { NodeValue(System: "demo", NodeId: "i=2261") { Value StatusCode } }"""
+            val request = JsonObject().put("id", "1").put("type", "subscribe")
+                .put("payload", JsonObject().put("query", query))
+            socket.writeTextMessage(request.encode()).awaitResult()
+            val response = receive()
+            assertEquals("next", response.getString("type"), response.encode())
+            val value = response.getJsonObject("payload").getJsonObject("data").getJsonObject("NodeValue")
+            assertEquals("Automation Gateway OPC UA Server", value.getString("Value"))
+            assertEquals("Good", value.getString("StatusCode"))
+            socket.writeTextMessage("""{"id":"1","type":"complete"}""").awaitResult()
+        } finally {
+            socket.close().awaitResult()
+        }
+    }
+
     private fun withGateway(
         executable: File,
         brokerPort: Int? = null,
         opcPort: Int? = null,
         kafkaPort: Int? = null,
+        simulatedPlc: Boolean = false,
         test: (Int, String) -> Unit
     ) {
         val config = File(workDir, "config-test.yaml")
@@ -260,12 +341,20 @@ class NativeGatewayTest {
                   Port: $opcPort
                   BindAddresses: ["$host"]
                   EndpointAddresses: ["$host"]
+                  Topics:
+                    - Topic: Opc/demo/Node/i=2261
             Drivers:
               OpcUa:
                 - Id: demo
                   EndpointUrl: "opc.tcp://$host:$opcPort/server"
                   SecurityPolicyUri: http://opcfoundation.org/UA/SecurityPolicy#None
         """.trimIndent())
+        if (simulatedPlc) config.appendText("\n" + """
+              Plc4x:
+                - Id: sim
+                  Url: "simulated:local"
+                  ReadTimeout: 5000
+        """.trimIndent().prependIndent("  "))
         if (brokerPort != null) config.appendText("\n" + """
             Drivers:
               Mqtt:
@@ -313,7 +402,8 @@ class NativeGatewayTest {
                 val servicesReady = opcPort == null || ("GraphQL server started on port" in output &&
                     "OpcUaDriver/demo started successfully" in output && "MqttServer/ws started successfully" in output)
                 val kafkaReady = kafkaPort == null || "KafkaLogger/Kafka1 started successfully" in output
-                if (port != null && driverReady && servicesReady && kafkaReady) {
+                val plcReady = !simulatedPlc || "Plc4xDriver/sim started successfully" in output
+                if (port != null && driverReady && servicesReady && kafkaReady && plcReady) {
                     test(port, output)
                     check(process.isAlive) { "Gateway exited during the test" }
                     return

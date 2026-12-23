@@ -14,8 +14,14 @@ dependencies {
     // Keep Vert.x, Milo and PLC4X codecs aligned with Neo4j's Netty transport.
     implementation platform(libs.netty.bom)
 
+    // BACnet4J and InfluxDB request older versions on their compile classpaths.
+    implementation platform(libs.slf4j.bom)
+    constraints {
+        implementation libs.rxjava3
+    }
+
     // Use JUnit Jupiter for testing.
-    testImplementation platform('org.junit:junit-bom:5.14.5')
+    testImplementation platform(libs.junit.bom)
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }

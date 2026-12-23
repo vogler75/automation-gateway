@@ -98,7 +98,8 @@ class WebConfig(private val port: Int, configFileName: String) : AbstractVerticl
             }
         }
 
-        val server = vertx.createHttpServer().requestHandler(router).listen(port) {
+        val server = vertx.createHttpServer().requestHandler(router)
+        server.listen(port).onComplete {
             if (it.succeeded()) {
                 logger.info("HTTP Server started on port $port")
             } else {

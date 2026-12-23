@@ -5,7 +5,7 @@ import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.logger.LoggerBase
 import io.vertx.core.Future
 import io.vertx.core.Promise
-import io.vertx.core.buffer.impl.BufferImpl
+import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonObject
 import org.apache.iotdb.session.Session
 import org.apache.tsfile.enums.TSDataType
@@ -99,7 +99,7 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
                         val map = value.entries.associate { item -> item.key.toString() to item.value }
                         TSDataType.TEXT to JsonObject(map).toString()
                     }
-                    is BufferImpl -> TSDataType.TEXT to value.toString()
+                    is Buffer -> TSDataType.TEXT to value.toString()
                     else -> {
                         val type=value.javaClass.canonicalName
                         val hash=type+"::"+point.topic.hashCode()

@@ -6,17 +6,16 @@ import io.vertx.core.Future
 import io.vertx.core.Promise
 import io.vertx.core.json.JsonObject
 import java.time.YearMonth
-import org.apache.http.HttpHost
-import org.apache.http.auth.AuthScope
-import org.apache.http.auth.UsernamePasswordCredentials
-import org.apache.http.impl.client.BasicCredentialsProvider
+import org.apache.hc.core5.http.HttpHost
+import org.apache.hc.client5.http.auth.AuthScope
+import org.apache.hc.client5.http.auth.UsernamePasswordCredentials
+import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider
 import org.opensearch.client.RestClient
 import org.opensearch.client.json.jackson.JacksonJsonpMapper
 import org.opensearch.client.opensearch.OpenSearchClient
 import org.opensearch.client.opensearch.core.BulkRequest
 import org.opensearch.client.opensearch.core.bulk.BulkOperation
 import org.opensearch.client.opensearch.core.bulk.IndexOperation
-import org.opensearch.client.transport.OpenSearchTransport
 import org.opensearch.client.transport.rest_client.RestClientTransport
 import java.time.format.DateTimeFormatter
 
@@ -61,7 +60,7 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
     private val username = config.getString("Username", "")
     private val password = config.getString("Password", "")
 
-    private val httpHost = HttpHost(host, port)
+    private val httpHost = HttpHost(host.substringBefore("://", "http"), host.substringAfter("://"), port)
     private val credentialsProvider = BasicCredentialsProvider()
 
     //Initialize the client
@@ -78,7 +77,7 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
             val transport = RestClientTransport(restClient, JacksonJsonpMapper())
             credentialsProvider.setCredentials(
                 AuthScope(httpHost),
-                UsernamePasswordCredentials(username, password)
+                UsernamePasswordCredentials(username, password.toCharArray())
             )
             client = OpenSearchClient(transport)
             logger.info("OpenSearch connected.")
@@ -94,6 +93,7 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
 
     override fun close(): Future<Unit> {
         val promise = Promise.promise<Unit>()
+        client?._transport()?.close()
         client = null
         promise.complete()
         return promise.future()

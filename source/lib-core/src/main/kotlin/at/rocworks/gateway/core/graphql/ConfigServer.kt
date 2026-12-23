@@ -131,7 +131,8 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     }
 
     private fun checkAuthorization(env: DataFetchingEnvironment) {
-        val routingContext: RoutingContext = env.graphQlContext.get(RoutingContext::class.java)
+        val routingContext = env.graphQlContext.get<RoutingContext>(RoutingContext::class.java)
+            ?: throw Exception("Unauthorized!")
         val token = routingContext.get<String>("Authorization")
         if (token == null || !tokens.containsKey(token)) {
             throw Exception("Unauthorized!")
@@ -285,7 +286,7 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
         val log = if (type.isNotEmpty() && id.isNotEmpty()) {
             ComponentLogger.getMessages(type, id, last)
         } else {
-            val component = env.getSource<GqlComponent>()
+            val component = env.getSource<GqlComponent>() ?: return emptyList()
             ComponentLogger.getMessages(component.type.toString(), component.id, last)
         }
         return log.map {

@@ -6,33 +6,25 @@ import at.rocworks.gateway.core.data.TopicStatus
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.opcua.OpcUaServer
 import at.rocworks.gateway.core.service.ComponentLogger
-import io.vertx.core.buffer.impl.BufferImpl
+import io.vertx.core.buffer.Buffer
 import org.eclipse.milo.opcua.sdk.core.AccessLevel
 import org.eclipse.milo.opcua.sdk.core.Reference
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer as MiloOpcUaServer
-import org.eclipse.milo.opcua.sdk.server.api.AddressSpaceComposite
+import org.eclipse.milo.opcua.sdk.server.ManagedNamespaceWithLifecycle
 import org.eclipse.milo.opcua.sdk.server.nodes.UaFolderNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaVariableNode
-import org.eclipse.milo.opcua.stack.core.BuiltinDataType
-import org.eclipse.milo.opcua.stack.core.Identifiers
+import org.eclipse.milo.opcua.stack.core.OpcUaDataType
+import org.eclipse.milo.opcua.stack.core.NodeIds
 import org.eclipse.milo.opcua.stack.core.types.builtin.*
-import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UShort
 import java.time.Instant
 
 
 class OpcUaGatewayNodes(
     private val config: OpcUaServer,
-    private val server: MiloOpcUaServer,
-    composite: AddressSpaceComposite,
-    private val namespaceIndex: UShort
-) : OpcUaSampledSpace(config, server, composite) {
+    server: MiloOpcUaServer
+) : ManagedNamespaceWithLifecycle(server, "urn:rocworks:automation-gateway:opcua:server") {
     private val logger = ComponentLogger.getLogger(this::class.java.simpleName)
-
-    init {
-        lifecycleManager.addStartupTask {            
-        }
-    }
 
     private fun inverseReferenceTo(node: UaNode, targetNodeId: NodeId, typeId: NodeId) {
         node.addReference(
@@ -63,9 +55,7 @@ class OpcUaGatewayNodes(
 
     private fun newVariableValue(id: String, topic: Topic, dataValue: DataValue) {
         addVariableFolder(topic)?.let { (name, folder) ->
-            val dataTypeId = if (dataValue.value.dataType.isPresent)
-                dataValue.value.dataType.get().toNodeId(server.namespaceTable).get()
-            else BuiltinDataType.Variant.nodeId
+            val dataTypeId = dataValue.value.dataType.orElse(OpcUaDataType.Variant).nodeId
             val variableNode = addVariableNode(
                 folder,
                 name,
@@ -106,7 +96,7 @@ class OpcUaGatewayNodes(
             null
         else {
             val name = parts.last()
-            val node = parts.dropLast(1).fold(Identifiers.ObjectsFolder) { parent, item ->
+            val node = parts.dropLast(1).fold(NodeIds.ObjectsFolder) { parent, item ->
                 val path = "${parent.identifier}/${item}"
                 if (folderNodes[path] == null) {
                     val folder = addFolderNode(parent, item)
@@ -126,7 +116,7 @@ class OpcUaGatewayNodes(
         dataTypeId: NodeId,
         dataValue: DataValue,
         nodeId: NodeId = NodeId(namespaceIndex, parent.identifier.toString()+"/"+name),
-        referenceTypeId: NodeId = Identifiers.HasComponent
+        referenceTypeId: NodeId = NodeIds.HasComponent
     ): UaVariableNode {
         val variableNode = UaVariableNode.UaVariableNodeBuilder(nodeContext).run {
             setNodeId(nodeId)
@@ -135,7 +125,7 @@ class OpcUaGatewayNodes(
             setBrowseName(QualifiedName(parent.namespaceIndex, name))
             setDisplayName(LocalizedText.english(name))
             setDataType(dataTypeId)
-            setTypeDefinition(Identifiers.BaseDataVariableType)
+            setTypeDefinition(NodeIds.BaseDataVariableType)
             setMinimumSamplingInterval(100.0)
             setValue(dataValue)
             build()
@@ -175,7 +165,7 @@ class OpcUaGatewayNodes(
         variableTopics[id]?.let { topic ->
             val data = TopicValue(
                 value = dataValue.value.value,
-                statusCode = if (dataValue.statusCode?.isGood == true) TopicStatus.GOOD else TopicStatus.BAD,
+                statusCode = if (dataValue.statusCode.isGood) TopicStatus.GOOD else TopicStatus.BAD,
                 sourceTime = dataValue.sourceTime?.javaInstant ?: Instant.now(),
                 serverTime = dataValue.serverTime?.javaInstant ?: Instant.now()
             )
@@ -185,7 +175,7 @@ class OpcUaGatewayNodes(
 
     private fun getDataValue(data: TopicValue): DataValue {
         val value = when (data.value) {
-            is BufferImpl -> Variant(data.value.toString()) // MQTT Driver with RAW Format sends a BufferImpl
+            is Buffer -> Variant(data.value.toString()) // MQTT Driver with RAW Format sends a Buffer
             else -> Variant(data.value)
         }
         return DataValue(
@@ -214,7 +204,7 @@ class OpcUaGatewayNodes(
         inverseReferenceTo(
             folderNode,
             parentNodeId,
-            Identifiers.HasComponent
+            NodeIds.HasComponent
         )
 
         return folderNode

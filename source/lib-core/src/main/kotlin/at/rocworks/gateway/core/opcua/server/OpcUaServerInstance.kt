@@ -7,20 +7,23 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider
 
 import org.eclipse.milo.opcua.sdk.server.AbstractLifecycle
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer as MiloOpcUaServer
-import org.eclipse.milo.opcua.sdk.server.api.config.OpcUaServerConfig
+import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfig
+import org.eclipse.milo.opcua.sdk.server.EndpointConfig
+import org.eclipse.milo.opcua.sdk.server.identity.AnonymousIdentityValidator
+import org.eclipse.milo.opcua.sdk.server.identity.CompositeValidator
 import org.eclipse.milo.opcua.sdk.server.identity.UsernameIdentityValidator
 import org.eclipse.milo.opcua.stack.core.Stack
-import org.eclipse.milo.opcua.stack.core.security.DefaultCertificateManager
-import org.eclipse.milo.opcua.stack.core.security.DefaultTrustListManager
-import org.eclipse.milo.opcua.stack.core.security.SecurityPolicy
+import org.eclipse.milo.opcua.stack.core.NodeIds
+import org.eclipse.milo.opcua.stack.core.security.*
 import org.eclipse.milo.opcua.stack.core.transport.TransportProfile
 import org.eclipse.milo.opcua.stack.core.types.builtin.DateTime
 import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText
 import org.eclipse.milo.opcua.stack.core.types.enumerated.MessageSecurityMode
 import org.eclipse.milo.opcua.stack.core.types.structured.*
 import org.eclipse.milo.opcua.stack.core.util.validation.ValidationCheck
-import org.eclipse.milo.opcua.stack.server.EndpointConfiguration
-import org.eclipse.milo.opcua.stack.server.security.DefaultServerCertificateValidator
+import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransport
+import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransportConfig
+import java.security.cert.X509Certificate
 import java.security.Security
 
 import java.text.SimpleDateFormat
@@ -30,7 +33,7 @@ class OpcUaServerInstance(val config: OpcUaServer) : AbstractLifecycle() {
 
     private val logger = ComponentLogger.getLogger(this::class.java.simpleName, config.getComponentId())
 
-    private val identityValidator = UsernameIdentityValidator(true) { authChallenge ->
+    private val identityValidator = UsernameIdentityValidator { authChallenge ->
         val username = authChallenge.username
         val password = authChallenge.password
 
@@ -42,7 +45,7 @@ class OpcUaServerInstance(val config: OpcUaServer) : AbstractLifecycle() {
     }
 
     private val gatewayServer: MiloOpcUaServer
-    private val gatewayNamespace: OpcUaNamespace
+    private val trustListManager: FileBasedTrustListManager
     val gatewayNodes: OpcUaGatewayNodes
 
     companion object {
@@ -54,54 +57,53 @@ class OpcUaServerInstance(val config: OpcUaServer) : AbstractLifecycle() {
 
     init {
         val keyStore = KeyStoreLoader.keyStoreLoader
-        val trustListManager = DefaultTrustListManager(KeyStoreLoader.getPkiDir().toFile())
-
+        val pkiDir = KeyStoreLoader.getPkiDir()
+        trustListManager = FileBasedTrustListManager.createAndInitialize(pkiDir)
+        val quarantine = FileBasedCertificateQuarantine.create(pkiDir.resolve("rejected/certs"))
+        val certificateStore = MemoryCertificateStore().apply {
+            set(
+                NodeIds.RsaSha256ApplicationCertificateType,
+                CertificateStore.Entry(keyStore.clientKeyPair.private, keyStore.clientCertificateChain)
+            )
+        }
+        val validator = DefaultServerCertificateValidator(
+            trustListManager, ValidationCheck.ALL_OPTIONAL_CHECKS, quarantine
+        )
         val certificateManager = DefaultCertificateManager(
-            keyStore.clientKeyPair,
-            keyStore.clientCertificateChain
+            DefaultCertificateGroup(trustListManager, certificateStore, quarantine, validator)
         )
-
-        val certificateValidator = DefaultServerCertificateValidator(
-            trustListManager,
-            ValidationCheck.ALL_OPTIONAL_CHECKS
-        )
-
-        val endpoints = createEndpointConfigurations(certificateManager)
+        val endpoints = createEndpointConfigurations(keyStore.clientCertificate)
 
         val serverConfig = OpcUaServerConfig.builder()
             .setProductUri(config.productUri)
-            .setApplicationUri(config.productUri)
+            .setApplicationUri(KeyStoreLoader.APPLICATION_URI)
             .setApplicationName(LocalizedText.english(config.productName))
             .setBuildInfo(buildInfo())
-            .setTrustListManager(trustListManager)
             .setCertificateManager(certificateManager)
-            .setCertificateValidator(certificateValidator)
-            .setIdentityValidator(identityValidator)
+            .setIdentityValidator(CompositeValidator(AnonymousIdentityValidator.INSTANCE, identityValidator))
             .setEndpoints(endpoints)
             .setLimits(OpcUaServerLimits)
             .build()
 
-        gatewayServer = MiloOpcUaServer(serverConfig)
-        gatewayNamespace = OpcUaNamespace(gatewayServer)
-        gatewayNamespace.startup()
-
-        gatewayNodes = OpcUaGatewayNodes(
-            config,
-            gatewayServer,
-            gatewayNamespace,
-            gatewayNamespace.namespaceIndex
-        )
+        gatewayServer = MiloOpcUaServer(serverConfig) {
+            OpcTcpServerTransport(OpcTcpServerTransportConfig.newBuilder().build())
+        }
+        gatewayNodes = OpcUaGatewayNodes(config, gatewayServer)
         gatewayNodes.startup()
     }
 
     override fun onStartup() {
         Stack.ConnectionLimits.RATE_LIMIT_ENABLED = true
-        gatewayServer.startup()?.get()
+        gatewayServer.startup().get()
     }
 
     override fun onShutdown() {
-        gatewayNamespace.shutdown()
-        gatewayServer.shutdown()?.get()
+        try {
+            gatewayNodes.shutdown()
+            gatewayServer.shutdown().get()
+        } finally {
+            trustListManager.close()
+        }
     }
 
     private fun buildInfo(): BuildInfo {
@@ -126,8 +128,8 @@ class OpcUaServerInstance(val config: OpcUaServer) : AbstractLifecycle() {
         )
     }
 
-    private fun createEndpointConfigurations(certificateManager: DefaultCertificateManager): Set<EndpointConfiguration> {
-        val endpointConfigurations = LinkedHashSet<EndpointConfiguration>()
+    private fun createEndpointConfigurations(certificate: X509Certificate): Set<EndpointConfig> {
+        val endpointConfigurations = LinkedHashSet<EndpointConfig>()
 
         val userTokenPolicies = mutableListOf<UserTokenPolicy>().apply {
             add(OpcUaServerConfig.USER_TOKEN_POLICY_ANONYMOUS)
@@ -140,15 +142,13 @@ class OpcUaServerInstance(val config: OpcUaServer) : AbstractLifecycle() {
 
         for (bindAddress in bindAddresses) {
             for (hostname in endpointAddresses) {
-                val builder = EndpointConfiguration.newBuilder()
+                val builder = EndpointConfig.newBuilder()
                     .setTransportProfile(TransportProfile.TCP_UASC_UABINARY)
                     .setBindAddress(bindAddress)
                     .setBindPort(config.bindPort)
                     .setHostname(hostname)
                     .setPath(config.bindPath)
-                    .setCertificate {
-                        certificateManager.certificates.first()
-                    }
+                    .setCertificate(certificate)
                     .addTokenPolicies(*userTokenPolicies.toTypedArray())
 
                 val securityPolicies = config.securityPolicies.mapNotNull {

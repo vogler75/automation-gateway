@@ -14,7 +14,8 @@ dependencies {
     implementation libs.vertx.service.discovery
     testImplementation libs.vertx.mqtt
     testImplementation libs.vertx.kafka.client
-    kafkaBroker 'org.apache.kafka:kafka_2.13:4.2.0'
+    testImplementation libs.kafka.clients
+    kafkaBroker libs.kafka.broker
     kafkaBroker libs.slf4j.simple
 
     runtimeOnly libs.slf4j.simple

@@ -19,7 +19,10 @@ dependencies {
     runtimeOnly libs.slf4j.simple
     runtimeOnly libs.hsqldb
     runtimeOnly libs.postgresql
-    runtimeOnly libs.crate.jdbc
+    runtimeOnly(libs.crate.jdbc) {
+        // OpenSearch supplies Commons Logging, which already supports SLF4J.
+        exclude group: 'org.slf4j', module: 'jcl-over-slf4j'
+    }
     runtimeOnly libs.mssql.jdbc
     runtimeOnly(libs.mysql.connector.j) {
         // Protobuf is only used for MySQL X DevAPI and conflicts with Protobuf 3 from IoTDB/Tahu

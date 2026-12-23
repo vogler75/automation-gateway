@@ -6,9 +6,8 @@ import at.rocworks.gateway.core.logger.LoggerBase
 import at.rocworks.gateway.core.service.ServiceHandler
 import io.vertx.core.Future
 import io.vertx.core.Promise
-import io.vertx.core.buffer.impl.BufferImpl
+import io.vertx.core.buffer.Buffer
 import io.vertx.core.eventbus.DeliveryOptions
-import io.vertx.core.impl.ConcurrentHashSet
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.servicediscovery.Status
@@ -26,6 +25,7 @@ import org.neo4j.driver.Values.parameters
 
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -41,7 +41,7 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
     private var session : Session? = null
 
     private val writePathStop = AtomicBoolean(false)
-    private val writePathIds = ConcurrentHashSet<Value>()
+    private val writePathIds = ConcurrentHashMap.newKeySet<Value>()
     private val writePathQueue = LinkedBlockingQueue<Pair<Value, DataPoint>>()
 
     private val opcWriteNodesQuery = """
@@ -129,10 +129,10 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
                     "${type}/${system}/Schema",
                     JsonObject().put("NodeIds", nodeIds),
                     DeliveryOptions().setSendTimeout(60000L*10)) // TODO: configurable?
-                {
+                .onComplete {
                     done = true
                     logger.info("Schema response [${system}] [${it.succeeded()}] [${it.cause()?.message ?: ""}]")
-                    val result = (it.result().body()?: JsonArray())
+                    val result = (it.result()?.body()?: JsonArray())
                     promise.complete(Pair(it.succeeded(), result))
                 }
             }
@@ -326,7 +326,7 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
                 "System" to point.topic.systemName,
                 "NodeId" to point.topic.getBrowsePathOrNode().toString(),
                 "Status" to point.value.statusAsString(),
-                "Value" to if (point.value.value is BufferImpl) point.value.valueAsString() else point.value.valueAsObject(),
+                "Value" to if (point.value.value is Buffer) point.value.valueAsString() else point.value.valueAsObject(),
                 "DataType" to point.value.dataTypeName(),
                 "ServerTime" to point.value.serverTimeAsISO(),
                 "SourceTime" to point.value.sourceTimeAsISO())

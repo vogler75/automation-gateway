@@ -116,9 +116,8 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
     }
 
     private fun connectPlc4xDriver() {
-        plc = PlcDriverManager.getDefault().getConnectionManager().getConnection(url)
+        plc = PlcDriverManager.getDefault().connectionFactory.getConnection(url)
         plc?.let {
-            it.connect()
             val info = (if (it.metadata?.isReadSupported == true) "Read " else " ") +
                     (if (it.metadata?.isWriteSupported == true) "Write " else " ") +
                     if (it.metadata?.isSubscribeSupported == true) "Subscribe " else " "

@@ -21,7 +21,7 @@ class EventBus(val logger: Logger) {
         request.put("Topic", target.encodeToJson())
         request.put("Buffer", data)
 
-        vertx.eventBus().request<JsonObject>(address, request) {
+        vertx.eventBus().request<JsonObject>(address, request).onComplete {
             logger.finest { "Publish response [${it.succeeded()}] [${it.result()?.body()}]" }
         }
     }
@@ -44,7 +44,7 @@ class EventBus(val logger: Logger) {
         request.put("Topic", data.topic.encodeToJson())
         request.put("Value", data.value.encodeToJson())
 
-        vertx.eventBus().request<JsonObject>(address, request) {
+        vertx.eventBus().request<JsonObject>(address, request).onComplete {
             logger.finest { "Publish response [${it.succeeded()}] [${it.result()?.body()}]" }
         }
     }
@@ -64,7 +64,7 @@ class EventBus(val logger: Logger) {
         val request = JsonObject()
             .put("ClientId", clientId)
             .put("Topic", topic.encodeToJson())
-        vertx.eventBus().request<JsonObject>(address, request) {
+        vertx.eventBus().request<JsonObject>(address, request).onComplete {
             logger.fine { "Subscribe response [${it.succeeded()}] [${it.result()?.body()}]" }
             if (it.succeeded() && it.result().body().getBoolean("Ok")) {
                 onComplete(true, consumer)
@@ -85,7 +85,7 @@ class EventBus(val logger: Logger) {
         request.put("Topic", topic.encodeToJson())
         val address = "${topic.systemType}/${topic.systemName}"
         logger.fine { "Unsubscribe from [${address}] [$topic]" }
-        vertx.eventBus().request<JsonObject>("${address}/Unsubscribe", request) {
+        vertx.eventBus().request<JsonObject>("${address}/Unsubscribe", request).onComplete {
             logger.fine { "Unsubscribe response [${it.succeeded()}] [${it.result()?.body()}]" }
             val ok = it.succeeded() && it.result().body().getBoolean("Ok")
             onComplete(ok)
@@ -102,7 +102,7 @@ class EventBus(val logger: Logger) {
             val request = JsonObject().put("ClientId", clientId)
             request.put("Topics", JsonArray(group.value.map { it.encodeToJson() }))
             val address = "${group.key}/Unsubscribe"
-            vertx.eventBus().request<JsonObject>(address, request) {
+            vertx.eventBus().request<JsonObject>(address, request).onComplete {
                 logger.fine { "Unsubscribe response [${it.succeeded()}] [${it.result()?.body()}]" }
                 val ok = it.succeeded() && it.result().body().getBoolean("Ok")
                 onComplete(ok, group.value)

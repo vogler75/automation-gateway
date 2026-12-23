@@ -82,6 +82,10 @@ class JWTAuthHandler(
 
         val token = authHeader.substring(BEARER_PREFIX.length)
 
+        // Keep the handshake request available while JWT validation runs on a worker.
+        // Vert.x needs to install the WebSocket handlers before receiving the request end.
+        val upgrade = context.request().takeIf { it.canUpgradeToWebSocket() }
+        upgrade?.pause()
         authService.validateToken(token)
             .onSuccess { claims ->
                 try {
@@ -94,9 +98,12 @@ class JWTAuthHandler(
                 } catch (e: Exception) {
                     logger.severe("Failed to extract user context: ${e.message}")
                     sendUnauthorized(context, "Invalid token claims")
+                } finally {
+                    upgrade?.resume()
                 }
             }
             .onFailure { error ->
+                upgrade?.resume()
                 logger.warning("Token validation failed for path $path: ${error.message}")
                 sendUnauthorized(context, "Invalid or expired token")
             }

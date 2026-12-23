@@ -60,7 +60,7 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
             }
         }
 
-        client!!.connect(port, host) {
+        client!!.connect(port, host).onComplete {
             logger.info("Mqtt client connect [${it.succeeded()}] [${it.cause() ?: ""}]")
             if (it.succeeded()) {
                 logger.fine { "Connected to MQTT broker." }
@@ -75,7 +75,7 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
     override fun close(): Future<Unit> {
         val promise = Promise.promise<Unit>()
         enabled = false
-        client!!.disconnect {
+        client!!.disconnect().onComplete {
             promise.complete()
             logger.info("Mqtt client disconnect [${it.succeeded()}]")
         }

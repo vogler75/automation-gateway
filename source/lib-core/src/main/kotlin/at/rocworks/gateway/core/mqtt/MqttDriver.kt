@@ -122,7 +122,7 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
     }
 
     private fun connectMqttClient(promise: Promise<Boolean>) {
-        client?.connect(port, host) {
+        client?.connect(port, host)?.onComplete {
             logger.info("Mqtt client connect [${it.succeeded()}] [${it.cause() ?: ""}]")
             if (it.succeeded()) {
                 promise.complete(true)
@@ -137,7 +137,7 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
 
     override fun disconnect(): Future<Boolean> {
         val promise = Promise.promise<Boolean>()
-        client?.disconnect {
+        client?.disconnect()?.onComplete {
             logger.info("Mqtt client disconnect [${it.succeeded()}]")
             promise.complete(it.succeeded())
         } ?: promise.fail("Client is null!")

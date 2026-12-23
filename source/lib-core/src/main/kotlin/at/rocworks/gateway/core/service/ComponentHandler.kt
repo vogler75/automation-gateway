@@ -136,7 +136,7 @@ class ComponentHandler(
         var record = components["$type/$id"]
         if (record != null && record.component != null) {
             val component = record.component!!
-            vertx.deployVerticle(component) { result ->
+            vertx.deployVerticle(component).onComplete { result ->
                 if (result.succeeded()) {
                     logger.info("Component ${component.getComponentName()} started successfully")
                 } else {
@@ -149,7 +149,7 @@ class ComponentHandler(
     fun undeployComponent(type: Component.ComponentType, id: String) {
         val record = components["$type/$id"]
         if (record != null && record.component != null) {
-            vertx.undeploy(record.component!!.deploymentID()) { result ->
+            vertx.undeploy(record.component!!.deploymentID()).onComplete { result ->
                 if (result.succeeded()) {
                     logger.info("Component stopped successfully")
                 } else {

@@ -45,7 +45,7 @@ class ImplyLogger(config: JsonObject) : LoggerBase(config) {
         client.postAbs(url)
             .putHeader("Authorization", "Basic $apiKey")
             .putHeader("Content-Type", "application/json")
-            .sendJsonObject(payload) { ar ->
+            .sendJsonObject(payload).onComplete { ar ->
                 if (ar.succeeded()) {
                     val response = ar.result()
                     logger.info("Response: ${response.statusCode()}: ${response.bodyAsString()}")
@@ -121,7 +121,7 @@ class ImplyLogger(config: JsonObject) : LoggerBase(config) {
         client.postAbs(url)
             .putHeader("Authorization", "Basic $apiKey")
             .putHeader("Content-Type", "application/json")
-            .sendJsonObject(payload) { ar ->
+            .sendJsonObject(payload).onComplete { ar ->
                 if (ar.succeeded()) {
                     val response = ar.result()
                     logger.info("Response: ${response.statusCode()}: ${response.bodyAsString()}")
@@ -193,7 +193,7 @@ class ImplyLogger(config: JsonObject) : LoggerBase(config) {
             client.postAbs(url)
                 .putHeader("Authorization", "Basic $apiKey")
                 .putHeader("Content-Type", "application/json")
-                .sendBuffer(Buffer.buffer(payload)) { ar ->
+                .sendBuffer(Buffer.buffer(payload)).onComplete { ar ->
                     if (ar.succeeded()) {
                         val statusCode = ar.result().statusCode()
                         if (statusCode == 200 || statusCode == 202) {

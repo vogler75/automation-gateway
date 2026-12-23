@@ -1,32 +1,40 @@
 [versions]
-vertx = "4.5.37"
-netty = "4.2.19.Final"
-milo = "0.6.16"
-rxjava2 = "2.2.21"
+vertx = "5.2.5"
+netty = "4.2.22.Final"
+milo = "1.2.0"
+rxjava3 = "3.1.12"
+kafka = "4.4.0"
+junit = "6.1.3"
+guava = "33.8.0-jre"
 jjwt = "0.13.0"
 jbcrypt = "0.4"
 tahu = "1.0.21"
 slf4j = "2.0.20"
-plc4x = "0.13.1"
-bacnet4j = "5.0.2"
+plc4x = "1.0.0"
+bacnet4j = "6.1.3"
 influxdbV1 = "2.25"
-influxdbV2 = "6.12.0"
-iotdb = "1.3.7"
-neo4j = "5.28.16"
-opensearchJava = "2.26.0"
-opensearchRest = "2.19.8"
+influxdbV2 = "8.0.0"
+iotdb = "2.0.12"
+neo4j = "6.5.0"
+opensearchJava = "3.11.1"
+opensearchRest = "3.10.1"
 hsqldb = "2.7.4"
 postgresql = "42.7.15"
 crateJdbc = "2.8.0"
 mssqlJdbc = "13.6.3.jre11"
-mysqlConnector = "9.7.0"
+mysqlConnector = "26.10.0"
 
 [libraries]
 netty-bom = { module = "io.netty:netty-bom", version.ref = "netty" }
 
+slf4j-bom = { module = "org.slf4j:slf4j-bom", version.ref = "slf4j" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+kafka-clients = { module = "org.apache.kafka:kafka-clients", version.ref = "kafka" }
+kafka-broker = { module = "org.apache.kafka:kafka_2.13", version.ref = "kafka" }
+
 # Vert.x
 vertx-core = { module = "io.vertx:vertx-core", version.ref = "vertx" }
-vertx-codegen = { module = "io.vertx:vertx-codegen", version.ref = "vertx" }
+vertx-codegen = { module = "io.vertx:vertx-codegen-api", version.ref = "vertx" }
 vertx-lang-kotlin = { module = "io.vertx:vertx-lang-kotlin", version.ref = "vertx" }
 vertx-mqtt = { module = "io.vertx:vertx-mqtt", version.ref = "vertx" }
 vertx-config-yaml = { module = "io.vertx:vertx-config-yaml", version.ref = "vertx" }
@@ -36,14 +44,15 @@ vertx-web-graphql = { module = "io.vertx:vertx-web-graphql", version.ref = "vert
 vertx-kafka-client = { module = "io.vertx:vertx-kafka-client", version.ref = "vertx" }
 vertx-web = { module = "io.vertx:vertx-web", version.ref = "vertx" }
 
-# OPC UA (Eclipse Milo 0.6.x)
-milo-sdk-client = { module = "org.eclipse.milo:sdk-client", version.ref = "milo" }
-milo-sdk-server = { module = "org.eclipse.milo:sdk-server", version.ref = "milo" }
-milo-dictionary-manager = { module = "org.eclipse.milo:dictionary-manager", version.ref = "milo" }
-milo-dictionary-reader = { module = "org.eclipse.milo:dictionary-reader", version.ref = "milo" }
+# OPC UA (Eclipse Milo)
+milo-sdk-client = { module = "org.eclipse.milo:milo-sdk-client", version.ref = "milo" }
+milo-sdk-server = { module = "org.eclipse.milo:milo-sdk-server", version.ref = "milo" }
+milo-dictionary-manager = { module = "org.eclipse.milo:milo-dtd-manager", version.ref = "milo" }
+milo-dictionary-reader = { module = "org.eclipse.milo:milo-dtd-reader", version.ref = "milo" }
 
 # Core utilities, auth & protocols
-rxjava2 = { module = "io.reactivex.rxjava2:rxjava", version.ref = "rxjava2" }
+rxjava3 = { module = "io.reactivex.rxjava3:rxjava", version.ref = "rxjava3" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
 jjwt-api = { module = "io.jsonwebtoken:jjwt-api", version.ref = "jjwt" }
 jjwt-impl = { module = "io.jsonwebtoken:jjwt-impl", version.ref = "jjwt" }
 jjwt-jackson = { module = "io.jsonwebtoken:jjwt-jackson", version.ref = "jjwt" }

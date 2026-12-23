@@ -10,7 +10,6 @@ import at.rocworks.gateway.core.opcua.driver.OpcUaMonitoredItem
 import com.google.common.cache.CacheBuilder
 import com.google.common.cache.CacheLoader
 import com.google.common.cache.LoadingCache
-import io.vertx.core.AsyncResult
 import io.vertx.core.Future
 import io.vertx.core.Promise
 import io.vertx.core.buffer.Buffer
@@ -19,15 +18,14 @@ import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.eclipse.milo.opcua.sdk.client.OpcUaClient
-import org.eclipse.milo.opcua.sdk.client.api.UaClient
-import org.eclipse.milo.opcua.sdk.client.api.config.OpcUaClientConfigBuilder
-import org.eclipse.milo.opcua.sdk.client.api.identity.AnonymousProvider
-import org.eclipse.milo.opcua.sdk.client.api.identity.IdentityProvider
-import org.eclipse.milo.opcua.sdk.client.api.identity.UsernameProvider
-import org.eclipse.milo.opcua.sdk.client.api.subscriptions.UaMonitoredItem
-import org.eclipse.milo.opcua.sdk.client.api.subscriptions.UaSubscription
-import org.eclipse.milo.opcua.sdk.client.api.subscriptions.UaSubscriptionManager.SubscriptionListener
-import org.eclipse.milo.opcua.sdk.client.model.nodes.objects.ServerTypeNode
+import org.eclipse.milo.opcua.sdk.client.OpcUaClientConfigBuilder
+import org.eclipse.milo.opcua.sdk.client.identity.AnonymousProvider
+import org.eclipse.milo.opcua.sdk.client.identity.IdentityProvider
+import org.eclipse.milo.opcua.sdk.client.identity.UsernameProvider
+import org.eclipse.milo.opcua.sdk.client.subscriptions.OpcUaMonitoredItem as MiloMonitoredItem
+import org.eclipse.milo.opcua.sdk.client.subscriptions.OpcUaSubscription
+import org.eclipse.milo.opcua.sdk.client.subscriptions.OpcUaSubscription.SubscriptionListener
+import org.eclipse.milo.opcua.sdk.client.model.objects.ServerTypeNode
 import org.eclipse.milo.opcua.sdk.client.nodes.UaNode
 import org.eclipse.milo.opcua.stack.core.*
 import org.eclipse.milo.opcua.stack.core.security.SecurityPolicy
@@ -45,7 +43,6 @@ import java.time.Instant
 import java.util.*
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Predicate
@@ -90,7 +87,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private val writeSchemaToFile: Boolean = config.getBoolean("WriteSchemaToFile", false)
 
     private var client: OpcUaClient? = null
-    private var subscription: UaSubscription? = null
+    private var subscription: OpcUaSubscription? = null
 
     private val defaultRetryWaitTime = 5000
 
@@ -143,7 +140,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
         pathNodeIdCache = CacheBuilder.newBuilder()
             .maximumSize(maximumSize)
-            .expireAfterAccess(expireAfterSeconds, TimeUnit.SECONDS)
+            .expireAfterAccess(Duration.ofSeconds(expireAfterSeconds))
             .build(
                 object : CacheLoader<String, List<Pair<NodeId, String>>>() {
                     override fun load(id: String): List<Pair<NodeId, String>> {
@@ -186,51 +183,25 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     private val subscriptionListener: SubscriptionListener = object : SubscriptionListener {
-        override fun onKeepAlive(subscription: UaSubscription, publishTime: DateTime) {}
-        override fun onStatusChanged(subscription: UaSubscription, status: StatusCode) {
+        override fun onStatusChanged(subscription: OpcUaSubscription, status: StatusCode) {
             logger.info("onStatusChanged: $status")
         }
 
-        override fun onPublishFailure(exception: UaException) {
-            logger.warning("onPublishFailure: " + exception.message)
-        }
-
-        override fun onNotificationDataLost(subscription: UaSubscription) {
+        override fun onNotificationDataLost(subscription: OpcUaSubscription) {
             logger.warning("onNotificationDataLost")
         }
 
-        override fun onSubscriptionTransferFailed(subscription: UaSubscription, statusCode: StatusCode) {
-            logger.warning("onSubscriptionTransferFailed: $statusCode")
-            createSubscription { }
+        override fun onTransferFailed(subscription: OpcUaSubscription, statusCode: StatusCode) {
+            logger.warning("onTransferFailed: $statusCode")
+            createSubscription().onFailure { logger.severe("Cannot restore subscription: $it") }
         }
     }
 
-    override fun connect(): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
-        try {
-            createClientAsync().onComplete { createResult: AsyncResult<Boolean> ->
-                if (createResult.succeeded()) {
-                    connectClientAsync().onComplete { connectResult: AsyncResult<Boolean> ->
-                        if (connectResult.succeeded()) {
-                            logger.fine { "Connect succeeded." }
-                            client!!.addFaultListener { serviceFault ->
-                                logger.warning("Service Fault: $serviceFault")
-                            }
-
-                            client!!.subscriptionManager.addSubscriptionListener(subscriptionListener)
-                            createSubscription { result ->
-                                promise.complete(result)
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            logger.severe(e.toString())
-            promise.fail(e)
+    override fun connect(): Future<Boolean> =
+        createClientAsync().compose { connectClientAsync() }.compose {
+            client!!.addFaultListener { fault -> logger.warning("Service Fault: $fault") }
+            createSubscription()
         }
-        return promise.future()
-    }
 
     private fun browseSchema(nodeId: String): JsonArray {
         logger.fine { "Start object browsing [${nodeId}]..." }
@@ -243,14 +214,8 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun disconnect(): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
-        if (client==null) promise.complete()
-        else {
-            client!!.disconnect().thenAccept {
-                promise.complete(true)
-            }
-        }
-        return promise.future()
+        val current = client ?: return Future.succeededFuture(true)
+        return Future.fromCompletionStage(current.disconnectAsync()).map(true)
     }
 
     override fun shutdown() {
@@ -258,19 +223,14 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         disconnect()
     }
 
-    private fun createSubscription(onComplete: (Boolean)->Unit) {
-        client!!.subscriptionManager
-            .createSubscription(subscriptionSamplingInterval)
-            .whenCompleteAsync { s, e ->
-                if (e == null) {
-                    subscription = s
-                    resubscribe()
-                    onComplete(true)
-                } else {
-                    logger.severe("Unable to create subscription, reason: " + e.message)
-                    onComplete(false)
-                }
-            }
+    private fun createSubscription(): Future<Boolean> {
+        val next = OpcUaSubscription(client!!, subscriptionSamplingInterval)
+        next.setSubscriptionListener(subscriptionListener)
+        return Future.fromCompletionStage(next.createAsync(), vertx.orCreateContext).map {
+            subscription = next
+            resubscribe()
+            true
+        }
     }
 
     private fun createClientAsync(): Future<Boolean> {
@@ -289,18 +249,19 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                             .filter(endpointFilter())
                             .map { endpoint: EndpointDescription -> endpointUpdater(endpoint) }
                             .findFirst()
-                    }
+                    },
+                    { transport -> transport.setConnectTimeout(uint(connectTimeout)) }
                 ) { configBuilder: OpcUaClientConfigBuilder ->
                     configBuilder
                         .setApplicationName(LocalizedText.english(KeyStoreLoader.APPLICATION_NAME))
                         .setApplicationUri(KeyStoreLoader.APPLICATION_URI)
-                        .setCertificate(KeyStoreLoader.keyStoreLoader.clientCertificate)
-                        .setKeyPair(KeyStoreLoader.keyStoreLoader.clientKeyPair)
+                        .setCertificateIdentity(
+                            KeyStoreLoader.keyStoreLoader.clientKeyPair,
+                            *KeyStoreLoader.keyStoreLoader.clientCertificateChain
+                        )
                         .setIdentityProvider(identityProvider)
-                        .setRequestTimeout(uint((requestTimeout)))
-                        .setConnectTimeout(uint((connectTimeout)))
-                        .setKeepAliveFailuresAllowed(uint((keepAliveFailuresAllowed)))
-                        .build()
+                        .setRequestTimeout(uint(requestTimeout))
+                        .setKeepAliveFailuresAllowed(uint(keepAliveFailuresAllowed))
                 }
                 logger.fine { "OpcUaClient created." }
                 promise.complete(true)
@@ -323,7 +284,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         if (client == null) {
             promise.fail("ConnectClientAsync where client==null!")
         } else {
-            client!!.connect().whenCompleteAsync { _: UaClient?, e: Throwable? ->
+            client!!.connectAsync().whenComplete { _, e ->
                 if (e == null) {
                     logger.info("OpcUaClient connected [${id}] [${endpointUrl}]")
                     promise.complete(true)
@@ -387,12 +348,9 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun subscribeTopics(topics: List<Topic>): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
-        Future.all(
-            subscribeNodes(topics.filter { it.topicType === Topic.TopicType.Node }),
-            subscribePaths(topics.filter { it.topicType === Topic.TopicType.Path })
-        ).onComplete { promise.complete(it.succeeded()) }
-        return promise.future()
+        val nodes = subscribeNodes(topics.filter { it.topicType == Topic.TopicType.Node })
+        val paths = subscribePaths(topics.filter { it.topicType == Topic.TopicType.Path })
+        return Future.all(nodes, paths).map { nodes.result() && paths.result() }
     }
 
     private fun getVariantOfValue(value: Buffer, nodeId: NodeId): Variant {
@@ -405,26 +363,26 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private fun getVariantOfValue(value: String, nodeId: NodeId): Variant {
         try {
             return when (val type = client!!.addressSpace.getVariableNode(nodeId).dataType.identifier) {
-                Identifiers.String.identifier -> Variant(value)
-                Identifiers.Float.identifier -> Variant(value.toFloat())
-                Identifiers.Double.identifier -> Variant(value.toDouble())
+                NodeIds.String.identifier -> Variant(value)
+                NodeIds.Float.identifier -> Variant(value.toFloat())
+                NodeIds.Double.identifier -> Variant(value.toDouble())
 
-                Identifiers.Int16.identifier -> Variant(value.toShort())
-                Identifiers.Int32.identifier -> Variant(value.toInt())
-                Identifiers.Integer.identifier -> Variant(value.toInt())
+                NodeIds.Int16.identifier -> Variant(value.toShort())
+                NodeIds.Int32.identifier -> Variant(value.toInt())
+                NodeIds.Integer.identifier -> Variant(value.toInt())
 
-                Identifiers.UInt16.identifier -> Variant(ushort(value.toShort()))
-                Identifiers.UInt32.identifier -> Variant(uint(value.toInt()))
-                Identifiers.UInteger.identifier -> Variant(uint(value.toInt()))
+                NodeIds.UInt16.identifier -> Variant(ushort(value.toShort()))
+                NodeIds.UInt32.identifier -> Variant(uint(value.toInt()))
+                NodeIds.UInteger.identifier -> Variant(uint(value.toInt()))
 
-                Identifiers.Int64.identifier -> Variant(value.toLong())
-                Identifiers.UInt64.identifier -> Variant(ulong(value.toLong()))
+                NodeIds.Int64.identifier -> Variant(value.toLong())
+                NodeIds.UInt64.identifier -> Variant(ulong(value.toLong()))
 
-                Identifiers.SByte.identifier,
-                Identifiers.Byte.identifier -> Variant(
+                NodeIds.SByte.identifier,
+                NodeIds.Byte.identifier -> Variant(
                     ubyte(value.toByteArray(StandardCharsets.UTF_8)[0])
                 )
-                Identifiers.Boolean.identifier -> Variant(
+                NodeIds.Boolean.identifier -> Variant(
                     !(value == "0" || value.equals("false", ignoreCase = true))
                 )
                 else -> {
@@ -446,7 +404,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     override fun publishTopic(topic: Topic, value: Buffer): Future<Boolean> {
         val ret = Promise.promise<Boolean>()
         try {
-            fun dataValue(nodeId: NodeId) = DataValue(getVariantOfValue(value, nodeId), null, writeGetTime())
+            fun dataValue(nodeId: NodeId) = DataValue(getVariantOfValue(value, nodeId), StatusCode.GOOD, writeGetTime())
             writeValue(topic, ::dataValue, ret)
         } catch (e: NumberFormatException) {
             logger.warning("Not a valid number [${value}] for numeric tag [${topic}] value!")
@@ -497,31 +455,18 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                 }
                 if (nodeIds.size > 0) {
                     try {
-                        val results = client!!.writeValues(nodeIds, dataValues).get()
+                        val results = client!!.writeValues(nodeIds, dataValues)
                         results.zip(promises).forEach {
                             if (!it.first.isGood) logger.warning("Writing value was not good [${it.first}]")
                             it.second.complete(it.first.isGood)
                         }
                     } catch (e: Exception) {
                         logger.warning("Write value threw exception [${e.message}]")
+                        promises.forEach { it.tryFail(e) }
                     }
                 }
             }
         }
-
-    private fun writeValueAsync(nodeId: NodeId, dataValue: DataValue): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
-        client!!.writeValue(nodeId, dataValue).thenAccept { status: StatusCode ->
-            if (status.isGood) {
-                logger.finest { "Wrote [${dataValue.value.toString()}] to nodeId=[${nodeId}]" }
-                promise.complete(true)
-            } else {
-                logger.warning("Wrote [${dataValue.value.toString()}] to nodeId=[${nodeId}] with status $status")
-                promise.complete(false)
-            }
-        }
-        return promise.future()
-    }
 
     private var lastWriteFailures = 0
     private fun writeValueQueued(nodeId: NodeId, dataValue: DataValue): Future<Boolean> {
@@ -545,8 +490,8 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     override fun readServerInfo(): JsonObject {
         val result = JsonObject()
         val serverNode = client!!.addressSpace.getObjectNode(
-            Identifiers.Server,
-            Identifiers.ServerType
+            NodeIds.Server,
+            NodeIds.ServerType
         ) as ServerTypeNode
 
         // Read properties of the Server object...
@@ -566,29 +511,22 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
     override fun readHandler(message: Message<JsonObject>) {
         val node = message.body().getValue("NodeId")
-        when {
-            node != null && node is String -> {
-                val nodeId = NodeId.parse(node)
-                client!!.readValue(0.0, TimestampsToReturn.Both, nodeId).thenAccept { value ->
-                    val result = fromDataValue(value).encodeToJson()
-                    message.reply(JsonObject().put("Ok", true).put("Result", result))
+        try {
+            val nodeIds = when (node) {
+                is String -> listOf(NodeId.parse(node))
+                is JsonArray -> node.map { NodeId.parse(it as String) }
+                else -> return message.fail(-1, "Invalid NodeId in read request")
+            }
+            client!!.readValuesAsync(0.0, TimestampsToReturn.Both, nodeIds)
+                .thenApply { values ->
+                    val result = values.map { fromDataValue(it).encodeToJson() }
+                    JsonObject().put("Ok", true).put("Result", if (node is String) result.single() else JsonArray(result))
                 }
-            }
-            node != null && node is JsonArray -> {
-                val nodeIds = node.mapNotNull { if (it is String) NodeId.parse(it) else null }
-                client!!.readValues(0.0, TimestampsToReturn.Both, nodeIds).thenAccept { list ->
-                    val result = JsonArray()
-                    list.forEach {
-                        result.add(fromDataValue(it).encodeToJson())
-                    }
-                    message.reply(JsonObject().put("Ok", true).put("Result", result))
+                .whenComplete { reply, error ->
+                    if (error == null) message.reply(reply) else message.fail(-1, error.message)
                 }
-            }
-            else -> {
-                val err = String.format("Invalid format in read request!")
-                message.reply(JsonObject().put("Ok", false))
-                logger.severe(err)
-            }
+        } catch (e: Exception) {
+            message.fail(-1, e.message)
         }
     }
 
@@ -598,7 +536,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             node != null && node is String -> {
                 val nodeId = NodeId.parse(node)
                 val value = message.body().getString("Value", "")
-                val dataValue = DataValue(getVariantOfValue(value, nodeId), null, writeGetTime())
+                val dataValue = DataValue(getVariantOfValue(value, nodeId), StatusCode.GOOD, writeGetTime())
                 writeValueQueued(nodeId, dataValue).onComplete {
                     message.reply(JsonObject().put("Ok", it.succeeded() && it.result()))
                 }
@@ -610,7 +548,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                         val nodeId = NodeId.parseSafe(it.first as String)
                         if (nodeId.isPresent) {
                             val variant = getVariantOfValue(it.second as String, nodeId.get())
-                            val dataValue = DataValue(variant, null, writeGetTime())
+                            val dataValue = DataValue(variant, StatusCode.GOOD, writeGetTime())
                             writeValueQueued(nodeId.get(), dataValue) // TODO: optimize and replace with client.writeValues(nodeIds, dataValues)
                         } else null
                     } else null
@@ -627,109 +565,51 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         }
     }
 
-    private fun subscribeNodes(topics: List<Topic>) : Future<Boolean> {
-        val ret = Promise.promise<Boolean>()
-        if (topics.isEmpty()) ret.complete(true)
-        else {
-            logger.fine { "Subscribe nodes [${ topics.size}] sampling interval [${monitoringParametersSamplingInterval}]" }
-            val nodeIds = topics.map { NodeId.parseOrNull(it.topicNode) }.toList()
-            val requests = ArrayList<MonitoredItemCreateRequest>()
-
-            val dataChangeFilter = ExtensionObject.encode(client!!.staticSerializationContext, DataChangeFilter(
-                dataChangeTrigger,
-                uint(DeadbandType.None.value),
-                0.0
-            ));
-
-            nodeIds.forEach { nodeId ->
-                val clientHandle = subscription!!.nextClientHandle()
-                requests.add(
-                    MonitoredItemCreateRequest(
-                        ReadValueId(nodeId, AttributeId.Value.uid(),null, QualifiedName.NULL_VALUE),
-                        MonitoringMode.Reporting,
-                        MonitoringParameters(
-                            clientHandle,
-                            monitoringParametersSamplingInterval,
-                            dataChangeFilter,
-                            monitoringParametersBufferSize,
-                            monitoringParametersDiscardOldest
-                        )
-                    )
-                )
+    private fun subscribeNodes(topics: List<Topic>): Future<Boolean> {
+        if (topics.isEmpty()) return Future.succeededFuture(true)
+        val current = subscription ?: return Future.failedFuture("Missing OPC UA subscription")
+        // Milo synchronizes monitored items with a blocking call. Serialize changes on a worker.
+        return vertx.executeBlocking(Callable {
+            val filter = DataChangeFilter(dataChangeTrigger, uint(DeadbandType.None.value), 0.0)
+            val requested = topics.associateBy { topic ->
+                MiloMonitoredItem.newDataItem(NodeId.parse(topic.topicNode)).apply {
+                    setSamplingInterval(monitoringParametersSamplingInterval)
+                    setQueueSize(monitoringParametersBufferSize)
+                    setDiscardOldest(monitoringParametersDiscardOldest)
+                    setFilter(filter)
+                    setDataValueListener { _, data -> valueConsumer(topic, data) }
+                }
             }
-
-            // when creating items in MonitoringMode.Reporting this callback is where each item needs to have its
-            // value/event consumer hooked up. The alternative is to create the item in sampling mode, hook up the
-            // consumer after the creation call completes, and then change the mode for all items to reporting.
-            val onItemCreated =
-                UaSubscription.ItemCreationCallback { item: UaMonitoredItem, nr: Int ->
-                    val topic = topics[nr]
-                    if (item.statusCode.isGood)
-                        registry.addMonitoredItem(OpcUaMonitoredItem(item), topic)
-                    item.setValueConsumer { data: DataValue ->
-                        //println("callback: id="+ item.monitoredItemId+ " : size=" +topics.size + " : "+ item.clientHandle.toInt() + " : " + item.readValueId.nodeId.toParseableString() + " : " + data.value.toString())
-                        valueConsumer(topic, data)
-                    }
+            current.addMonitoredItems(requested.keys.toList())
+            current.createMonitoredItems { it in requested }.mapNotNull { result ->
+                val item = result.monitoredItem()
+                if (result.isGood) {
+                    item to requested.getValue(item)
+                } else {
+                    current.removeMonitoredItem(item)
+                    logger.warning("Failed to monitor ${item.readValueId.nodeId}: ${result.operationResult().orElse(result.serviceResult())}")
+                    null
                 }
-
-            subscription!!
-                .createMonitoredItems(TimestampsToReturn.Both, requests, onItemCreated)
-                .thenAccept { monitoredItems: List<UaMonitoredItem> ->
-                    try {
-                        for (item in monitoredItems) {
-                            if (item.statusCode.isGood) {
-                                logger.finest { "Monitored item created for nodeId ${item.readValueId.nodeId}" }
-                            } else {
-                                logger.warning("Failed to create item for nodeId ${item.readValueId.nodeId} (status=${item.statusCode})")
-                            }
-                        }
-                        ret.complete(true)
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        ret.fail(e)
-                    }
-                }
+            }
+        }).map { results ->
+            val created = results.orEmpty()
+            created.forEach { (item, topic) -> registry.addMonitoredItem(OpcUaMonitoredItem(item), topic) }
+            created.isNotEmpty()
         }
-        return ret.future()
     }
 
-    private fun subscribePaths(topics: List<Topic>) : Future<Boolean> {
-        val ret = Promise.promise<Boolean>()
-        vertx.executeBlocking(Callable {
-            if (topics.isEmpty()) ret.complete(true)
-            else
-                try {
-                    val resolvedTopics = mutableListOf<Topic>()
-                    topics.forEach { topic ->
-                        logger.fine { "Subscribe path [${topic.topicPath}]" }
-                        val resolvedNodeIds = pathNodeIdCache.get(topic.topicPath)
-                        resolvedTopics.addAll(resolvedNodeIds.map {
-                            Topic(
-                                topicName = topic.topicName,
-                                systemType = topic.systemType,
-                                topicType = topic.topicType, // Topic.TopicType.Node,
-                                systemName = topic.systemName,
-                                topicPath = topic.topicPath,
-                                topicNode = it.first.toParseableString(),
-                                dataFormat = topic.dataFormat,
-                                browsePath = BrowsePath(it.second)
-                            )
-                        })
-                    }
-                    logger.fine { "Browse path result size [${resolvedTopics.size}]" }
-                    if (topics.isEmpty()) {
-                        ret.complete(true)
-                    } else if (resolvedTopics.size>0) {
-                        subscribeNodes(resolvedTopics).onComplete(ret)
-                    } else {
-                        ret.complete(false)
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    ret.fail(e)
+    private fun subscribePaths(topics: List<Topic>): Future<Boolean> {
+        if (topics.isEmpty()) return Future.succeededFuture(true)
+        return vertx.executeBlocking(Callable {
+            topics.flatMap { topic ->
+                logger.fine { "Subscribe path [${topic.topicPath}]" }
+                pathNodeIdCache.get(topic.topicPath).map { (nodeId, path) ->
+                    topic.copy(topicNode = nodeId.toParseableString(), browsePath = BrowsePath(path))
                 }
-        })
-        return ret.future()
+            }
+        }).compose { resolved ->
+            if (resolved.isNullOrEmpty()) Future.succeededFuture(false) else subscribeNodes(resolved)
+        }
     }
 
     private fun getRootNodeIdOfName(item: String) = when (item) {
@@ -740,22 +620,14 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         else -> item
     }
 
-    override fun unsubscribeTopics(topics: List<Topic>, items: List<MonitoredItem>) : Future<Boolean> {
-        val ret = Promise.promise<Boolean>()
-        try {
-            val opcUaItems = items.map { (it as OpcUaMonitoredItem).item }
-            logger.finest { "Unsubscribe items [${opcUaItems.joinToString(",") { it.readValueId.nodeId.toString() }}]" }
-            if (items.isNotEmpty()) {
-                subscription!!.deleteMonitoredItems(opcUaItems)
-            }
-            ret.complete(true)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            ret.fail(e)
-        }
-        return ret.future()
+    override fun unsubscribeTopics(topics: List<Topic>, items: List<MonitoredItem>): Future<Boolean> {
+        if (items.isEmpty()) return Future.succeededFuture(true)
+        val current = subscription ?: return Future.failedFuture("Missing OPC UA subscription")
+        return vertx.executeBlocking(Callable {
+            current.removeMonitoredItems(items.map { (it as OpcUaMonitoredItem).item })
+            current.deleteMonitoredItems().all { it.isGood }
+        }).map { it == true }
     }
-
 
     private fun valueConsumer(topic: Topic, data: DataValue) {
         try {
@@ -791,11 +663,13 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             val result = JsonArray()
 
             fun addResult(references: List<ReferenceDescription>) {
-                references.filter {
-                    it.referenceTypeId == BuiltinReferenceType.Organizes.nodeId ||
-                    it.referenceTypeId == BuiltinReferenceType.HasComponent.nodeId ||
-                    it.referenceTypeId == BuiltinReferenceType.HasProperty.nodeId
-                }.forEach { rd ->
+                references.forEach { rd ->
+                    val referenceType = when (rd.referenceTypeId) {
+                        NodeIds.Organizes -> "Organizes"
+                        NodeIds.HasComponent -> "HasComponent"
+                        NodeIds.HasProperty -> "HasProperty"
+                        else -> return@forEach
+                    }
                     counter++
                     if (counter % 1000 == 0) { // It's faster not do get the current time with every item
                         val tNow = Instant.now()
@@ -810,7 +684,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                     item.put("DisplayName", rd.displayName.text)
                     item.put("NodeId", rd.nodeId.toParseableString())
                     item.put("NodeClass", rd.nodeClass.toString())
-                    item.put("ReferenceType", BuiltinReferenceType.getReferenceMap()[rd.referenceTypeId]?.browseName?.name ?: "")
+                    item.put("ReferenceType", referenceType)
 
                     if (rd.nodeClass === NodeClass.Variable || !flat) result.add(item)
 
@@ -832,26 +706,21 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             val browse = BrowseDescription(
                 startNodeId,
                 if (reverse) BrowseDirection.Inverse else BrowseDirection.Forward,
-                Identifiers.References,
+                NodeIds.References,
                 true,
                 uint(NodeClass.Object.value or NodeClass.Variable.value),
                 uint(BrowseResultMask.All.value)
             )
 
             try {
-                val browseResult = client!!.browse(browse).get()
-                if (browseResult.references != null) {
-                    addResult(browseResult.references.asList())
-                    var continuationPoint = browseResult.continuationPoint
-                    while (continuationPoint != null && continuationPoint.isNotNull) {
-                        val nextResult = client!!.browseNext(false, continuationPoint).get()
-                        addResult(nextResult.references.asList())
-                        continuationPoint = nextResult.continuationPoint
-                    }
+                var page = client!!.browse(browse)
+                while (true) {
+                    addResult(page.references.orEmpty().asList())
+                    val continuation = page.continuationPoint
+                    if (continuation == null || !continuation.isNotNull) break
+                    page = client!!.browseNext(false, listOf(continuation)).results.orEmpty().single()
                 }
-            } catch (e: InterruptedException) {
-                logger.severe("Browsing nodeId [${startNodeId}] exception: [${e.message}]")
-            } catch (e: ExecutionException) {
+            } catch (e: UaException) {
                 logger.severe("Browsing nodeId [${startNodeId}] exception: [${e.message}]")
             }
 
@@ -937,11 +806,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             is DataValue -> value.toString()
             else -> value
         }
-        val statusCode = if (v.statusCode!=null) {
-            val x = StatusCodes.lookup(v.statusCode!!.value)
-            if (x.isPresent) x.get().first()
-            else ""
-        } else ""
+        val statusCode = StatusCodes.lookup(v.statusCode.value).map { it.first() }.orElse("")
         return TopicValue(
             value = result,
             statusCode = statusCode,

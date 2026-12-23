@@ -121,9 +121,9 @@ object Common {
                 // Retrieve Config
                 retrieveConfig(vertx, result.second)?.let { config ->
                     // Go through the configuration file
-                    config.getConfig { cfg ->
+                    config.getConfig().onComplete { cfg ->
                         logger.info("Loading Configuration...")
-                        if (cfg != null && cfg.succeeded()) {
+                        if (cfg.succeeded()) {
                             val componentHandler = ComponentHandler(vertx, cfg.result(), factory)
                             val envConfigName = "GATEWAY_CONFIG_PORT"
                             val envConfigPort = System.getenv(envConfigName) ?: "empty"

@@ -31,14 +31,12 @@ class ServiceHandler(val vertx: Vertx, val logger: Logger) {
     }
 
     fun registerService(type: String, name: String, endpoint: String): Future<Record> {
-        val promise = Promise.promise<Record>()
         val record = Record()
             .setType(type)
             .setName(name)
             .setLocation(JsonObject()
                 .put("endpoint", endpoint))
-        discovery.publish(record, promise)
-        return promise.future()
+        return discovery.publish(record)
     }
 
     companion object {
@@ -55,7 +53,7 @@ class ServiceHandler(val vertx: Vertx, val logger: Logger) {
 
     private fun getServiceRecord(type: String, name: String): Future<Record> {
         val promise = Promise.promise<Record>()
-        discovery.getRecord({ r -> r.name == name && r.type == type }) { record ->
+        discovery.getRecord { r -> r.name == name && r.type == type }.onComplete { record ->
             if (record.succeeded() && record.result() != null) {
                 promise.complete(record.result())
             } else {

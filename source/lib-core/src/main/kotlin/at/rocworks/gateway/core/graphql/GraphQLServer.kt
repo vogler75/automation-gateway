@@ -14,7 +14,7 @@ import graphql.schema.DataFetcher
 import graphql.schema.DataFetchingEnvironment
 import graphql.schema.idl.*
 
-import io.reactivex.*
+import io.reactivex.rxjava3.core.*
 import io.vertx.core.*
 
 import io.vertx.core.eventbus.DeliveryOptions
@@ -148,10 +148,10 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     "${type}/${system}/Schema",
                     JsonObject().put("NodeIds", nodeIds),
                     DeliveryOptions().setSendTimeout(60000L*10)) // TODO: configurable?
-                {
+                .onComplete {
                     done = true
                     logger.info("Schema response [${system}] [${it.succeeded()}] [${it.cause()?.message ?: ""}]")
-                    val result = it.result().body() ?: JsonArray()
+                    val result = it.result()?.body() ?: JsonArray()
                     schemas.put(system, result)
                     promise.complete(it.succeeded())
                 }
@@ -416,7 +416,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             val promise = CompletableFuture<Map<String, Any?>>()
             val (type, system) = getEnvTypeAndSystem(env)
             try {
-                vertx.eventBus().request<JsonObject>("$type/$system/ServerInfo", JsonObject()) {
+                vertx.eventBus().request<JsonObject>("$type/$system/ServerInfo", JsonObject()).onComplete {
                     logger.finest { "getServerInfo read response [${it.succeeded()}] [${it.result()?.body()}]" }
                     if (it.succeeded()) {
                         val result = it.result().body().getJsonObject("Result")
@@ -441,7 +441,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     private fun getEnvArgument(env: DataFetchingEnvironment, name: String): String? {
         val ctx: Map<String, Any>? = env.getSource()
-        return env.getArgumentOrDefault(name, ctx?.get(name) as String?)
+        return env.getArgument<String>(name) ?: ctx?.get(name) as? String
     }
 
     private fun getEnvTypeAndSystem(env: DataFetchingEnvironment): Pair<String, String> {
@@ -470,7 +470,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             try {
                 logger.finest { "getNodeValue read request..." }
                 val address = "$type/$system/Read"
-                vertx.eventBus().request<JsonObject>(address, request) { response ->
+                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
                     logger.finest { "getNodeValue read response [${response.succeeded()}] [${response.result()?.body()}]" }
                     if (response.succeeded()) {
                         try {
@@ -516,7 +516,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             try {
                 logger.finest { "getNodeValues read request..." }
                 val address = "$type/$system/Read"
-                vertx.eventBus().request<JsonObject>(address, request) { response ->
+                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
                     logger.finest { "getNodeValues read response [${response.succeeded()}] [${response.result()?.body()}]" }
                     if (response.succeeded()) {
                         val list = response.result().body().getJsonArray("Result")
@@ -553,7 +553,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             logger.finest { "setNodeValue $type $system $nodeId $value" }
             try {
                 val address = "$type/$system/Write"
-                vertx.eventBus().request<JsonObject>(address, request) { response ->
+                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
                     logger.finest { "setNodeValue write response [${response.succeeded()}] [${response.result()?.body()}]" }
                     promise.complete(
                         if (response.succeeded()) {
@@ -577,8 +577,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             val promise = CompletableFuture<List<Boolean>>()
 
             val (type, system) = getEnvTypeAndSystem(env)
-            val nodeIds = env.getArgument("NodeIds") as List<String>
-            val values = env.getArgument("Values") as List<String>
+            val nodeIds = env.getArgument<List<String>>("NodeIds").orEmpty()
+            val values = env.getArgument<List<String>>("Values").orEmpty()
 
             val request = JsonObject()
             request.put("NodeId", nodeIds)
@@ -586,7 +586,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
             try {
                 val address = "$type/$system/Write"
-                vertx.eventBus().request<JsonObject>(address, request) { response ->
+                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
                     logger.finest { "setNodeValues write response [${response.succeeded()}] [${response.result()?.body()}]" }
                     promise.complete(
                         if (response.succeeded()) {
@@ -621,7 +621,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
             try {
                 val address = "$type/$system/Browse"
-                vertx.eventBus().request<JsonObject>(address, request) { response ->
+                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
                     logger.finest { "Browse response [${response.succeeded()}] [${response.result()?.body()}]" }
                     if (response.succeeded()) {
                         try {
@@ -676,7 +676,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                 request.put("Reverse", true)
                 try {
                     val address = "$type/$system/Browse"
-                    vertx.eventBus().request<JsonObject>(address, request) { response ->
+                    vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
                         logger.finest { "Browse response [${response.succeeded()}] [${response.result()?.body()}]" }
                         if (response.succeeded()) {
                             try {
@@ -724,7 +724,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                 request.put("NodeId", nodeId)
                 val address = "$type/$system/Browse"
                 vertx.eventBus()
-                    .request<JsonObject>(address, request) { response ->
+                    .request<JsonObject>(address, request).onComplete { response ->
                         logger.finest { "getNodes browse response [${response.succeeded()}] [${response.result()?.body()}]" }
                         if (response.succeeded()) {
                             val result = response.result().body().getJsonArray("Result")?.filterIsInstance<JsonObject>()
@@ -784,7 +784,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                 logger.info("Unsubscribe [${consumer.address()}] [${uuid}]")
                 consumer.unregister()
                 val request = JsonObject().put("ClientId", uuid).put("Topics", listOf(topic.encodeToJson()))
-                vertx.eventBus().request<JsonObject>("${topic.systemType}/${topic.systemName}/Unsubscribe", request) {
+                vertx.eventBus().request<JsonObject>("${topic.systemType}/${topic.systemName}/Unsubscribe", request).onComplete {
                     logger.info("Unsubscribe response [${it.succeeded()}] [${it.result()?.body()}]")
                 }
             }
@@ -793,7 +793,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         val request = JsonObject().put("ClientId", uuid).put("Topic", topic.encodeToJson())
         val address = "${topic.systemType}/${topic.systemName}/Subscribe"
         logger.info("Subscribe [${address}] [${uuid}]...")
-        vertx.eventBus().request<JsonObject>(address, request) {
+        vertx.eventBus().request<JsonObject>(address, request).onComplete {
             if (it.succeeded()) {
                 logger.info("Subscribe response [${topic.topicName}] [${it.result().body().getBoolean("Ok")}] [${uuid}]")
             } else {
@@ -828,7 +828,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     consumer.unregister()
                     val topic = Topic.parseTopic(consumer.address())
                     val request = JsonObject().put("ClientId", uuid).put("Topics", listOf(topic.encodeToJson()))
-                    vertx.eventBus().request<JsonObject>("${topic.systemType}/${system}/Unsubscribe", request) {
+                    vertx.eventBus().request<JsonObject>("${topic.systemType}/${system}/Unsubscribe", request).onComplete {
                         logger.info("Unsubscribe response [${it.succeeded()}] [${it.result()?.body()}]")
                     }
                 }
@@ -840,7 +840,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             val request = JsonObject().put("ClientId", uuid).put("Topic", topic.encodeToJson())
             val address = "${topic.systemType}/${topic.systemName}/Subscribe"
             logger.info("Subscribe [${address}] [${uuid}]...")
-            vertx.eventBus().request<JsonObject>(address, request) {
+            vertx.eventBus().request<JsonObject>(address, request).onComplete {
                 if (it.succeeded()) {
                     logger.info("Subscribe response [${topic.topicName}] [${it.result().body().getBoolean("Ok")}] [${uuid}]")
                 } else {
@@ -885,7 +885,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                 request.put("T2", t2.toEpochMilli())
 
                 vertx.eventBus()
-                    .request<JsonObject>("${Common.BUS_ROOT_URI_LOG}/$log/QueryHistory", request) { message ->
+                    .request<JsonObject>("${Common.BUS_ROOT_URI_LOG}/$log/QueryHistory", request).onComplete { message ->
                         val list =  message.result()?.body()?.getJsonArray("Result") ?: JsonArray()
                         logger.fine { "Query response [${message.succeeded()}] size [${list.size()}]" }
                         val result = list.filterIsInstance<JsonArray>().map {
@@ -916,7 +916,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             request.put("SQL", sql)
 
             vertx.eventBus()
-                .request<JsonObject>("${Common.BUS_ROOT_URI_LOG}/$log/ExecuteSQL", request) { message ->
+                .request<JsonObject>("${Common.BUS_ROOT_URI_LOG}/$log/ExecuteSQL", request).onComplete { message ->
                     val list =  message.result()?.body()?.getJsonArray("Result") ?: JsonArray()
                     logger.fine { "SQL response [${message.succeeded()}] size [${list.size()}]" }
                     val result = list.filterIsInstance<JsonArray>().map { it.toList() }

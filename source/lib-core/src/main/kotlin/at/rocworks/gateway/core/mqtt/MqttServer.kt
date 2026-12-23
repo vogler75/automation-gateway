@@ -64,7 +64,7 @@ class MqttServer(config: JsonObject) : Component(config) {
             }
         }
 
-        server.listen { result ->
+        server.listen().onComplete { result ->
             if (result.succeeded()) {
                 logger.info("MQTT server started and listening on port " + server.actualPort() + " "+(if (ws) "Websocket" else "")+" MaxMessageSize: "+maxMessageSize)
                 startPromise.complete()

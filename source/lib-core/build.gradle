@@ -5,8 +5,12 @@ plugins {
 dependencies {
     implementation libs.milo.sdk.client
     implementation libs.milo.sdk.server
-    implementation libs.milo.dictionary.manager
-    implementation libs.milo.dictionary.reader
+    // JAXB already provides the Activation API and its Angus implementation.
+    [libs.milo.dictionary.manager, libs.milo.dictionary.reader].each { dtd ->
+        implementation(dtd) {
+            exclude group: 'com.sun.activation', module: 'jakarta.activation'
+        }
+    }
 
     implementation libs.vertx.core
     compileOnly libs.vertx.codegen
@@ -17,9 +21,11 @@ dependencies {
     implementation libs.vertx.web.client
     implementation libs.vertx.web.graphql
     implementation libs.vertx.kafka.client
+    implementation libs.kafka.clients
     implementation libs.vertx.web
 
-    implementation libs.rxjava2
+    implementation libs.guava
+    implementation libs.rxjava3
 
     // JWT and security dependencies
     implementation libs.jjwt.api
@@ -27,7 +33,10 @@ dependencies {
     runtimeOnly libs.jjwt.jackson
     implementation libs.jbcrypt
 
-    implementation libs.tahu.core
+    implementation(libs.tahu.core) {
+        // Both applications already supply slf4j-simple.
+        exclude group: 'ch.qos.logback'
+    }
 
     implementation libs.slf4j.api
 }

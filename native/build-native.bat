@@ -58,6 +58,7 @@ native-image ^
   --initialize-at-run-time=io.netty.handler.ssl.OpenSslPrivateKeyMethod ^
   --initialize-at-run-time=io.netty.handler.ssl.ReferenceCountedOpenSslEngine ^
   --initialize-at-run-time=io.netty.handler.ssl.BouncyCastleAlpnSslUtils ^
+  --initialize-at-run-time=io.netty.handler.codec.http.HttpContentCompressor ^
   --initialize-at-run-time=io.netty.handler.codec.compression.BrotliOptions ^
   --initialize-at-run-time=io.netty.handler.codec.compression.Zstd ^
   --initialize-at-run-time=io.netty.handler.codec.compression.ZstdOptions ^

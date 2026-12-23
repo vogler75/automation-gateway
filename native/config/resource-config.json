@@ -31,13 +31,13 @@
   }, {
     "pattern":"\\Qkafka/kafka-version.properties\\E"
   }, {
-    "pattern":"\\Qlogback.xml\\E"
-  }, {
     "pattern":"\\Qlogging.properties\\E"
   }, {
     "pattern":"\\Qmozilla/public-suffix-list.txt\\E"
   }, {
-    "pattern":"\\Qorg/apache/http/nio/client/version.properties\\E"
+    "pattern":"\\Qorg/apache/hc/client5/version.properties\\E"
+  }, {
+    "pattern":"\\Qorg/publicsuffix/list/effective_tld_names.dat\\E"
   }, {
     "pattern":"\\Qorg/opensearch/client/version.properties\\E"
   }, {
@@ -66,6 +66,10 @@
     "pattern":"jdk.jfr:\\Qjdk/jfr/internal/query/view.ini\\E"
   }]},
   "bundles":[{
+    "name":"com.microsoft.sqlserver.jdbc.SQLServerResource"
+  }, {
+    "name":"com.mysql.cj.LocalizedErrorMessages"
+  }, {
     "name":"com.sun.org.apache.xml.internal.serializer.XMLEntities",
     "locales":["und"]
   }, {

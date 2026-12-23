@@ -21,8 +21,9 @@ native-image \
   -H:ConfigurationFileDirectories="${CONFIG_DIR}" \
   -H:IncludeResources='.*/.*properties$' \
   -H:-UnlockExperimentalVMOptions \
-  --initialize-at-build-time=org.slf4j,ch.qos.logback \
+  --initialize-at-build-time=org.slf4j \
   --initialize-at-run-time=io.netty.util.internal.logging.Log4JLogger \
+  --initialize-at-run-time=io.netty.handler.ssl.SslContextBuilder \
   --initialize-at-run-time=io.netty.handler.ssl.JettyNpnSslEngine \
   --initialize-at-run-time=io.netty.handler.ssl.ConscryptAlpnSslEngine \
   --initialize-at-run-time=io.netty.handler.ssl.JdkNpnApplicationProtocolNegotiator \
@@ -33,6 +34,8 @@ native-image \
   --initialize-at-run-time=io.netty.handler.ssl.OpenSslPrivateKeyMethod \
   --initialize-at-run-time=io.netty.handler.ssl.ReferenceCountedOpenSslEngine \
   --initialize-at-run-time=io.netty.handler.ssl.BouncyCastleAlpnSslUtils \
+  --initialize-at-run-time=io.netty.handler.codec.quic \
+  --initialize-at-run-time=io.netty.handler.codec.http2.Http2ServerUpgradeCodec \
   --initialize-at-run-time=io.netty.handler.codec.http.HttpContentCompressor \
   --initialize-at-run-time=io.netty.handler.codec.compression.BrotliOptions \
   --initialize-at-run-time=io.netty.handler.codec.compression.Zstd \

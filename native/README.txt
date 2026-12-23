@@ -70,9 +70,11 @@ For older Windows binaries, pass the property before the configuration file:
 
 app.exe -Dvertx.disableDnsResolver=true ..\source\app\config-example.yaml
 
-The shared JJWT reflection and service metadata is packaged by lib-core under
-META-INF/native-image/at.rocworks/gateway. After changing JJWT versions, rebuild
-both binaries and verify login and token validation with the tests below.
+The shared reflection and service metadata for Vert.x, Netty, Milo and JJWT
+is packaged by lib-core under META-INF/native-image/at.rocworks/gateway.
+BACnet reflection metadata is packaged by lib-bacnet. PLC4X registrations
+live in config-plc4x. After upgrading libraries, rebuild both binaries and
+run the tests below.
 
 ######################
 # Test the native executables
@@ -95,9 +97,13 @@ ports. No external broker, PLC or database is required. Each variant runs four t
   Two clients check 64 MiB of binary delivery through the gateway. A local test broker
   then sends a nested JSON reading through the MQTT driver. The test verifies
   the subscription path, output topic, driver ID, value and source timestamp.
-* servesMultipleProtocols runs OPC UA, GraphQL and both MQTT listeners together.
-  It checks anonymous rejection, login, a signed GraphQL request, repeated MQTT
-  connections over TCP and an MQTT handshake over WebSocket at /mqtt.
+* servesMultipleProtocols checks anonymous rejection, login and authenticated
+  GraphQL reads and browsing against the local OPC UA server. It checks the
+  status of each result in a batch read and receives an authenticated GraphQL
+  subscription over WebSocket. MQTT subscriptions read the mirrored
+  ProductName node by ID and the original by browse path. The test also checks
+  repeated TCP connections, the MQTT WebSocket handshake at /mqtt and a
+  simulated PLC read in app-plc4x.
 * writesKafkaRecords starts a temporary Kafka broker and sends a reading through
   the MQTT driver and Kafka logger. An independent consumer checks the record
   key, numeric value and source timestamp on the gateway topic. Gradle downloads
@@ -126,4 +132,4 @@ docker build --build-arg APP_NAME=app-plc4x -t frankenstein-plc4x .
 ######################
 - Pass extra native-image options via NATIVE_IMAGE_OPTS (e.g. export NATIVE_IMAGE_OPTS="-J-Xmx8g" on Linux).
 - The classpath is extracted automatically from the Gradle start script in source/app*/bin/
-  to preserve exact dependency order (such as slf4j-simple taking precedence over logback).
+  to preserve the same dependency order as the JVM distribution.

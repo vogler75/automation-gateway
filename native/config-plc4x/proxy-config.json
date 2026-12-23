@@ -1,5 +1,29 @@
 [
   {
+    "interfaces":["com.influxdb.client.service.HealthService"]
+  },
+  {
+    "interfaces":["com.influxdb.client.service.PingService"]
+  },
+  {
+    "interfaces":["com.influxdb.client.service.ReadyService"]
+  },
+  {
+    "interfaces":["com.influxdb.client.service.SetupService"]
+  },
+  {
+    "interfaces":["com.influxdb.client.service.SigninService"]
+  },
+  {
+    "interfaces":["com.influxdb.client.service.SignoutService"]
+  },
+  {
+    "interfaces":["com.influxdb.client.service.WriteService"]
+  },
+  {
+    "interfaces":["com.influxdb.client.service.QueryService"]
+  },
+  {
     "interfaces":["org.apache.iotdb.service.rpc.thrift.IClientRPCService$Iface"]
   },
   {

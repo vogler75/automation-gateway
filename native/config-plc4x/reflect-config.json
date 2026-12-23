@@ -99,9 +99,6 @@
   "name":"[Ljavax.management.openmbean.CompositeData;"
 },
 {
-  "name":"[Lorg.eclipse.milo.opcua.stack.core.serialization.UaStructure;"
-},
-{
   "name":"[Lorg.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UByte;"
 },
 {
@@ -307,14 +304,6 @@
   "fields":[{"name":"refCnt"}]
 },
 {
-  "name":"io.netty.buffer.AdaptivePoolingAllocator$Magazine",
-  "fields":[{"name":"nextInLine"}]
-},
-{
-  "name":"io.netty.buffer.AdaptivePoolingAllocator$SizeClassedChunk",
-  "fields":[{"name":"state"}]
-},
-{
   "name":"io.netty.channel.AbstractChannelHandlerContext",
   "fields":[{"name":"handlerState"}]
 },
@@ -449,33 +438,12 @@
   "queryAllDeclaredMethods":true
 },
 {
-  "name":"io.netty.util.concurrent.ConcurrentSkipListIntObjMultimap",
-  "fields":[{"name":"head"}],
-  "methods":[{"name":"acquireFenceFallback","parameterTypes":[] }]
-},
-{
-  "name":"io.netty.util.concurrent.ConcurrentSkipListIntObjMultimap$Index",
-  "fields":[{"name":"right"}]
-},
-{
-  "name":"io.netty.util.concurrent.ConcurrentSkipListIntObjMultimap$Node",
-  "fields":[{"name":"next"}, {"name":"val"}]
-},
-{
   "name":"io.netty.util.concurrent.DefaultPromise",
   "fields":[{"name":"result"}]
 },
 {
-  "name":"io.netty.util.concurrent.MpscIntQueue$MpscAtomicIntegerArrayQueue",
-  "fields":[{"name":"consumerIndex"}, {"name":"producerIndex"}, {"name":"producerLimit"}]
-},
-{
   "name":"io.netty.util.concurrent.SingleThreadEventExecutor",
-  "fields":[{"name":"accumulatedActiveTimeNanos"}, {"name":"consecutiveBusyCycles"}, {"name":"consecutiveIdleCycles"}, {"name":"state"}, {"name":"threadProperties"}]
-},
-{
-  "name":"io.netty.util.internal.RefCnt",
-  "fields":[{"name":"value"}]
+  "fields":[{"name":"accumulatedActiveTimeNanos"},{"name":"consecutiveBusyCycles"},{"name":"consecutiveIdleCycles"},{"name":"state"},{"name":"threadProperties"}]
 },
 {
   "name":"io.netty.util.internal.shaded.org.jctools.queues.BaseMpscLinkedArrayQueueColdProducerFields",
@@ -487,14 +455,6 @@
 },
 {
   "name":"io.netty.util.internal.shaded.org.jctools.queues.BaseMpscLinkedArrayQueueProducerFields",
-  "fields":[{"name":"producerIndex"}]
-},
-{
-  "name":"io.netty.util.internal.shaded.org.jctools.queues.MpmcArrayQueueConsumerIndexField",
-  "fields":[{"name":"consumerIndex"}]
-},
-{
-  "name":"io.netty.util.internal.shaded.org.jctools.queues.MpmcArrayQueueProducerIndexField",
   "fields":[{"name":"producerIndex"}]
 },
 {
@@ -510,30 +470,8 @@
   "fields":[{"name":"producerLimit"}]
 },
 {
-  "name":"io.vertx.core.eventbus.impl.DeliveryContextBase",
-  "fields":[{"name":"interceptorIdx"}]
-},
-{
   "name":"io.vertx.core.eventbus.impl.EventBusImpl",
   "fields":[{"name":"inboundInterceptors"}, {"name":"outboundInterceptors"}]
-},
-{
-  "name":"io.vertx.core.http.impl.Http1xOrH2CHandler",
-  "queriedMethods":[{"name":"channelRead","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
-},
-{
-  "name":"io.vertx.core.http.impl.Http1xUpgradeToH2CHandler",
-  "queriedMethods":[{"name":"channelRead","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }, {"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
-},
-{
-  "name":"io.vertx.core.http.impl.HttpServerWorker$1",
-  "queriedMethods":[{"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }, {"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
-},
-{
-  "name":"io.vertx.core.http.impl.VertxHttpRequestDecoder"
-},
-{
-  "name":"io.vertx.core.http.impl.VertxHttpResponseEncoder"
 },
 {
   "name":"io.vertx.core.logging.Log4j2LogDelegateFactory",
@@ -542,12 +480,6 @@
 {
   "name":"io.vertx.core.logging.SLF4JLogDelegateFactory",
   "methods":[{"name":"<init>","parameterTypes":[] }]
-},
-{
-  "name":"io.vertx.core.net.impl.ChannelProvider$2"
-},
-{
-  "name":"io.vertx.core.net.impl.ServerChannelLoadBalancer"
 },
 {
   "name":"io.vertx.core.net.impl.VertxHandler",
@@ -999,42 +931,161 @@
   "methods":[{"name":"getEmptyRegistry","parameterTypes":[] }]
 },
 {
-  "name":"org.apache.plc4x.java.modbus.ModbusDriver$ByteLengthEstimator",
-  "methods":[{"name":"<init>","parameterTypes":[] }]
+  "name":"org.apache.plc4x.java.modbus.ascii.ModbusAsciiConnection",
+  "queryAllDeclaredMethods":true
 },
 {
-  "name":"org.apache.plc4x.java.modbus.config.ModbusConfiguration",
+  "name":"org.apache.plc4x.java.modbus.ascii.config.ModbusAsciiConfiguration",
   "allDeclaredFields":true,
-  "queryAllPublicMethods":true,
-  "methods":[{"name":"<init>","parameterTypes":[] }, {"name":"setRequestTimeout","parameterTypes":["int"] }, {"name":"setUnitIdentifier","parameterTypes":["int"] }]
+  "methods":[{"name":"<init>","parameterTypes":[]}]
 },
 {
-  "name":"org.apache.plc4x.java.modbus.config.ModbusConfigurationBeanInfo"
+  "name":"org.apache.plc4x.java.modbus.ascii.config.ModbusAsciiPskTlsTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
 },
 {
-  "name":"org.apache.plc4x.java.modbus.config.ModbusConfigurationCustomizer"
+  "name":"org.apache.plc4x.java.modbus.ascii.config.ModbusAsciiSerialTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
 },
 {
-  "name":"org.apache.plc4x.java.modbus.protocol.ModbusProtocolLogic",
-  "methods":[{"name":"<init>","parameterTypes":[] }]
+  "name":"org.apache.plc4x.java.modbus.ascii.config.ModbusAsciiTcpTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
 },
 {
-  "name":"org.apache.plc4x.java.modbus.readwrite.io.ModbusTcpADUIO",
-  "methods":[{"name":"<init>","parameterTypes":[] }]
+  "name":"org.apache.plc4x.java.modbus.ascii.config.ModbusAsciiTlsTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
 },
 {
-  "name":"org.apache.plc4x.java.spi.Plc4xNettyWrapper",
-  "methods":[{"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
+  "name":"org.apache.plc4x.java.modbus.ascii.config.ModbusAsciiUdpTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
 },
 {
-  "name":"org.apache.plc4x.java.spi.connection.DefaultNettyPlcConnection$1"
+  "name":"org.apache.plc4x.java.modbus.rtu.ModbusRtuConnection",
+  "queryAllDeclaredMethods":true
 },
 {
-  "name":"org.apache.plc4x.java.spi.connection.DefaultNettyPlcConnection$1$1",
-  "methods":[{"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
+  "name":"org.apache.plc4x.java.modbus.rtu.config.ModbusRtuConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
 },
 {
-  "name":"org.apache.plc4x.java.spi.connection.GeneratedProtocolMessageCodec"
+  "name":"org.apache.plc4x.java.modbus.rtu.config.ModbusRtuPskTlsTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.rtu.config.ModbusRtuSerialTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.rtu.config.ModbusRtuTcpTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.rtu.config.ModbusRtuTlsTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.rtu.config.ModbusRtuUdpTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.tcp.ModbusTcpConnection",
+  "queryAllDeclaredMethods":true
+},
+{
+  "name":"org.apache.plc4x.java.modbus.tcp.config.ModbusTcpConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.tcp.config.ModbusTcpPskTlsTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.tcp.config.ModbusTcpTcpTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.tcp.config.ModbusTcpTlsTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.modbus.tcp.config.ModbusTcpUdpTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.s7.S7CotpConnection",
+  "queryAllDeclaredMethods":true
+},
+{
+  "name":"org.apache.plc4x.java.s7.S7HCotpConnection",
+  "queryAllDeclaredMethods":true
+},
+{
+  "name":"org.apache.plc4x.java.s7.configuration.S7Configuration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.s7.configuration.S7CotpTransportConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.simulated.connection.SimulatedConnection",
+  "queryAllDeclaredMethods":true
+},
+{
+  "name":"org.apache.plc4x.java.spi.drivers.config.ConnectionControlConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.transport.cotp.config.CotpTransportConfiguration",
+  "allDeclaredFields":true
+},
+{
+  "name":"org.apache.plc4x.java.transport.serial.config.SerialTransportConfiguration",
+  "allDeclaredFields":true
+},
+{
+  "name":"org.apache.plc4x.java.transport.tcp.config.TcpTransportConfiguration",
+  "allDeclaredFields":true
+},
+{
+  "name":"org.apache.plc4x.java.transport.tls.config.PskTlsTransportConfiguration",
+  "allDeclaredFields":true
+},
+{
+  "name":"org.apache.plc4x.java.transport.tls.config.TlsTransportConfiguration",
+  "allDeclaredFields":true
+},
+{
+  "name":"org.apache.plc4x.java.transport.udp.config.UdpTransportConfiguration",
+  "allDeclaredFields":true
+},
+{
+  "name":"org.apache.plc4x.java.utils.auditlog.api.config.AuditLogConfiguration",
+  "allDeclaredFields":true,
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.plc4x.java.utils.subscriptionemulation.PollingSubscriptionConnectionBase",
+  "queryAllDeclaredMethods":true
 },
 {
   "name":"org.bouncycastle.jcajce.provider.asymmetric.COMPOSITE$Mappings",
@@ -1417,31 +1468,8 @@
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
 {
-  "name":"org.eclipse.milo.opcua.stack.client.transport.tcp.OpcClientTcpChannelInitializer"
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.client.transport.uasc.ClientChannelFsm$ClientChannelActions$1",
-  "methods":[{"name":"channelInactive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.client.transport.uasc.UascClientAcknowledgeHandler",
-  "methods":[{"name":"channelActive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.client.transport.uasc.UascClientMessageHandler",
-  "methods":[{"name":"channelInactive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }, {"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
-},
-{
   "name":"org.eclipse.milo.opcua.stack.core.StatusCodes",
   "allPublicFields":true
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.core.serialization.UaEnumeration",
-  "queryAllDeclaredMethods":true
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.core.serialization.UaSerializable",
-  "queryAllDeclaredMethods":true
 },
 {
   "name":"org.eclipse.milo.opcua.stack.core.types.builtin.ByteString",
@@ -1470,11 +1498,6 @@
   "queryAllDeclaredMethods":true,
   "queryAllDeclaredConstructors":true,
   "methods":[{"name":"getBody","parameterTypes":[] }, {"name":"getBodyType","parameterTypes":[] }, {"name":"getEncodingId","parameterTypes":[] }, {"name":"isNull","parameterTypes":[] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.core.types.builtin.ExtensionObject$BodyType",
-  "allDeclaredFields":true,
-  "queryAllDeclaredMethods":true
 },
 {
   "name":"org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText",

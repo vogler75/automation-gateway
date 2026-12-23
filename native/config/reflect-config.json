@@ -1,5 +1,32 @@
 [
 {
+  "name":"com.mysql.cj.conf.url.SingleConnectionUrl",
+  "methods":[{"name":"<init>","parameterTypes":["com.mysql.cj.conf.ConnectionUrlParser","java.util.Properties"]}]
+},
+{
+  "name":"com.mysql.cj.exceptions.CJCommunicationsException",
+  "methods":[{"name":"<init>","parameterTypes":["java.lang.String"]}]
+},
+{
+  "name":"com.mysql.cj.jdbc.AbandonedConnectionCleanupThread"
+},
+{
+  "name":"com.mysql.cj.jdbc.Driver",
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"com.mysql.cj.log.StandardLogger",
+  "methods":[{"name":"<init>","parameterTypes":["java.lang.String"]}]
+},
+{
+  "name":"com.mysql.cj.protocol.StandardSocketFactory",
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
+  "name":"org.apache.hc.client5.http.impl.auth.BasicScheme",
+  "methods":[{"name":"<init>","parameterTypes":[]}]
+},
+{
   "name":"[B"
 },
 {
@@ -48,9 +75,6 @@
   "name":"[Ljavax.management.openmbean.CompositeData;"
 },
 {
-  "name":"[Lorg.eclipse.milo.opcua.stack.core.serialization.UaStructure;"
-},
-{
   "name":"[Lorg.eclipse.milo.opcua.stack.core.types.builtin.ExtensionObject;"
 },
 {
@@ -61,12 +85,6 @@
 },
 {
   "name":"[Lorg.eclipse.milo.opcua.stack.core.types.structured.BrowseDescription;"
-},
-{
-  "name":"[Lorg.eclipse.milo.opcua.stack.core.types.structured.BrowsePath;"
-},
-{
-  "name":"[Lorg.eclipse.milo.opcua.stack.core.types.structured.BrowsePathResult;"
 },
 {
   "name":"[Lorg.eclipse.milo.opcua.stack.core.types.structured.BrowseResult;"
@@ -91,9 +109,6 @@
 },
 {
   "name":"[Lorg.eclipse.milo.opcua.stack.core.types.structured.ReferenceDescription;"
-},
-{
-  "name":"[Lorg.eclipse.milo.opcua.stack.core.types.structured.RelativePathElement;"
 },
 {
   "name":"[Lorg.eclipse.milo.opcua.stack.core.types.structured.SignedSoftwareCertificate;"
@@ -353,10 +368,6 @@
   "methods":[{"name":"channelActive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"channelInactive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"channelRead","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }, {"name":"channelReadComplete","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"channelRegistered","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"channelUnregistered","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"channelWritabilityChanged","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }, {"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
 },
 {
-  "name":"io.netty.channel.socket.nio.NioServerSocketChannel",
-  "methods":[{"name":"<init>","parameterTypes":[] }]
-},
-{
   "name":"io.netty.channel.socket.nio.NioSocketChannel",
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
@@ -378,9 +389,6 @@
 },
 {
   "name":"io.netty.handler.codec.dns.DatagramDnsQueryEncoder"
-},
-{
-  "name":"io.netty.handler.codec.haproxy.HAProxyMessageDecoder"
 },
 {
   "name":"io.netty.handler.codec.http.HttpObjectDecoder",
@@ -459,7 +467,7 @@
 },
 {
   "name":"io.netty.util.concurrent.SingleThreadEventExecutor",
-  "fields":[{"name":"state"}, {"name":"threadProperties"}]
+  "fields":[{"name":"accumulatedActiveTimeNanos"},{"name":"consecutiveBusyCycles"},{"name":"consecutiveIdleCycles"},{"name":"state"},{"name":"threadProperties"}]
 },
 {
   "name":"io.netty.util.internal.shaded.org.jctools.queues.BaseMpscLinkedArrayQueueColdProducerFields",
@@ -486,38 +494,8 @@
   "fields":[{"name":"producerLimit"}]
 },
 {
-  "name":"io.netty.util.internal.shaded.org.jctools.queues.unpadded.MpscUnpaddedArrayQueueConsumerIndexField",
-  "fields":[{"name":"consumerIndex"}]
-},
-{
-  "name":"io.netty.util.internal.shaded.org.jctools.queues.unpadded.MpscUnpaddedArrayQueueProducerIndexField",
-  "fields":[{"name":"producerIndex"}]
-},
-{
-  "name":"io.netty.util.internal.shaded.org.jctools.queues.unpadded.MpscUnpaddedArrayQueueProducerLimitField",
-  "fields":[{"name":"producerLimit"}]
-},
-{
   "name":"io.vertx.core.eventbus.impl.EventBusImpl",
   "fields":[{"name":"inboundInterceptors"}, {"name":"outboundInterceptors"}]
-},
-{
-  "name":"io.vertx.core.http.impl.Http1xOrH2CHandler",
-  "queriedMethods":[{"name":"channelRead","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
-},
-{
-  "name":"io.vertx.core.http.impl.Http1xUpgradeToH2CHandler",
-  "queriedMethods":[{"name":"channelRead","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }, {"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
-},
-{
-  "name":"io.vertx.core.http.impl.HttpServerWorker$1",
-  "queriedMethods":[{"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }, {"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
-},
-{
-  "name":"io.vertx.core.http.impl.VertxHttpRequestDecoder"
-},
-{
-  "name":"io.vertx.core.http.impl.VertxHttpResponseEncoder"
 },
 {
   "name":"io.vertx.core.logging.Log4j2LogDelegateFactory",
@@ -526,12 +504,6 @@
 {
   "name":"io.vertx.core.logging.SLF4JLogDelegateFactory",
   "methods":[{"name":"<init>","parameterTypes":[] }]
-},
-{
-  "name":"io.vertx.core.net.impl.ChannelProvider$2"
-},
-{
-  "name":"io.vertx.core.net.impl.ServerChannelLoadBalancer"
 },
 {
   "name":"io.vertx.core.net.impl.VertxHandler",
@@ -1391,14 +1363,6 @@
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
 {
-  "name":"org.eclipse.milo.opcua.sdk.server.api.EventItem",
-  "queryAllDeclaredMethods":true
-},
-{
-  "name":"org.eclipse.milo.opcua.sdk.server.api.MonitoredItem",
-  "queryAllDeclaredMethods":true
-},
-{
   "name":"org.eclipse.milo.opcua.sdk.server.items.BaseMonitoredItem",
   "queryAllDeclaredMethods":true
 },
@@ -1407,31 +1371,8 @@
   "queryAllDeclaredMethods":true
 },
 {
-  "name":"org.eclipse.milo.opcua.stack.client.transport.tcp.OpcClientTcpChannelInitializer"
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.client.transport.uasc.ClientChannelFsm$ClientChannelActions$1",
-  "methods":[{"name":"channelInactive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.client.transport.uasc.UascClientAcknowledgeHandler",
-  "methods":[{"name":"channelActive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.client.transport.uasc.UascClientMessageHandler",
-  "methods":[{"name":"channelInactive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }, {"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
-},
-{
   "name":"org.eclipse.milo.opcua.stack.core.StatusCodes",
   "allPublicFields":true
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.core.serialization.UaEnumeration",
-  "queryAllDeclaredMethods":true
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.core.serialization.UaSerializable",
-  "queryAllDeclaredMethods":true
 },
 {
   "name":"org.eclipse.milo.opcua.stack.core.types.builtin.ByteString",
@@ -1460,11 +1401,6 @@
   "queryAllDeclaredMethods":true,
   "queryAllDeclaredConstructors":true,
   "methods":[{"name":"getBody","parameterTypes":[] }, {"name":"getBodyType","parameterTypes":[] }, {"name":"getEncodingId","parameterTypes":[] }, {"name":"isNull","parameterTypes":[] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.core.types.builtin.ExtensionObject$BodyType",
-  "allDeclaredFields":true,
-  "queryAllDeclaredMethods":true
 },
 {
   "name":"org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText",
@@ -1564,23 +1500,6 @@
 {
   "name":"org.eclipse.milo.opcua.stack.core.types.enumerated.UserTokenType",
   "methods":[{"name":"from","parameterTypes":["int"] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.server.transport.RateLimitingHandler"
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.server.transport.tcp.OpcServerTcpChannelInitializer"
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.server.transport.uasc.UascServerAsymmetricHandler",
-  "methods":[{"name":"channelInactive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.server.transport.uasc.UascServerHelloHandler",
-  "methods":[{"name":"channelActive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }]
-},
-{
-  "name":"org.eclipse.milo.opcua.stack.server.transport.uasc.UascServerSymmetricHandler"
 },
 {
   "name":"org.influxdb.InfluxDBException$ErrorMessage",

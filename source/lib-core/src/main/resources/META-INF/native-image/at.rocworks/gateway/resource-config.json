@@ -1,8 +1,12 @@
 {
   "resources": {
     "includes": [
+      {"pattern":"\\QMETA-INF/services/io.vertx.core.spi.JsonFactory\\E"},
       {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Serializer\\E"},
       {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Deserializer\\E"}
     ]
-  }
+  },
+  "bundles": [
+    {"name":"i18n.Validation"}
+  ]
 }

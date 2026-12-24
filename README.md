@@ -18,14 +18,49 @@ Automation Gateway connects OPC UA servers, MQTT brokers and industrial controll
 
 With JDK 21 installed, follow the [quickstart](doc/getting-started.md) to start the authenticated GraphQL API and check its health. You can run this first test without a PLC, broker or database.
 
-Choose the distribution that matches your sources and destinations.
+## Available connectors
 
-| Distribution | Use it for |
-| --- | --- |
-| `app` | OPC UA and MQTT sources, with the full selection of database loggers including OpenSearch and Imply |
-| `app-plc4x` | OPC UA and MQTT plus [PLC4X](doc/plc4x.md) connections to Siemens S7 and Modbus devices |
+Across the **Standard** (`app`) and **PLC4X** (`app-plc4x`) distributions, Automation Gateway offers **3 inbound drivers, 4 server interfaces and 8 outbound loggers**. See the [configuration reference](doc/configuration.md) for the exact YAML keys.
 
-Both distributions serve GraphQL, MQTT, OPC UA and BACnet/IP clients. See the [component matrix](doc/configuration.md) for the exact logger and driver combinations.
+### Inbound drivers
+
+| Connector | Data sources | Standard | PLC4X |
+| --- | --- | :---: | :---: |
+| [OPC UA](doc/opcua.md) | OPC UA servers on PLCs, machines and SCADA systems | ✅ | ✅ |
+| [MQTT](doc/mqtt.md) | External MQTT brokers | ✅ | ✅ |
+| [Apache PLC4X](doc/plc4x.md) | Siemens S7, Modbus and simulated devices | ❌ | ✅ |
+
+### Outbound interfaces for clients
+
+| Server | What clients can do | Standard | PLC4X |
+| --- | --- | :---: | :---: |
+| [MQTT](doc/mqtt.md) | Subscribe to virtual topics and publish writes | ✅ | ✅ |
+| [OPC UA](doc/opcua.md) | Browse and monitor values from multiple sources | ✅ | ✅ |
+| [GraphQL](doc/graphql.md) | Query values and history, run mutations and subscribe to changes | ✅ | ✅ |
+| [BACnet/IP](doc/bacnet.md) | Access gateway values as BACnet objects | ✅ | ✅ |
+
+The tables follow the flow of measurements. Clients can also send writes back to supported sources. BACnet/IP is available only as a server.
+
+### Outbound loggers for publishing and storage
+
+Loggers automatically forward or store updates from selected topics, even when no clients are connected.
+
+| Connector | Destination | Standard | PLC4X |
+| --- | --- | :---: | :---: |
+| [MQTT](doc/logging.md) | External MQTT brokers | ✅ | ✅ |
+| [Apache Kafka](doc/logging.md) | Kafka topics (producer only) | ✅ | ✅ |
+| [JDBC](doc/databases.md) | SQL databases | ✅ | ✅ |
+| [InfluxDB](doc/databases.md) | InfluxDB 1.x and 2.x time-series databases | ✅ | ✅ |
+| [Apache IoTDB](doc/databases.md) | Industrial time-series database | ✅ | ✅ |
+| [Neo4j](doc/databases.md) | Graph database | ✅ | ✅ |
+| [OpenSearch](doc/databases.md) | Search and analytics indices | ✅ | ❌ |
+| [Imply](doc/databases.md) | Real-time analytics | ✅ | ❌ |
+
+### Supported JDBC databases
+
+Both distributions bundle the PostgreSQL JDBC driver for **PostgreSQL**, **TimescaleDB**, **QuestDB** and **RisingWave**. For QuestDB and RisingWave, set [`SqlDbType`](doc/databases.md) to match the database.
+
+The Standard distribution also bundles drivers for **MySQL**, **Microsoft SQL Server**, **HSQLDB** and **CrateDB**. The PLC4X distribution bundles only the PostgreSQL JDBC driver.
 
 ## How data flows
 

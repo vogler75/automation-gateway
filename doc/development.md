@@ -28,7 +28,7 @@ The shared factory in `Component` and each application's `App.kt` determine what
 | `lib-core` | Service lifecycle, drivers for OPC UA and MQTT, shared servers, GraphQL authentication, routing, queues and JDBC, Kafka, MQTT and Imply loggers |
 | `lib-plc4x`, `lib-bacnet` | PLC4X driver and BACnet/IP server respectively |
 | `lib-influxdb`, `lib-iotdb`, `lib-neo4j`, `lib-opensearch` | Destination-specific clients and logger implementations |
-| `test` | Runnable demonstration code under `src/main` |
+| `test` | Runnable demonstrations under `src/main` and native integration tests under `src/test` |
 | `buildSrc`, `gradle/libs.versions.toml` | Shared build conventions and dependency versions |
 
 A consumer requests a subscription through the event bus. `DriverBase` and `Registry` track clients and monitored items. The driver publishes a `DataPoint` containing a `Topic` and `TopicValue`. Servers translate the update into client protocol messages. `LoggerBase` queues selected points for a destination writer. Shared subscriptions reduce duplicate upstream work. Use identical topic strings when sharing a subscription.
@@ -46,7 +46,7 @@ Use JDK 21. Run the wrapper from `source/`. Substitute `.\gradlew.bat` on Window
 ./gradlew :app:distTar :app-plc4x:distTar
 ```
 
-`assemble` packages without running tests. `build` includes checks. `NO-SOURCE` means a test task found no tests. Run the [quickstart](getting-started.md) for a runtime check. Add JUnit Jupiter tests under the relevant module's `src/test/kotlin` directory.
+`assemble` packages without running tests. `build` includes checks. `NO-SOURCE` means a test task found no tests. The native integration suite runs separately with `:test:nativeTest`. See the [test plan](test-plan.md) for prerequisites and expected results. Add JUnit Jupiter tests under the relevant module's `src/test/kotlin` directory.
 
 The installed standard distribution includes `app/build/install/app/bin/app` and its `lib` directory. With the quickstart environment variables set, launch from `source/` using the following command.
 

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -67,7 +68,7 @@ class NativeGatewayTest {
         val generator = ProcessBuilder(
             keytool.absolutePath, "-genkeypair", "-alias", "client-ai", "-keyalg", "RSA",
             "-storetype", "PKCS12", "-keystore", "rocworks-gateway.pfx",
-            "-storepass", "password", "-dname", "CN=localhost", "-validity", "1"
+            "-storepass", "password", "-dname", "CN=localhost", "-ext", "SAN=ip:$host", "-validity", "1"
         ).directory(security).inheritIO().start()
         try {
             check(generator.waitFor(30, SECONDS) && generator.exitValue() == 0)
@@ -309,12 +310,27 @@ class NativeGatewayTest {
         }
     }
 
+    @Test
+    fun forwardsModbusToOpenSearchAndImply() {
+        createKeystore()
+        val store = File(workDir, "security/rocworks-gateway.pfx")
+        LoggerTestEndpoints(host, store).use { endpoints ->
+            withGateway(
+                executable("app-plc4x"),
+                extraConfig = endpoints.config(),
+                options = listOf("-Djavax.net.ssl.trustStore=${store.absolutePath}", "-Djavax.net.ssl.trustStorePassword=password")
+            ) { _, _ -> endpoints.verifyDelivery() }
+        }
+    }
+
     private fun withGateway(
         executable: File,
         brokerPort: Int? = null,
         opcPort: Int? = null,
         kafkaPort: Int? = null,
         simulatedPlc: Boolean = false,
+        extraConfig: String = "",
+        options: List<String> = emptyList(),
         test: (Int, String) -> Unit
     ) {
         val config = File(workDir, "config-test.yaml")
@@ -377,8 +393,9 @@ class NativeGatewayTest {
                   Logging:
                     - Topic: mqtt/plant/path/room/one
         """.trimIndent())
+        if (extraConfig.isNotEmpty()) config.appendText("\n$extraConfig")
         val log = StringBuffer()
-        val process = ProcessBuilder(executable.absolutePath, config.name)
+        val process = ProcessBuilder(listOf(executable.absolutePath) + options + config.name)
             .directory(workDir)
             .redirectErrorStream(true)
             .apply {

@@ -85,7 +85,7 @@ Neo4j maps OPC UA nodes and MQTT paths into a graph. `Schemas` requests an OPC U
 
 ## OpenSearch and Imply
 
-These destinations require the standard `app`. The examples below are disabled until configured.
+Both `app` and `app-plc4x` support OpenSearch and Imply. Set the destination details and change `Enabled` to `true` for each logger you want to run. To log a [PLC4X register](plc4x.md) in `app-plc4x`, replace the example OPC UA topic with a topic such as `plc/line1/node/holding-register:1:INT`.
 
 ```yaml
 Loggers:

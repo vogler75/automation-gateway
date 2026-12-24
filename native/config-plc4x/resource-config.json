@@ -13,6 +13,8 @@
   }, {
     "pattern":"\\QMETA-INF/services/io.vertx.servicediscovery.spi.ServiceDiscoveryBackend\\E"
   }, {
+    "pattern":"\\QMETA-INF/services/jakarta.json.spi.JsonProvider\\E"
+  }, {
     "pattern":"\\QMETA-INF/services/java.lang.System$LoggerFinder\\E"
   }, {
     "pattern":"\\QMETA-INF/services/java.net.spi.InetAddressResolverProvider\\E"
@@ -33,9 +35,19 @@
   }, {
     "pattern":"\\QMETA-INF/services/org.slf4j.spi.SLF4JServiceProvider\\E"
   }, {
+    "pattern":"\\QMETA-INF/vertx/vertx-version.txt\\E"
+  }, {
     "pattern":"\\Qkafka/kafka-version.properties\\E"
   }, {
     "pattern":"\\Qlogging.properties\\E"
+  }, {
+    "pattern":"\\Qmozilla/public-suffix-list.txt\\E"
+  }, {
+    "pattern":"\\Qorg/apache/hc/client5/version.properties\\E"
+  }, {
+    "pattern":"\\Qorg/publicsuffix/list/effective_tld_names.dat\\E"
+  }, {
+    "pattern":"\\Qorg/opensearch/client/version.properties\\E"
   }, {
     "pattern":"\\Qorg/slf4j/impl/StaticLoggerBinder.class\\E"
   }, {

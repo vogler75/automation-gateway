@@ -4,11 +4,11 @@
 
 Use these exact case-sensitive YAML keys. The two distributions have different component factories.
 
-| Group | Both applications | Standard app only | app-plc4x only |
-| --- | --- | --- | --- |
-| Drivers | `OpcUa`, `Mqtt` | — | `Plc4x` |
-| Servers | `Mqtt`, `OpcUa`, `GraphQL`, `BacNet` | — | — |
-| Loggers | `Mqtt`, `Kafka`, `Jdbc`, `InfluxDB`, `IoTDB`, `Neo4j` | `OpenSearch`, `Imply` | — |
+| Group | Both applications | app-plc4x only |
+| --- | --- | --- |
+| Drivers | `OpcUa`, `Mqtt` | `Plc4x` |
+| Servers | `Mqtt`, `OpcUa`, `GraphQL`, `BacNet` | — |
+| Loggers | `Mqtt`, `Kafka`, `Jdbc`, `InfluxDB`, `IoTDB`, `Neo4j`, `OpenSearch`, `Imply` | — |
 
 The PLC4X build explicitly bundles the PostgreSQL JDBC driver. Check [database support](databases.md) before moving a JDBC configuration between builds.
 

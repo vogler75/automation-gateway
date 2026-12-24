@@ -42,6 +42,7 @@ if errorlevel 1 exit /b 1
 native-image ^
   -march=compatibility ^
   --no-fallback ^
+  --enable-url-protocols=https ^
   -H:+UnlockExperimentalVMOptions ^
   -H:ConfigurationFileDirectories=%CONFIG_DIR% ^
   -H:IncludeResources=".*/.*properties$" ^

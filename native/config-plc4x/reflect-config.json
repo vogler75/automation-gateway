@@ -149,6 +149,13 @@
   "queryAllDeclaredMethods":true
 },
 {
+  "name":"at.rocworks.gateway.logger.opensearch.OpenSearchLogger$IndexData",
+  "allDeclaredFields":true,
+  "queryAllDeclaredMethods":true,
+  "queryAllDeclaredConstructors":true,
+  "methods":[{"name":"getBrowsePath","parameterTypes":[] }, {"name":"getServerTime","parameterTypes":[] }, {"name":"getSourceTime","parameterTypes":[] }, {"name":"getStatusCode","parameterTypes":[] }, {"name":"getSystemName","parameterTypes":[] }, {"name":"getSystemType","parameterTypes":[] }, {"name":"getTopicName","parameterTypes":[] }, {"name":"getTopicNode","parameterTypes":[] }, {"name":"getTopicPath","parameterTypes":[] }, {"name":"getTopicType","parameterTypes":[] }, {"name":"getValueAsNumber","parameterTypes":[] }, {"name":"getValueAsString","parameterTypes":[] }]
+},
+{
   "name":"com.digitalpetri.netty.fsm.ChannelFsmFactory$1",
   "methods":[{"name":"channelInactive","parameterTypes":["io.netty.channel.ChannelHandlerContext"] }, {"name":"exceptionCaught","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Throwable"] }, {"name":"userEventTriggered","parameterTypes":["io.netty.channel.ChannelHandlerContext","java.lang.Object"] }]
 },
@@ -895,6 +902,28 @@
 {
   "name":"jdk.management.jfr.SettingDescriptorInfo",
   "queryAllPublicMethods":true
+},
+{
+  "name":"org.apache.commons.logging.LogFactory"
+},
+{
+  "name":"org.apache.commons.logging.impl.Jdk14Logger",
+  "methods":[{"name":"<init>","parameterTypes":["java.lang.String"] }, {"name":"setLogFactory","parameterTypes":["org.apache.commons.logging.LogFactory"] }]
+},
+{
+  "name":"org.apache.commons.logging.impl.Log4JLogger"
+},
+{
+  "name":"org.apache.commons.logging.impl.LogFactoryImpl",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.commons.logging.impl.WeakHashtable",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.hc.client5.http.impl.auth.BasicScheme",
+  "methods":[{"name":"<init>","parameterTypes":[]}]
 },
 {
   "name":"org.apache.iotdb.service.rpc.thrift.IClientRPCService$Iface",

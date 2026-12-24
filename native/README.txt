@@ -89,7 +89,7 @@ gradlew.bat :test:nativeTest
 ./gradlew :test:nativeTest
 
 The tests use temporary working directories and dynamically assigned loopback
-ports. No external broker, PLC or database is required. Each variant runs four times:
+ports. No external broker, PLC or database is required. Both variants run these checks:
 
 * startsWithoutKeystore starts with no certificate, checks creation of the
   PKCS12 file and connects to the MQTT listener within a 60-second startup limit.
@@ -109,12 +109,18 @@ ports. No external broker, PLC or database is required. Each variant runs four t
   key, numeric value and source timestamp on the gateway topic. Gradle downloads
   the broker libraries for the native tests only. Docker is not required.
 
+The PLC4X variant also runs forwardsModbusToOpenSearchAndImply. A local
+Modbus TCP server supplies register value 42. HTTP and HTTPS receivers
+verify the OpenSearch bulk document and Imply event. See ../doc/test-plan.md.
+
+To isolate the PLC4X logger check, append --tests "*forwardsModbusToOpenSearchAndImply".
 To isolate Kafka delivery, append --tests "*writesKafkaRecords" to the command.
 To isolate routing, append --tests "*routesMqttMessages" to the command.
 To isolate first startup, append --tests "*startsWithoutKeystore".
 The HTML report is in source/test/build/reports/tests/nativeTest/index.html.
 The regular Gradle test task excludes these checks so JVM builds do not need
-native binaries. These tests do not exercise PLC hardware or database loggers.
+native binaries. The tests use simulated equipment and do not verify storage
+in a live database.
 
 ######################
 # Docker

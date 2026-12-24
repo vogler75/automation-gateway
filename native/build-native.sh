@@ -17,6 +17,7 @@ CLASSPATH="${RAW_CLASSPATH//\$APP_HOME/$APP_HOME}"
 native-image \
   -march=compatibility \
   --no-fallback \
+  --enable-url-protocols=https \
   -H:+UnlockExperimentalVMOptions \
   -H:ConfigurationFileDirectories="${CONFIG_DIR}" \
   -H:IncludeResources='.*/.*properties$' \

@@ -53,8 +53,8 @@ Loggers automatically forward or store updates from selected topics, even when n
 | [InfluxDB](doc/databases.md) | InfluxDB 1.x and 2.x time-series databases | ✅ | ✅ |
 | [Apache IoTDB](doc/databases.md) | Industrial time-series database | ✅ | ✅ |
 | [Neo4j](doc/databases.md) | Graph database | ✅ | ✅ |
-| [OpenSearch](doc/databases.md) | Search and analytics indices | ✅ | ❌ |
-| [Imply](doc/databases.md) | Real-time analytics | ✅ | ❌ |
+| [OpenSearch](doc/databases.md) | Search and analytics indices | ✅ | ✅ |
+| [Imply](doc/databases.md) | Real-time analytics | ✅ | ✅ |
 
 ### Supported JDBC databases
 

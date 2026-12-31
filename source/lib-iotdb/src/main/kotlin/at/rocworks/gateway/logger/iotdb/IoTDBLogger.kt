@@ -6,6 +6,7 @@ import at.rocworks.gateway.core.logger.LoggerBase
 import io.vertx.core.Future
 import io.vertx.core.Promise
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.apache.iotdb.session.Session
 import org.apache.tsfile.enums.TSDataType
@@ -75,45 +76,46 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
             Topic.SystemType.Unknown -> TODO()
         }
 
+    internal fun getDataTypeAndValue(point: DataPoint): Pair<TSDataType?, Any?> {
+        if (point.value.hasValue()) {
+            return when (val value = point.value.valueAsObject()!!) {
+                is String -> TSDataType.TEXT to value
+                is Double -> if (!value.isNaN()) TSDataType.DOUBLE to value.toDouble() else null to null
+                is Float -> if (!value.isNaN()) TSDataType.FLOAT to value.toFloat() else null to null
+                is Int -> TSDataType.INT32 to value.toInt()
+                is Byte -> TSDataType.INT32 to value.toInt()
+                is Short -> TSDataType.INT32 to value.toInt()
+                is Long -> TSDataType.INT64 to value.toLong()
+                is Boolean -> TSDataType.BOOLEAN to value
+                is Date -> TSDataType.INT64 to value.time
+                is UUID -> TSDataType.TEXT to value.toString()
+                is LinkedHashMap<*, *> -> {
+                    val map = value.entries.associate { item -> item.key.toString() to item.value }
+                    TSDataType.TEXT to JsonObject(map).toString()
+                }
+                is JsonObject, is JsonArray -> TSDataType.TEXT to value.toString()
+                is Buffer -> TSDataType.TEXT to value.toString()
+                else -> {
+                    val type=value.javaClass.canonicalName
+                    val hash=type+"::"+point.topic.hashCode()
+                    if (!unhandledTypes.contains(hash)) {
+                        logger.warning("Unhandled value datatype [${type}] for ${point.topic}!")
+                        unhandledTypes.add(hash)
+                    }
+                    null to null
+                }
+            }
+        } else {
+            return null to null
+        }
+    }
+
     override fun writeExecutor() {
         val deviceIds = mutableListOf<String>()
         val times = mutableListOf<Long>()
         val measurementList = mutableListOf<List<String>>()
         val typesList = mutableListOf<List<TSDataType>>()
         val valuesList = mutableListOf<List<Any>>()
-
-        fun getDataTypeAndValue(point: DataPoint): Pair<TSDataType?, Any?> {
-            if (point.value.hasValue()) {
-                return when (val value = point.value.valueAsObject()!!) {
-                    is String -> TSDataType.TEXT to value
-                    is Double -> if (!value.isNaN()) TSDataType.DOUBLE to value.toDouble() else null to null
-                    is Float -> if (!value.isNaN()) TSDataType.FLOAT to value.toFloat() else null to null
-                    is Int -> TSDataType.INT32 to value.toInt()
-                    is Byte -> TSDataType.INT32 to value.toInt()
-                    is Short -> TSDataType.INT32 to value.toInt()
-                    is Long -> TSDataType.INT64 to value.toLong()
-                    is Boolean -> TSDataType.BOOLEAN to value
-                    is Date -> TSDataType.INT64 to value.time
-                    is UUID -> TSDataType.TEXT to value.toString()
-                    is LinkedHashMap<*, *> -> {
-                        val map = value.entries.associate { item -> item.key.toString() to item.value }
-                        TSDataType.TEXT to JsonObject(map).toString()
-                    }
-                    is Buffer -> TSDataType.TEXT to value.toString()
-                    else -> {
-                        val type=value.javaClass.canonicalName
-                        val hash=type+"::"+point.topic.hashCode()
-                        if (!unhandledTypes.contains(hash)) {
-                            logger.warning("Unhandled value datatype [${type}] for ${point.topic}!")
-                            unhandledTypes.add(hash)
-                        }
-                        null to null
-                    }
-                }
-            } else {
-                return null to null
-            }
-        }
 
         fun addValue(point: DataPoint) {
             try {
@@ -133,7 +135,7 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
             }
         }
 
-        pollDatapointBlock {
+        val size = pollDatapointBlock {
             addValue(it)
         }
 
@@ -145,6 +147,8 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
             } catch (e: Exception) {
                 logger.severe("Error writing batch [${e.message}]")
             }
+        } else if (size > 0) {
+            commitDatapointBlock() // nothing in this block can be written, don't repeat it forever
         }
     }
 

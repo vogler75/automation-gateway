@@ -343,7 +343,9 @@
                     "enum": ["MEMORY", "DISK"]
                 },
                 "QueueSize": {
-                    "type": "integer"
+                    "type": "integer",
+                    "default": 10000,
+                    "description": "Number of values for MEMORY, size of the file in bytes for DISK"
                 },
                 "BlockSize": {
                     "type": "integer"

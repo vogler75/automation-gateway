@@ -54,6 +54,9 @@ data class TopicValue (
     }
 
     companion object {
+        // The value of the released versions, disk queues of the loggers can contain serialized objects
+        private const val serialVersionUID = 1872719485448747789L
+
         fun decodeFromJson(json: JsonObject): TopicValue {
             //json.mapTo(TopicValue::class.java)
             fun getTime(name: String) : Instant {

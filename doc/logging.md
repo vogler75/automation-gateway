@@ -76,6 +76,18 @@ Loggers:
         - Topic: "opc/line1/node/i=2258"
 ```
 
-`QueueType` defaults to `MEMORY`, `QueueSize` to 10000 and `BlockSize` to 2000. Memory capacity counts **data points**. Disk capacity counts **bytes**. Disk mode maps `<DiskPath>/<Id>.buf` and defaults to the current directory. Use distinct IDs, persistent storage and a stable size. A size change can reinitialize the buffer.
+`QueueType` defaults to `MEMORY`, `QueueSize` to 10000 and `BlockSize` to 2000. Memory capacity counts **data points**. Disk capacity counts **bytes**. `DiskPath` defaults to the current directory. Use distinct IDs and persistent storage.
 
-`BlockSize` limits points per write block. Estimate memory capacity from peak updates per second times the expected outage duration. For disk mode also measure serialized point sizes and allow overhead. Full queues can lose updates. Monitor queue warnings and verify recovery at the destination before relying on buffering.
+### Disk queue
+
+The queue is the file `<DiskPath>/<Id>.buf` with a size of `QueueSize` bytes. Next to it is `<Id>.buf.lock`, an empty file that prevents two loggers from using the same queue. A logger that finds its queue in use, or can not open it for another reason, logs the error and tries again every second. It does not accept values until then.
+
+- **Restart:** Values stay in the file until they are written to the destination. After a crash the last block can be written twice. Values added shortly before a power failure can be missing.
+- **Full queue:** New values are discarded, values that are already in the queue are never overwritten. The log shows when the queue is full, and how many values were discarded when there is space again.
+- **Other size:** Values are kept when `QueueSize` changes. If they don't fit into the new size, the logger keeps the current size and tries it again at the next start.
+- **Damaged file:** Damaged values are skipped with a warning. If nothing is readable, the file is renamed to `<Id>.buf.unreadable-1` and the logger starts with an empty queue.
+- **Older versions:** A file of version 1.38 or older is converted at the first start. An older version can not read the new file, not even an empty one. Before a downgrade let the queue run empty, stop the gateway and delete `<Id>.buf`.
+
+A typical value needs 100 to 300 bytes, depending on the length of the topic. The metric `Queue Size` shows the used bytes.
+
+`BlockSize` limits points per write block. Estimate memory capacity from peak updates per second times the expected outage duration. For disk mode multiply that by the size of a value, and allow some reserve. Full queues can lose updates. Monitor queue warnings and verify recovery at the destination before relying on buffering.

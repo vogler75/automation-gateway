@@ -1,5 +1,6 @@
 package at.rocworks.gateway.logger
 
+import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.logger.LoggerBase
 import io.vertx.core.Future
 import io.vertx.core.Promise
@@ -182,6 +183,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
     @Volatile
     private var writeConnection: Connection? = null
     private var readConnection: Connection? = null
+    private var isPostgreSQL = false
 
     override fun open(): Future<Unit> {
         val promise = Promise.promise<Unit>()
@@ -190,6 +192,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
             getConnection().let { connection ->
                 logger.info("Database product name [${connection.metaData.databaseProductName}] [${connection.metaData.databaseProductVersion}] DbType [$sqlDbType]")
                 connection.autoCommit = false
+                isPostgreSQL = connection.metaData.databaseProductName == "PostgreSQL"
 
                 // Set write connection
                 this.writeConnection = connection
@@ -302,6 +305,10 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
         } 
     }
 
+    // PostgreSQL refuses the whole block if a text contains a zero character, for example of a binary MQTT payload
+    private fun textOf(value: TopicValue): String =
+        if (isPostgreSQL) value.valueAsString().replace('\u0000', '\uFFFD') else value.valueAsString()
+
     private fun writeBatch(batch: PreparedStatement) {
         val size = pollDatapointBlock {
             batch.setString(1, it.topic.systemName)
@@ -315,7 +322,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
                 batch.setNull(7, Types.VARCHAR)
             } else {
                 batch.setNull(6, Types.DOUBLE)
-                batch.setString(7, it.value.valueAsString())
+                batch.setString(7, textOf(it.value))
             }
             batch.setString(8, it.value.statusAsString())
             batch.addBatch()

@@ -4,6 +4,7 @@ import at.rocworks.gateway.core.data.BrowsePath
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.json.EncodeException
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.eclipse.tahu.message.SparkplugBPayloadEncoder
@@ -101,24 +102,38 @@ abstract class LoggerPublisher(config: JsonObject) : LoggerBase(config) {
         publish(point.topic, buffer)
     }
 
+    // Some OPC UA types have no JSON form, for example matrices. They are sent as text, because an
+    // exception would repeat the block forever.
+    private fun encodeSolo(point: DataPoint, formatter: (DataPoint) -> JsonObject): Buffer = try {
+        formatter(point).toBuffer()
+    } catch (e: EncodeException) {
+        formatter(withTextValue(point)).toBuffer()
+    }
+
+    private fun encodeBulk(points: List<DataPoint>, formatter: (DataPoint) -> JsonObject): Buffer = try {
+        JsonArray(points.map(formatter)).toBuffer()
+    } catch (e: EncodeException) {
+        JsonArray(points.map { JsonObject(encodeSolo(it, formatter)) }).toBuffer()
+    }
+
+    private fun withTextValue(point: DataPoint): DataPoint {
+        val value = point.value.value
+        val text = if (value is Array<*>) value.contentDeepToString() else value.toString()
+        return point.copy(value = point.value.copy(value = text))
+    }
+
     // Format Json
+    private fun formatterJsonDefaultObject(point: DataPoint): JsonObject =
+        JsonObject()
+            .put("Topic", point.topic.encodeToJson())
+            .put("Value", point.value.encodeToJson())
+
     private fun publishJsonDefaultSolo(point: DataPoint) {
-        val result = JsonObject()
-        result.put("Topic", point.topic.encodeToJson())
-        result.put("Value", point.value.encodeToJson())
-        val buffer = result.toBuffer()
-        publish(point.topic, buffer)
+        publish(point.topic, encodeSolo(point, ::formatterJsonDefaultObject))
     }
 
     private fun publishJsonDefaultBulk(points: List<DataPoint>) {
-        val result = points.map { point ->
-            val item = JsonObject()
-            item.put("Topic", point.topic.encodeToJson())
-            item.put("Value", point.value.encodeToJson())
-            item
-        }
-        val buffer = JsonArray(result).toBuffer()
-        publish(points.map { it.topic }, buffer)
+        publish(points.map { it.topic }, encodeBulk(points, ::formatterJsonDefaultObject))
     }
 
     // Format JsonSimple
@@ -140,16 +155,11 @@ abstract class LoggerPublisher(config: JsonObject) : LoggerBase(config) {
     }
 
     private fun publishJsonSimpleSolo(point: DataPoint) {
-        val buffer = formatterJsonSimpleSoloObject(point).toBuffer()
-        publish(point.topic, buffer)
+        publish(point.topic, encodeSolo(point, ::formatterJsonSimpleSoloObject))
     }
 
     private fun publishJsonSimpleBulk(points: List<DataPoint>) {
-        val result = points.map { point ->
-            formatterJsonSimpleSoloObject(point)
-        }
-        val buffer = JsonArray(result).toBuffer()
-        publish(points.map { it.topic }, buffer)
+        publish(points.map { it.topic }, encodeBulk(points, ::formatterJsonSimpleSoloObject))
     }
 
     // Format SparkplugB

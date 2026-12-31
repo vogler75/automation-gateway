@@ -22,9 +22,11 @@ import kotlin.Unit
 
 import org.neo4j.driver.*
 import org.neo4j.driver.Values.parameters
+import org.neo4j.driver.exceptions.ClientException
 
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -319,6 +321,25 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
         }
     }
 
+    /** Properties can only be simple values or lists of one simple type, everything else is stored as text. */
+    internal fun propertyOf(value: Any?): Any? = when (value) {
+        is Buffer -> value.toString()
+        is JsonObject -> value.toString()
+        is Map<*, *> -> JsonObject(value.entries.associate { it.key.toString() to it.value }).toString()
+        is JsonArray -> if (isSimpleList(value.list)) value.list else value.toString()
+        is List<*> -> if (isSimpleList(value)) value else JsonArray(value).toString()
+        is UUID -> value.toString() // not every server version has a type for it
+        is Array<*> -> propertyOf(value.toList())
+        else -> try {
+            Values.value(value)
+        } catch (e: ClientException) {
+            value.toString()
+        }
+    }
+
+    private fun isSimpleList(list: List<*>) =
+        list.all { it is String } || list.all { it is Boolean } || list.all { it is Int || it is Long } || list.all { it is Float || it is Double }
+
     private fun writeMqttNodes(dataPoints: List<DataPoint>) {
         val records = dataPoints.map { point ->
             val name = point.topic.getMetricName()
@@ -326,7 +347,7 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
                 "System" to point.topic.systemName,
                 "NodeId" to point.topic.getBrowsePathOrNode().toString(),
                 "Status" to point.value.statusAsString(),
-                "Value" to if (point.value.value is Buffer) point.value.valueAsString() else point.value.valueAsObject(),
+                "Value" to propertyOf(point.value.value),
                 "DataType" to point.value.dataTypeName(),
                 "ServerTime" to point.value.serverTimeAsISO(),
                 "SourceTime" to point.value.sourceTimeAsISO())

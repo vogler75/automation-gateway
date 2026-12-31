@@ -14,6 +14,11 @@ data class BrowsePath (
     fun isEmpty() = items.isEmpty()
     fun toList() = items
     fun getLast(): String = if (items.isNotEmpty()) items.last() else ""
+
+    companion object {
+        // The value of the released versions, disk queues of the loggers can contain serialized objects
+        private const val serialVersionUID = -2807854546404964142L
+    }
 }
 
 /*
@@ -36,7 +41,7 @@ data class Topic (
     val topicPath: String, // path with potentially wildcards
     val topicNode: String, // given node or a resolved address
     val dataFormat: Format = Format.Json,
-    private val browsePath: BrowsePath = BrowsePath(emptyList())
+    internal val browsePath: BrowsePath = BrowsePath(emptyList())
 ) : Serializable {
     enum class SystemType {
         Unknown,
@@ -85,6 +90,9 @@ data class Topic (
     fun encodeToJson() = encodeToJson(this)
 
     companion object {
+        // The value of the released versions, disk queues of the loggers can contain serialized objects
+        private const val serialVersionUID = -8404404903792322834L
+
         fun splitTopic(address: String)
             = address.split(Regex("""(?<!\\)/""")).map { it.replace("\\/", "/") }
 

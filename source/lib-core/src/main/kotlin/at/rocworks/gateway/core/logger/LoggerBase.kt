@@ -18,7 +18,6 @@ import io.vertx.servicediscovery.Status
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Level
 import java.util.logging.Logger
 import kotlin.concurrent.thread
@@ -35,6 +34,8 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     private val services : List<Pair<Topic.SystemType, String>>
 
     private val defaultRetryWaitTime = 5000L
+    private val queueRetryWaitTime = 1000L
+    private val writerStopWaitTime = 5000L
 
     private val writeParameterQueueTypeDefault = "MEMORY"
     private val writeParameterDiskPathDefault = "."
@@ -59,7 +60,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         writeParameterBlockSize = writeParameters?.getInteger("BlockSize", writeParameterBlockSizeDefault) ?: writeParameterBlockSizeDefault
         val writeParameterQueueType = writeParameters?.getString("QueueType", writeParameterQueueTypeDefault) ?: writeParameterQueueTypeDefault
         val writeParameterDiskPath = writeParameters?.getString("DiskPath", writeParameterDiskPathDefault) ?: writeParameterDiskPathDefault
-        logger.info("QueueType [$writeParameterQueueTypeDefault] QueueSize [$writeParameterQueueSize] BlockSize [$writeParameterBlockSize]")
+        logger.info("QueueType [$writeParameterQueueType] QueueSize [$writeParameterQueueSize] BlockSize [$writeParameterBlockSize]")
 
         when (writeParameterQueueType) {
             "MEMORY" -> {
@@ -105,15 +106,24 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     abstract fun open(): Future<Unit>
     abstract fun close(): Future<Unit>
 
-    fun connect(connectPromise: Promise<Void>) {
+    fun connect(connectPromise: Promise<Void>) = connect(connectPromise, currentRun)
+
+    private fun connect(connectPromise: Promise<Void>, run: Run?) {
         vertx.executeBlocking(Callable {
             try {
+                if (run?.stopped == true) {
+                    connectPromise.fail("Logger is stopped")
+                    return@Callable
+                }
                 open().onComplete { result ->
-                    if (result.succeeded()) {
+                    if (run?.stopped == true) {
+                        if (result.succeeded()) closeConnection()
+                        connectPromise.fail("Logger is stopped")
+                    } else if (result.succeeded()) {
                         connectPromise.complete()
                     } else {
                         logger.warning("Connect failed!")
-                        vertx.setTimer(defaultRetryWaitTime) { connect(connectPromise) }
+                        vertx.setTimer(defaultRetryWaitTime) { connect(connectPromise, run) }
                     }
                 }
             } catch (e: Exception) {
@@ -144,41 +154,126 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     private var periodicMetricCalculator: Long = 0
 
-    protected open fun writerThread() = thread(start = true) {
-        while (!isEnabled()) Thread.sleep(1000)
-        logger.info("Writer thread started with queue size [${writeQueue.getCapacity()}]")
-        writeValueStop.set(false)
-        while (!writeValueStop.get()) {
-            writeExecutor()
+    /** One start and stop cycle. A component can be started again, but only after the previous cycle has ended. */
+    private class Run {
+        @Volatile var stopped = false
+        @Volatile var active = false // the queue is open and the writer thread is running
+        var lastQueueError: String? = null
+        val writerEnded: Promise<Void> = Promise.promise()
+        val ended: Promise<Void> = Promise.promise()
+    }
+
+    @Volatile
+    private var currentRun: Run? = null
+
+    private fun writerThread(run: Run) = thread(start = true) {
+        try {
+            while (!run.stopped && !isEnabled()) Thread.sleep(1000)
+            if (!run.stopped) logger.info("Writer thread started with queue size [${writeQueue.getCapacity()}]")
+            while (!run.stopped) {
+                writeExecutor()
+            }
+        } finally {
+            run.writerEnded.complete()
         }
     }
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
-        vertx.executeBlocking(Callable { connect(startPromise) })
+        val previous = currentRun
+        val run = Run()
+        currentRun = run
+        stopRun(previous).onComplete { openQueue(run, startPromise) }
+    }
+
+    override fun stop(stopPromise: Promise<Void>) {
+        super.stop()
+        stopRun(currentRun).onComplete(stopPromise)
+    }
+
+    private fun openQueue(run: Run, startPromise: Promise<Void>) {
+        if (run.stopped) {
+            startPromise.tryComplete()
+            run.ended.tryComplete()
+            return
+        }
+        vertx.executeBlocking(Callable { writeQueue.open() }, false).onComplete { result ->
+            if (result.succeeded()) {
+                if (run.stopped) closeQueue(run) else startRun(run)
+            } else {
+                val error = result.cause().toString()
+                if (error != run.lastQueueError) logger.severe("Can't open the queue, try again until it works [$error]")
+                run.lastQueueError = error
+                vertx.setTimer(queueRetryWaitTime) { openQueue(run, startPromise) }
+            }
+            // Don't wait for the queue or the connection, because Vert.x can only stop components that are started
+            startPromise.tryComplete()
+        }
+    }
+
+    private fun startRun(run: Run) {
+        run.active = true
+        reconnectOngoing = false
+
+        val connectPromise = Promise.promise<Void>()
+        connectPromise.future().onFailure {
+            if (!run.stopped) {
+                logger.severe("Failed to start [${it.message}]")
+                stopRun(run)
+            }
+        }
+        connect(connectPromise, run)
 
         busConsumerQueryHistory = vertx.eventBus().consumer("${Common.BUS_ROOT_URI_LOG}/$id/QueryHistory", ::queryHandler)
         busConsumerExecuteSQL = vertx.eventBus().consumer("${Common.BUS_ROOT_URI_LOG}/$id/ExecuteSQL", ::sqlHandler)
 
         periodicMetricCalculator = vertx.setPeriodic(1000, ::metricCalculator)
-        writeValueThread = writerThread()
-        subscribeTopics()
+        writerThread(run)
+        subscribeTopics(run)
     }
 
-    override fun stop(stopPromise: Promise<Void>) {
-        super.stop()
+    /** The returned future completes when the writer thread has ended and the queue is closed. */
+    private fun stopRun(run: Run?): Future<Void> {
+        if (run == null) return Future.succeededFuture()
+        if (run.stopped) return run.ended.future()
+        run.stopped = true
+        if (!run.active) return run.ended.future() // completed by openQueue
+
         busConsumerQueryHistory?.unregister()
+        busConsumerExecuteSQL?.unregister()
         vertx.cancelTimer(periodicMetricCalculator)
         unsubscribeTopics()
-        writeValueStop.set(true)
-        vertx.executeBlocking(Callable { close() })
-        stopPromise.complete()
+
+        // Let the writer finish its block, but a closed connection can be the only way to end it
+        val context = vertx.getOrCreateContext()
+        var connectionClosed: Future<*>? = null
+        val timer = vertx.setTimer(writerStopWaitTime) {
+            logger.warning("Writer thread is still busy, close the connection...")
+            connectionClosed = closeConnection()
+        }
+        run.writerEnded.future().onComplete {
+            context.runOnContext {
+                vertx.cancelTimer(timer)
+                // The queue does not wait for the connection, another logger can be waiting for the file
+                val queueClosed = vertx.executeBlocking(Callable { writeQueue.close() }, false)
+                Future.join(connectionClosed ?: closeConnection(), queueClosed).onComplete { run.ended.complete() }
+            }
+        }
+        return run.ended.future()
     }
 
-    private fun subscribeTopics() {
+    private fun closeQueue(run: Run) {
+        vertx.executeBlocking(Callable { writeQueue.close() }, false).onComplete { run.ended.tryComplete() }
+    }
+
+    private fun closeConnection(): Future<*> = vertx.executeBlocking(Callable { close() }).onFailure {
+        logger.warning("Error closing the connection [$it]")
+    }
+
+    private fun subscribeTopics(run: Run) {
         val handler = ServiceHandler(vertx, logger)
         fun onComplete(ok: Boolean, consumer: MessageConsumer<DataPoint>) {
-            if (ok) messageConsumers.add(consumer)
+            if (ok && !run.stopped) messageConsumers.add(consumer) else if (ok) consumer.unregister()
         }
         fun onMessage(@Suppress("UNUSED_PARAMETER") topic: Topic, message: Message<DataPoint>) {
             valueConsumerDataPoint(message.body())
@@ -186,7 +281,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         services.forEach { it ->
             handler.observeService(it.first.name, it.second) { service ->
                 logger.info("Service [${service.name}] changed status [${service.status}]")
-                if (service.status == Status.UP) {
+                if (service.status == Status.UP && !run.stopped) {
                     topics
                         .filter { it.systemType.name == service.type && it.systemName == service.name }
                         .forEach { topic -> eventBus.requestSubscribeTopic(vertx, this.id, topic, ::onComplete, ::onMessage ) }
@@ -197,13 +292,11 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     private fun unsubscribeTopics() {
         messageConsumers.forEach { it.unregister() }
+        messageConsumers.clear()
         eventBus.requestUnsubscribeTopics(vertx, this.id, topics) { _, _ -> }
     }
 
     abstract fun writeExecutor()
-
-    private val writeValueStop = AtomicBoolean(false)
-    private var writeValueThread : Thread? = null
 
     private var valueCounterInput : Int = 0
     @Volatile var valueCounterOutput : Int = 0

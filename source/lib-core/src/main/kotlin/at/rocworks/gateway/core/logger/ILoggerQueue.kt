@@ -3,6 +3,12 @@ package at.rocworks.gateway.core.logger
 import at.rocworks.gateway.core.data.DataPoint
 
 interface ILoggerQueue {
+    /** Must be called before the queue is used, and again after a [close]. */
+    fun open() {}
+
+    /** Values which are not committed stay in a queue on disk. Must not fail when the queue is not open. */
+    fun close() {}
+
     fun isQueueFull() : Boolean
     fun getSize(): Int
     fun getCapacity(): Int

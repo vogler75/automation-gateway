@@ -1,155 +1,221 @@
 package at.rocworks.gateway.core.logger
 
 import at.rocworks.gateway.core.data.DataPoint
-import java.io.*
-import java.nio.MappedByteBuffer
-import java.nio.channels.FileChannel
-import java.util.concurrent.Semaphore
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.channels.OverlappingFileLockException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import java.util.logging.Logger
+import kotlin.concurrent.withLock
 
 class LoggerQueueDisk(
-    private val id: String,
+    id: String,
     private val logger: Logger,
     private val queueSize: Int,
     private val blockSize: Int,
     private val pollTimeout: Long,
-    private val diskPath: String
+    diskPath: String
 ) : ILoggerQueue {
-    private var writeValueQueueFull = false
+    private val bufferFile = File(diskPath, "$id.buf")
+    private val temporaryFile = File(diskPath, "$id.buf.tmp")
+    private val lockFile = File(diskPath, "$id.buf.lock")
+
+    private val lock = ReentrantLock()
+    private val notEmpty = lock.newCondition()
+
+    // Everything below is guarded by the lock, except the output block, which belongs to the writer thread
+    private var ring: LoggerQueueRing? = null
+    private var file: RandomAccessFile? = null
+    private var fileLock: RandomAccessFile? = null
+    private var lockedPath: String? = null
+
+    private var rejectedSize = 0L // size of the last value which did not fit, 0 if the queue is not full
+    private var rejectedCount = 0L
 
     private val outputBlock = arrayListOf<DataPoint>()
-    private val semaphore = Semaphore(0) // Start with 0 permits (blocking initially)
 
-    private val fileSize = queueSize.toLong() // one datapoint is about 1408 bytes
-    private val fileName = "$diskPath/${id}.buf"
-    private val file: RandomAccessFile = RandomAccessFile(fileName, "rw")
-    private val buffer: MappedByteBuffer
-    private val lock = ReentrantLock()
+    private class Warning(var time: Long, var hidden: Int = 0)
+    private val warnings = HashMap<String, Warning>()
 
-    private val startPosition = Int.SIZE_BYTES * 2
-    private var writePosition = startPosition
-    private var readPosition = startPosition
+    companion object {
+        private const val MIN_FILE_SIZE = 1024
+        private const val WARNING_INTERVAL_NANOS = 60_000_000_000L
 
-    init {
-        if (file.length() != queueSize.toLong()) {
-            file.setLength(fileSize)
-            buffer = file.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, fileSize)
-            writeReadPosition()
-            writeWritePosition()
-        } else {
-            buffer = file.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, fileSize)
-            buffer.position(0)
-            readPosition = buffer.int
-            writePosition = buffer.int
-            logger.info("Initial position read $readPosition write $writePosition")
-        }
+        // Closing a file releases all locks which the process has on it (POSIX), also those of another
+        // queue. So a second queue in the same process must be refused before it opens the lock file.
+        private val lockedPaths = ConcurrentHashMap.newKeySet<String>()
     }
 
-    private fun enqueue(dp: DataPoint): Boolean {
-        lock.lock()
-        //println("> ${dp.value.valueAsString()}")
+    /** Throws an [IOException] when the file can't be used, for example because another logger has it open. */
+    override fun open() = lock.withLock {
+        check(ring == null) { "Disk queue is already open" }
+        outputBlock.clear()
+        rejectedSize = 0
+        rejectedCount = 0
         try {
-            val dataBytes = serialize(dp)
-            val dataSize = dataBytes.size + Int.SIZE_BYTES
-            logger.finest { "Enqueue: ReadPos $readPosition WritePos $writePosition Data size: ${dataBytes.size} " }
-
-            if (writePosition + dataSize > file.length()) {
-                buffer.position(writePosition)
-                buffer.putInt(0) // mark EOF
-                writePosition = startPosition
-            }
-            if (writePosition < readPosition && writePosition + dataSize >= readPosition) {
-                return false
-            } else {
-                buffer.position(writePosition)
-                buffer.putInt(dataBytes.size)
-                buffer.put(dataBytes)
-                writePosition += dataSize
-                writeWritePosition()
-                return true
-            }
-        } finally {
-            lock.unlock()
+            lockQueue()
+            ring = openRing()
+        } catch (e: Exception) {
+            closeFiles()
+            throw e
         }
+        logger.info("Disk queue [$bufferFile] opened with [${ring?.used}] of [${ring?.fileSize}] bytes in use")
     }
 
-    private fun writeReadPosition() {
-        buffer.position(0)
-        buffer.putInt(readPosition)
-    }
-
-    private fun writeWritePosition() {
-        buffer.position(Int.SIZE_BYTES)
-        buffer.putInt(writePosition)
-    }
-
-    private fun dequeue(): DataPoint? {
-        lock.lock()
+    override fun close() = lock.withLock {
         try {
-            if (readPosition == writePosition) {
-                return null // Queue is empty
-            }
-            logger.finest { "Dequeue: ReadPos $readPosition WritePos $writePosition" }
+            ring?.sync()
+        } catch (e: IOException) {
+            logger.warning("Error closing disk queue [${e.message}]")
+        }
+        ring = null
+        closeFiles()
+    }
 
-            buffer.position(readPosition)
-            var dataSize = buffer.int
-            if (dataSize == 0) { // EOF
-                readPosition = startPosition
-                if (writePosition == startPosition) {
-                    return null // Queue is empty
-                } else {
-                    buffer.position(startPosition)
-                    dataSize = buffer.int
+    private fun closeFiles() {
+        listOf(file, fileLock).forEach {
+            try {
+                it?.close()
+            } catch (e: IOException) {
+                logger.warning("Error closing disk queue [${e.message}]")
+            }
+        }
+        file = null
+        fileLock = null
+        lockedPath?.let { lockedPaths.remove(it) }
+        lockedPath = null
+    }
+
+    // A separate file, because the queue file gets replaced when it is converted
+    private fun lockQueue() {
+        val path = lockFile.canonicalPath
+        if (!lockedPaths.add(path)) throw IOException("[$bufferFile] is used by another logger")
+        lockedPath = path
+        val access = RandomAccessFile(lockFile, "rw")
+        fileLock = access
+        val locked = try {
+            access.channel.tryLock() != null
+        } catch (e: OverlappingFileLockException) {
+            false
+        } catch (e: IOException) {
+            logger.warning("Disk queue [$bufferFile] can't be locked, make sure that no other gateway uses it [${e.message}]")
+            true
+        }
+        if (!locked) throw IOException("[$bufferFile] is used by another logger")
+    }
+
+    private fun openRing(): LoggerQueueRing {
+        Files.deleteIfExists(temporaryFile.toPath())
+        if (bufferFile.length() > 0) {
+            val current = RandomAccessFile(bufferFile, "rw").also { file = it }
+            val ring = LoggerQueueRing.open(current, logger)
+            when {
+                ring == null -> convertOldFile(current)?.let { return it }
+                ring.fileSize == wantedSize() -> return ring
+                ring.used + LoggerQueueRing.HEADER_SIZE > wantedSize() -> {
+                    logger.warning("QueueSize [$queueSize] is too small for the values in the disk queue, keep the size of [${ring.fileSize}] bytes")
+                    return ring
+                }
+                else -> {
+                    logger.info("Change the size of the disk queue from [${ring.fileSize}] to [${wantedSize()}] bytes")
+                    return replaceFile { target -> ring.copyTo(target) { wantedSize() } }
                 }
             }
-            val dataBytes = ByteArray(dataSize)
-            buffer.get(dataBytes)
-            val dp = deserialize(dataBytes)
+            current.close()
+            val unreadable = unreadableFile()
+            Files.move(bufferFile.toPath(), unreadable.toPath())
+            logger.severe("The disk queue is not readable, start with an empty one. The file was renamed to [$unreadable]")
+        }
+        return replaceFile { target -> LoggerQueueRing.create(target, logger, emptySequence()) { wantedSize() } }
+    }
 
-            readPosition += dataSize + Int.SIZE_BYTES
+    private fun wantedSize(): Long = maxOf(queueSize, MIN_FILE_SIZE).toLong()
 
-            //println("< ${dp.value.valueAsString()}")
-
-            return dp
-        } finally {
-            lock.unlock()
+    private fun convertOldFile(current: RandomAccessFile): LoggerQueueRing? {
+        val oldFile = LoggerQueueOldFile.open(current) ?: return null
+        val oldSize = current.length()
+        var count = 0
+        var lost = 0
+        logger.info("Convert the disk queue to the new file format...")
+        return replaceFile { target ->
+            val records = oldFile.records().mapNotNull {
+                try {
+                    LoggerQueueCodec.encode(it).also { count++ }
+                } catch (e: Exception) {
+                    lost++
+                    null
+                }
+            }
+            val ring = LoggerQueueRing.create(target, logger, records) { needed ->
+                if (needed <= wantedSize()) wantedSize()
+                else maxOf(oldSize, needed).also {
+                    logger.warning("QueueSize [$queueSize] is too small for the values in the disk queue, use [$it] bytes")
+                }
+            }
+            if (oldFile.isDamaged || lost > 0) {
+                val unreadable = unreadableFile()
+                Files.copy(bufferFile.toPath(), unreadable.toPath())
+                logger.warning("Some values of the old disk queue are not readable. A copy of the file was kept as [$unreadable]")
+            }
+            logger.info("Converted [$count] values of the disk queue")
+            ring
         }
     }
 
-    fun close() {
-        buffer.force()
-        file.close()
+    // The new file is complete before it takes the place of the current one
+    private fun replaceFile(create: (RandomAccessFile) -> LoggerQueueRing): LoggerQueueRing {
+        try {
+            RandomAccessFile(temporaryFile, "rw").use { create(it) }
+            file?.close() // Windows can't replace open files
+            Files.move(temporaryFile.toPath(), bufferFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: Exception) {
+            temporaryFile.delete()
+            throw e
+        }
+        val current = RandomAccessFile(bufferFile, "rw").also { file = it }
+        return LoggerQueueRing.open(current, logger) ?: throw IOException("[$bufferFile] is not readable")
     }
 
-    override fun isQueueFull(): Boolean {
-        return writeValueQueueFull;
-    }
+    private fun unreadableFile(): File =
+        generateSequence(1) { it + 1 }.map { File("$bufferFile.unreadable-$it") }.first { !it.exists() }
 
-    override fun getCapacity(): Int {
-        return queueSize
-    }
+    override fun isQueueFull(): Boolean = lock.withLock { rejectedSize > 0 }
 
-    override fun getSize(): Int {
-        val size = writePosition - readPosition
-        return if (size >= 0) size
-        else queueSize + size
-    }
+    override fun getCapacity(): Int = lock.withLock { ring?.fileSize?.toInt() ?: queueSize }
+
+    /** Bytes of the values which are not committed yet */
+    override fun getSize(): Int = lock.withLock { ring?.used?.toInt() ?: 0 }
 
     override fun add(dp: DataPoint) {
-        if (enqueue(dp)) {
-            if (writeValueQueueFull) {
-                writeValueQueueFull = false
-                logger.warning("Logger write queue not full anymore. [${getSize()}]")
-            }
-        } else {
-            if (!writeValueQueueFull) {
-                writeValueQueueFull = true
-                logger.warning("Logger write queue is full! [${getSize()}]")
+        val data = try {
+            LoggerQueueCodec.encode(dp)
+        } catch (e: Exception) {
+            lock.withLock { warn("encode") { "Value of [${dp.topic.topicName}] with type [${dp.value.dataTypeName()}] can't be stored in the disk queue [$e]" } }
+            return
+        }
+        lock.withLock {
+            val ring = this.ring
+            if (ring == null) {
+                warn("closed") { "Disk queue is not open, value of [${dp.topic.topicName}] discarded" }
+            } else if (!ring.fits(data)) {
+                warn("size") { "Value of [${dp.topic.topicName}] with [${data.size}] bytes is larger than the disk queue, value discarded" }
+            } else try {
+                if (ring.append(data)) {
+                    notEmpty.signal()
+                } else {
+                    if (rejectedSize == 0L) logger.warning("Logger write queue is full! [${ring.used}]")
+                    rejectedSize = (data.size + LoggerQueueRing.RECORD_HEADER_SIZE).toLong()
+                    rejectedCount++
+                }
+            } catch (e: IOException) {
+                warn("write") { "Error writing to the disk queue, value of [${dp.topic.topicName}] discarded [${e.message}]" }
             }
         }
-        semaphore.release()
     }
 
     override fun pollBlock(handler: (DataPoint) -> Unit): Int {
@@ -160,47 +226,73 @@ class LoggerQueueDisk(
             outputBlock.forEach(handler)
             return outputBlock.size
         } else {
-            var point: DataPoint? = dequeue()
-            if (point == null) {
-                if (semaphore.tryAcquire(pollTimeout, TimeUnit.MILLISECONDS)) {
-                    point = dequeue()
-                }
-            }
+            var point: DataPoint? = pollWait()
             while (point != null) {
                 if (point.value.sourceTime.epochSecond > 0) {
                     outputBlock.add(point)
                     handler(point)
                 }
-                point = if (outputBlock.size < blockSize) dequeue() else null
+                point = if (outputBlock.size < blockSize) pollNoWait() else null
             }
+            // The logger only commits blocks with values, but skipped values need space too
+            if (outputBlock.isEmpty()) pollCommit()
             return outputBlock.size
         }
     }
 
-    override fun pollCommit() {
-        lock.lock()
+    private fun pollWait(): DataPoint? = lock.withLock {
+        dequeue() ?: run {
+            notEmpty.await(pollTimeout, TimeUnit.MILLISECONDS)
+            dequeue()
+        }
+    }
+
+    private fun pollNoWait(): DataPoint? = lock.withLock { dequeue() }
+
+    private fun dequeue(): DataPoint? {
         try {
-            outputBlock.clear()
-            writeReadPosition()
-        } finally {
-            lock.unlock()
+            while (true) {
+                val data = ring?.next() ?: return null
+                try {
+                    return LoggerQueueCodec.decode(data)
+                } catch (e: Exception) {
+                    warn("decode") { "Skipped a value of the disk queue which is not readable [$e]" }
+                }
+            }
+        } catch (e: IOException) {
+            warn("read") { "Error reading from the disk queue [${e.message}]" }
+            return null
         }
     }
 
-    private fun serialize(dp: DataPoint) : ByteArray {
-        ByteArrayOutputStream().use { baos ->
-            ObjectOutputStream(baos).use { oos ->
-                oos.writeObject(dp)
-                return baos.toByteArray()
+    override fun pollCommit() {
+        outputBlock.clear()
+        lock.withLock {
+            val ring = this.ring ?: return
+            try {
+                ring.commit()
+            } catch (e: IOException) {
+                // The next commit includes these values
+                warn("commit") { "Error writing to the disk queue [${e.message}]" }
+            }
+            if (rejectedSize > 0 && ring.free >= rejectedSize) {
+                logger.warning("Logger write queue not full anymore. [${ring.used}] Discarded values: [$rejectedCount]")
+                rejectedSize = 0
+                rejectedCount = 0
             }
         }
     }
 
-    private fun deserialize(serializedData: ByteArray) : DataPoint {
-        ByteArrayInputStream(serializedData).use { bais ->
-            ObjectInputStream(bais).use { ois ->
-                return ois.readObject() as DataPoint
-            }
+    // Problems of single values can occur with every value, so don't log each of them
+    private fun warn(kind: String, message: () -> String) {
+        val now = System.nanoTime()
+        val last = warnings[kind]
+        if (last != null && now - last.time < WARNING_INTERVAL_NANOS) {
+            last.hidden++
+        } else {
+            val hidden = if (last != null && last.hidden > 0) " (${last.hidden} more since the last message)" else ""
+            logger.warning(message() + hidden)
+            warnings[kind] = Warning(now)
         }
     }
 }

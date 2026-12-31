@@ -18,3 +18,18 @@ Since the upgrade to PLC4X 1.0 the gateway delivered no values from S7, and Modb
 - **Unreadable tags:** One tag that can not be read no longer stops the values of other tags. A Modbus unit that does not answer can still delay them, see [PLC4X](doc/plc4x.md).
 - **Connection loss:** Values continue after a reconnect. With polling the driver also replaces a connection that no longer answers.
 - **Refused subscriptions:** The driver now answers and logs the reason, for example an invalid address.
+
+### The disk queue of the loggers no longer gets stuck or loses values
+
+A logger with `QueueType: DISK` could stop writing for good, and values that were not written yet could be overwritten. See [issue 14](https://github.com/vogler75/automation-gateway/issues/14).
+
+- **Upgrade:** Existing queue files are converted at the first start, with the values that are still in them. An older gateway version can not read the new files, so before a downgrade let the queues run empty, stop the gateway and delete the `.buf` files.
+- **Full queue:** New values are discarded and nothing is overwritten. The log shows how many values were discarded.
+- **Less space:** A typical value needs 100 to 300 bytes instead of about 1200. JSON, raw MQTT payloads and OPC UA arrays can be stored too.
+- **JSON values:** The IoTDB logger writes JSON objects and arrays as text. The Neo4j logger does the same with everything that can not be a property, for example JSON objects. Such values no longer block these loggers.
+- **Other values:** The MQTT and Kafka loggers send OPC UA values without a JSON form, such as matrices, as text. For PostgreSQL the JDBC logger replaces zero characters of binary payloads, which the database refuses.
+- **`QueueSize`:** Changing it no longer discards the values in the queue.
+- **Same `Id`:** Two loggers can not use the same queue file. The second one logs an error and waits. Give them different IDs or a different `DiskPath`.
+- **Start:** All loggers now count as started before they are connected, so they can also be disabled or deleted while their destination is not reachable. The log message `started successfully` no longer means that the connection works.
+
+See [Logging](doc/logging.md) for details.

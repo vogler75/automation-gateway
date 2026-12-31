@@ -12,6 +12,9 @@ data class DataPoint (
         .put("value", value.encodeToJson())
 
     companion object {
+        // The value of the released versions, disk queues of the loggers can contain serialized objects
+        private const val serialVersionUID = 1613532363032646109L
+
         fun fromJsonObject(json: JsonObject): DataPoint = DataPoint(
             Topic.decodeFromJson(json.getJsonObject("topic")),
             TopicValue.decodeFromJson(json.getJsonObject("value"))

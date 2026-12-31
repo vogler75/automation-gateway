@@ -33,3 +33,15 @@ A logger with `QueueType: DISK` could stop writing for good, and values that wer
 - **Start:** All loggers now count as started before they are connected, so they can also be disabled or deleted while their destination is not reachable. The log message `started successfully` no longer means that the connection works.
 
 See [Logging](doc/logging.md) for details.
+
+### The MQTT logger no longer loses values with `Qos` 1 or 2
+
+Most values of a burst were lost with `Qos` 1 or 2, without a warning. See [issue 13](https://github.com/vogler75/automation-gateway/issues/13).
+
+- **Delivery:** Values are removed from the queue when the broker has acknowledged them. After a connection loss the rest is sent again, so duplicates are possible, also with `Qos` 2.
+- **`Qos` 0:** Values wait in the queue while the logger is disconnected. Values that are on their way when the connection breaks can still be lost.
+- **New options:** `MaxInflightMessages` limits the messages without an acknowledgement, default 20. `AckTimeout` is the time without an acknowledgement until the logger connects again, default 30 seconds. `ReconnectInterval` is the time between two attempts to connect, default 5 seconds as before.
+- **Refused messages:** A message with an invalid topic, or one that the broker repeatedly answers by closing the connection, is skipped and logged. It no longer blocks other values for good.
+- **`Output v/s`:** Only values that were sent are counted. A bulk message counts with all its values.
+
+See [Logging](doc/logging.md) for details.

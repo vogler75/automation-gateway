@@ -66,10 +66,13 @@ abstract class LoggerPublisher(config: JsonObject) : LoggerBase(config) {
     abstract fun publish(topic: Topic, payload: Buffer)
     abstract fun publish(topics: List<Topic>, payload: Buffer)
 
+    /** Called after all messages of a block are published. The block is repeated when it returns false. */
+    protected open fun flush(): Boolean = true
+
     private fun writeExecutorSolo() {
         try {
             pollDatapointBlock(soloPublisher)
-            commitDatapointBlock()
+            if (flush()) commitDatapointBlock()
         } catch (e: Exception) {
             logger.severe("Error writing batch [${e.message}]")
         }
@@ -81,7 +84,7 @@ abstract class LoggerPublisher(config: JsonObject) : LoggerBase(config) {
         if (size>0) {
             try {
                 bulkPublisher(points)
-                commitDatapointBlock()
+                if (flush()) commitDatapointBlock()
             } catch (e: Exception) {
                 logger.severe("Error writing batch [${e.message}]")
             }

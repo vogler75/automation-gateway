@@ -41,7 +41,7 @@ Look for `21.5` on `Mqtt/plant/Path/room/one`. Remove `:value` to inspect the [f
 
 ## MQTT connection settings
 
-For the driver and [MQTT logger](logging.md), `Host` defaults to `localhost`, `Port` to 1883 and `ClientId` to a generated UUID. Set a unique stable ID for persistent sessions. `CleanSession` defaults to true, `Qos` to 0 and `Retained` to false. Supply `Username` and `Password` if required. The driver retries using `ReconnectInterval` in milliseconds, default 5000.
+For the driver and [MQTT logger](logging.md), `Host` defaults to `localhost`, `Port` to 1883 and `ClientId` to a generated UUID. Set a unique stable ID for persistent sessions. `CleanSession` defaults to true, `Qos` to 0 and `Retained` to false. Supply `Username` and `Password` if required. Both retry using `ReconnectInterval` in milliseconds, default 5000. With `CleanSession: false` and `Qos` 2 the first connection of the logger after a start still uses a clean session.
 
 `Ssl` defaults to false and `TrustAll` to true. For verified TLS use `Ssl: true`, `TrustAll: false`, the broker TLS port and an appropriate trust store. Check `MaxMessageSizeKb` on each connection. The default is 8 KiB. Large arrays and Sparkplug payloads may exceed it.
 

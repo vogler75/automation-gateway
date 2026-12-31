@@ -26,6 +26,37 @@ The top-level `Topic` is the output base. Without `Target`, single messages norm
 
 Set broker options as described in [MQTT connections](mqtt.md). Bulk messages go to the base `Topic`. Set it to a concrete, nonempty destination when batching.
 
+### Delivery to the broker
+
+`Qos` decides when a value counts as sent and is removed from the queue.
+
+| `Qos` | Sent when | After a connection loss |
+| --- | --- | --- |
+| 0 (default) | The message is written to an open connection | Messages that were on their way are lost |
+| 1 | The broker has acknowledged it | Messages without an acknowledgement are sent again |
+| 2 | The broker has completed the handshake | Messages without a completed handshake are sent again |
+
+With `Qos` 1 or 2 every value is delivered at least once. Duplicates are possible after a connection loss, a timeout or a restart, also with `Qos` 2. While the logger is disconnected, new values wait in the [queue](#logger-queues-and-backpressure) with every `Qos`.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `MaxInflightMessages` | 20 | Messages that can wait for an acknowledgement at the same time, with `Qos` 1 or 2 |
+| `AckTimeout` | 30000 | Milliseconds without any acknowledgement until the logger connects again. Also the limit for the connection itself |
+| `ReconnectInterval` | 5000 | Milliseconds between two attempts to connect. After a connection that worked, the logger first tries again without this wait |
+
+A higher `MaxInflightMessages` gives more throughput on connections with a long delay: the limit is about `MaxInflightMessages` divided by the round trip time in seconds. Mosquitto logs a warning for each message above its own `max_inflight_messages`, which is 20 by default, when `Qos` is 2.
+
+`Qos` 1 and 2 need a broker that acknowledges messages. Otherwise the logger sends the same messages again and again.
+
+Set `AckTimeout` higher than the time that the largest message needs on your network. After each timeout the logger waits twice as long for the messages of the same block, up to 16 times `AckTimeout`. Each of these attempts can create a duplicate.
+
+Messages that can never be sent are skipped, and the log shows the reason and the number of values:
+
+- Topics that are empty or contain `#` or `+`.
+- With `Qos` 1 or 2, a message that the broker refuses by closing the connection. The usual reason is the size limit of the broker. The logger skips it after five attempts if the broker accepts other messages in the meantime, and after two attempts if a message with the same topic, or one of the same size or smaller, was skipped before. To find out, it can send one later message first. If there is no other message to send, the attempts must also last at least as long as `AckTimeout`, and new values wait in the queue until then.
+
+A skipped bulk message contains all values of the block. With `Qos` 0 the logger does not notice which message was refused, and other values that are on their way at that moment are lost.
+
 ## Publish to Apache Kafka
 
 ```yaml

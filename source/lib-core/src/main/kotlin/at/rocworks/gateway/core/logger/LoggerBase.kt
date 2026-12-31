@@ -33,7 +33,8 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     private val topics : List<Topic>
     private val services : List<Pair<Topic.SystemType, String>>
 
-    private val defaultRetryWaitTime = 5000L
+    /** Milliseconds between two attempts to connect */
+    protected open val connectRetryTime = 5000L
     private val queueRetryWaitTime = 1000L
     private val writerStopWaitTime = 5000L
 
@@ -123,7 +124,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
                         connectPromise.complete()
                     } else {
                         logger.warning("Connect failed!")
-                        vertx.setTimer(defaultRetryWaitTime) { connect(connectPromise, run) }
+                        vertx.setTimer(connectRetryTime) { connect(connectPromise, run) }
                     }
                 }
             } catch (e: Exception) {
@@ -165,6 +166,12 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     @Volatile
     private var currentRun: Run? = null
+
+    /** The logger is stopped, but the writer thread can still be working on its last block. */
+    protected fun isStopping(): Boolean = currentRun?.stopped ?: true
+
+    /** Called when the logger is stopped, before it waits for the writer thread. */
+    protected open fun onStop() {}
 
     private fun writerThread(run: Run) = thread(start = true) {
         try {
@@ -237,6 +244,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         if (run == null) return Future.succeededFuture()
         if (run.stopped) return run.ended.future()
         run.stopped = true
+        onStop()
         if (!run.active) return run.ended.future() // completed by openQueue
 
         busConsumerQueryHistory?.unregister()

@@ -149,7 +149,10 @@
                 "Topic": { "type": "string" },
                 "Format": { "type": "string", "enum": ["Raw", "Json", "JsonSimple", "SparkplugB"]},
                 "BulkMessages": { "type": "boolean" },
-                "MaxMessageSizeKb": { "type": "integer" }                        
+                "MaxMessageSizeKb": { "type": "integer" },
+                "MaxInflightMessages": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 20 },
+                "AckTimeout": { "type": "integer", "minimum": 1, "default": 30000 },
+                "ReconnectInterval": { "type": "integer", "minimum": 1, "default": 5000 }
             },
             "required": ["Id", "Host"]               
         },              

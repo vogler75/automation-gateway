@@ -72,3 +72,13 @@ With InfluxDB 2 all values of an outage were lost, no matter which `QueueType` w
 - **InfluxDB 1 without permission to create databases:** The logger now only logs a warning and writes to the existing database.
 
 See [Databases](doc/databases.md#influxdb-outages-and-rejected-values) for details.
+
+### MQTT connections with TLS work again
+
+With `Ssl: true` the MQTT driver never connected. The MQTT logger could not connect when the certificate was issued for a different name, for example when `Host` is an IP address. See [issue 17](https://github.com/vogler75/automation-gateway/issues/17).
+
+- **`TrustAll: true`, the default:** Every certificate is accepted and the host name is not checked.
+- **`TrustAll: false`:** The certificate must be known to the trust store of the Java runtime and issued for the value of `Host`.
+- **Failed TLS connections:** The log now also shows the reason, for example an unknown certificate or a wrong host name.
+
+See [TLS connections to a broker](doc/mqtt.md#tls-connections-to-a-broker) for details and for using your own trust store.

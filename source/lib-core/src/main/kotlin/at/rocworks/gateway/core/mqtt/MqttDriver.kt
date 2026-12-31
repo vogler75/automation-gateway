@@ -98,8 +98,7 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
         password?.let { options.password = it }
         options.setClientId(clientId)
         options.setCleanSession(cleanSession)
-        options.setSsl(ssl)
-        options.setTrustAll(trustAll)
+        options.setTls(ssl, trustAll)
         options.setMaxMessageSize(maxMessageSizeKb)
         //options.reconnectInterval=reconnectInterval // ms
 
@@ -123,7 +122,7 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
 
     private fun connectMqttClient(promise: Promise<Boolean>) {
         client?.connect(port, host)?.onComplete {
-            logger.info("Mqtt client connect [${it.succeeded()}] [${it.cause() ?: ""}]")
+            logger.info("Mqtt client connect [${it.succeeded()}] [${connectErrorText(it.cause())}]")
             if (it.succeeded()) {
                 promise.complete(true)
                 resubscribe()

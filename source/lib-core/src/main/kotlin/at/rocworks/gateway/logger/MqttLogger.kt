@@ -2,6 +2,8 @@ package at.rocworks.gateway.logger
 
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.logger.LoggerPublisher
+import at.rocworks.gateway.core.mqtt.connectErrorText
+import at.rocworks.gateway.core.mqtt.setTls
 import io.netty.handler.codec.EncoderException
 import io.netty.handler.codec.mqtt.MqttQoS
 import io.vertx.core.Future
@@ -109,9 +111,7 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
         options.setClientId(clientId)
         // With Qos 2 the broker can still know message ids of an earlier start, and would drop new messages with these ids
         options.setCleanSession(cleanSession || (qos == 2 && newSession))
-        options.setSsl(ssl)
-        options.setTrustAll(trustAll)
-        options.hostnameVerificationAlgorithm = "HTTPS"
+        options.setTls(ssl, trustAll)
         options.setMaxMessageSize(maxMessageSizeKb)
         options.setMaxInflightQueue(maxWindow)
         // A ping has to wait behind a large message, it must not end the connection before the AckTimeout does
@@ -137,7 +137,7 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
         }
         client.connect(port, host).onComplete {
             vertx.cancelTimer(timer)
-            logger.info("Mqtt client connect [${it.succeeded()}] [${it.cause() ?: ""}]")
+            logger.info("Mqtt client connect [${it.succeeded()}] [${connectErrorText(it.cause())}]")
             if (it.succeeded() && !promise.future().isComplete && connected(client)) {
                 logger.fine { "Connected to MQTT broker." }
                 promise.complete()

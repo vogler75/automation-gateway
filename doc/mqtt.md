@@ -43,7 +43,35 @@ Look for `21.5` on `Mqtt/plant/Path/room/one`. Remove `:value` to inspect the [f
 
 For the driver and [MQTT logger](logging.md), `Host` defaults to `localhost`, `Port` to 1883 and `ClientId` to a generated UUID. Set a unique stable ID for persistent sessions. `CleanSession` defaults to true, `Qos` to 0 and `Retained` to false. Supply `Username` and `Password` if required. Both retry using `ReconnectInterval` in milliseconds, default 5000. With `CleanSession: false` and `Qos` 2 the first connection of the logger after a start still uses a clean session.
 
-`Ssl` defaults to false and `TrustAll` to true. For verified TLS use `Ssl: true`, `TrustAll: false`, the broker TLS port and an appropriate trust store. Check `MaxMessageSizeKb` on each connection. The default is 8 KiB. Large arrays and Sparkplug payloads may exceed it.
+Check `MaxMessageSizeKb` on each connection. The default is 8 KiB. Large arrays and Sparkplug payloads may exceed it.
+
+### TLS connections to a broker
+
+The driver and the MQTT logger use TLS with `Ssl: true`. `Ssl` defaults to false and `TrustAll` to true. Set `Port` to the TLS port of the broker, usually 8883.
+
+| `TrustAll` | Certificate | Host name |
+| --- | --- | --- |
+| `true` (default) | Every certificate is accepted, also a self-signed or expired one | Not checked |
+| `false` | Must be known to the trust store of the Java runtime | The certificate must be issued for the value of `Host`. An IP address must be in the certificate as a subject alternative name of type IP, the common name is not enough |
+
+With `TrustAll: true` the connection is encrypted, but the gateway does not notice when another server pretends to be the broker. Use `TrustAll: false` when the network is not trusted.
+
+The trust store of the Java runtime contains the public certificate authorities. For a private authority or a self-signed certificate create your own trust store and pass it to the gateway. `keytool` is part of Java.
+
+```sh
+keytool -importcert -noprompt -alias broker -file ca.crt -keystore truststore.p12 -storetype PKCS12 -storepass changeit
+export JAVA_OPTS="-Djavax.net.ssl.trustStore=/path/to/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit"
+```
+
+`JAVA_OPTS` is used by the start scripts of the gateway, also in the Docker image. This trust store replaces the one of the Java runtime for all connections of the gateway that use it, so public authorities are no longer accepted unless you import them too.
+
+When the TLS connection fails, the log shows `SSLHandshakeException: Failed to create SSL connection` followed by the reason, and the gateway tries again after `ReconnectInterval`. Common reasons:
+
+| Text in the log | Meaning |
+| --- | --- |
+| `PKIX path building failed` | The certificate is not known to the trust store, or the file of the trust store was not found |
+| `No subject alternative names`, `No subject alternative DNS name matching` or `No name matching` | The certificate was not issued for the value of `Host` |
+| `ClosedChannelException` | The broker closed the connection, for example because `Port` is not a TLS port |
 
 ## Integrated MQTT server
 

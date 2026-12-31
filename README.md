@@ -72,4 +72,4 @@ The gateway routes live updates by topic. Each data point carries a value, statu
 
 ## Project resources
 
-[Architecture and packaging](doc/development.md) · [YAML schema](doc/yaml-json-schema.json) · [Docker Hub](https://hub.docker.com/r/rocworks/automation-gateway) · [Project blog](https://www.rocworks.at/wordpress/?cat=39) · [Video tutorial](https://youtu.be/1xL89R0NBsk?si=6rXNbYKleGygzCui) · [License](LICENSE)
+[Release notes](CHANGELOG.md) · [Architecture and packaging](doc/development.md) · [YAML schema](doc/yaml-json-schema.json) · [Docker Hub](https://hub.docker.com/r/rocworks/automation-gateway) · [Project blog](https://www.rocworks.at/wordpress/?cat=39) · [Video tutorial](https://youtu.be/1xL89R0NBsk?si=6rXNbYKleGygzCui) · [License](LICENSE)

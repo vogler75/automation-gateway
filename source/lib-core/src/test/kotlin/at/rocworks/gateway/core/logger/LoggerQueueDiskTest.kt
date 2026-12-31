@@ -204,6 +204,22 @@ class LoggerQueueDiskTest {
     }
 
     @Test
+    fun extendsABlockWhichIsNotCommitted() {
+        val queue = open(blockSize = 2)
+        (1..5).forEach { queue.add(point(it)) }
+        assertEquals(listOf<Any?>(1, 2), queue.poll())
+        val added = mutableListOf<Any?>()
+        assertEquals(2, queue.extendBlock(2) { added.add(it.value.value) })
+        assertEquals(listOf<Any?>(3, 4), added)
+        assertEquals(listOf<Any?>(1, 2, 3, 4), queue.poll())
+        val crashed = open(path = crash("extended"))
+        assertEquals(listOf<Any?>(1, 2, 3, 4, 5), crashed.drain())
+        queue.pollCommit()
+        assertEquals(listOf<Any?>(5), queue.drain())
+        assertEquals(0, queue.extendBlock(2) {})
+    }
+
+    @Test
     fun surviveAnIncompleteHeader() {
         val queue = open()
         queue.add(point("first"))

@@ -341,6 +341,8 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     protected fun pollDatapointBlock(execute: (DataPoint)->Unit): Int = writeQueue.pollBlock(execute)
 
+    protected fun extendDatapointBlock(maxCount: Int, execute: (DataPoint)->Unit): Int = writeQueue.extendBlock(maxCount, execute)
+
     protected fun commitDatapointBlock() = writeQueue.pollCommit()
 
     private var t1: Instant = Instant.now()

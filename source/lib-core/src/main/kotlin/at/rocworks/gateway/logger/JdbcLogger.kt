@@ -1,6 +1,6 @@
 package at.rocworks.gateway.logger
 
-import at.rocworks.gateway.core.data.TopicValue
+import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.logger.LoggerBase
 import io.vertx.core.Future
 import io.vertx.core.Promise
@@ -32,27 +32,29 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
             servertime timestamp with time zone NOT NULL,
             numericvalue numeric,
             stringvalue text,
-            status character varying(30) ,
+            status character varying(255) ,
             CONSTRAINT ${sqlTableName}_pk PRIMARY KEY (sys, nodeid, sourcetime)
         );
     """.trimIndent(),
         "CREATE INDEX IF NOT EXISTS ${sqlTableName}_sourcetime_ix ON ${sqlTableName}(sourcetime);")
 
-    private val sqlCreateTableMySQL = listOf("""
+    // A key can have 3072 bytes, which is too short for two columns with 1000 characters in utf8mb4.
+    // In this case the first statement fails and the second one creates the table.
+    private val sqlCreateTableMySQL = listOf(Pair(1000, 1000), Pair(250, 500)).map { (sysLength, nodeidLength) -> """
         CREATE TABLE IF NOT EXISTS $sqlTableName
         (
-            sys varchar(1000) NOT NULL,
-            nodeid varchar(1000) NOT NULL,
+            sys varchar($sysLength) NOT NULL,
+            nodeid varchar($nodeidLength) NOT NULL,
             address text,
             sourcetime timestamp(6) NOT NULL,
             servertime timestamp(6) NOT NULL,
             numericvalue double,
             stringvalue text,
-            status varchar(30) ,
+            status varchar(255) ,
             CONSTRAINT ${sqlTableName}_pk PRIMARY KEY (sys, nodeid, sourcetime)
         );        
-    """.trimIndent(),
-        "CREATE INDEX ${sqlTableName}_sourcetime_ix ON ${sqlTableName}(sourcetime);")
+    """.trimIndent() } +
+        "CREATE INDEX ${sqlTableName}_sourcetime_ix ON ${sqlTableName}(sourcetime);"
 
     private val sqlCreateTableMsSQL = listOf("""
         CREATE TABLE $sqlTableName
@@ -64,7 +66,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
             servertime datetime2 NOT NULL,
             numericvalue real,
             stringvalue varchar(MAX),
-            status character varying(30) ,
+            status character varying(255) ,
             CONSTRAINT ${sqlTableName}_pk PRIMARY KEY (sys, nodeid, sourcetime) WITH (IGNORE_DUP_KEY = ON)
         );        
     """.trimIndent(),
@@ -88,14 +90,14 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
     private val sqlCreateTableHSQL = listOf("""
         CREATE TABLE IF NOT EXISTS $sqlTableName
         (
-            sys varchar(30) NOT NULL,
-            nodeid varchar(30) NOT NULL,
+            sys varchar(1000) NOT NULL,
+            nodeid varchar(1000) NOT NULL,
             address longvarchar,
             sourcetime timestamp with time zone NOT NULL,
             servertime timestamp with time zone NOT NULL,
             numericvalue numeric,
             stringvalue longvarchar,
-            status varchar(30),
+            status varchar(255),
             CONSTRAINT ${sqlTableName}_pk PRIMARY KEY (sys, nodeid, sourcetime)
         );
     """.trimIndent())
@@ -182,58 +184,46 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
 
     @Volatile
     private var writeConnection: Connection? = null
+    @Volatile
     private var readConnection: Connection? = null
-    private var isPostgreSQL = false
+    private var databaseProductName = ""
 
     override fun open(): Future<Unit> {
         val promise = Promise.promise<Unit>()
+        var connection: Connection? = null
         try {
             logger.info("Open connection...")
-            getConnection().let { connection ->
-                logger.info("Database product name [${connection.metaData.databaseProductName}] [${connection.metaData.databaseProductVersion}] DbType [$sqlDbType]")
-                connection.autoCommit = false
-                isPostgreSQL = connection.metaData.databaseProductName == "PostgreSQL"
+            closeConnections()
+            connection = getConnection()
+            databaseProductName = connection.metaData.databaseProductName
+            val databaseProductVersion = connection.metaData.databaseProductVersion
+            logger.info("Database product name [$databaseProductName] [$databaseProductVersion] DbType [$sqlDbType]")
+            connection.autoCommit = false
 
-                // Set write connection
-                this.writeConnection = connection
-
-                // Create a  read Connection
-                this.readConnection = getConnection()
-
-                // Insert SQL
-                if (sqlInsertStatement == "") {
-                    sqlInsertStatement = when (connection.metaData.databaseProductName) {
-                        "MySQL" -> sqlInsertStatementMySQL
-                        "Crate" -> sqlInsertStatementCrate
-                        "PostgreSQL" -> when (sqlDbType) {
-                            "QuestDB" -> sqlInsertStatementQuestDB
-                            "RisingWave" -> sqlInsertStatementRisingWave
-                            else -> sqlInsertStatementPostgreSQL
-                        }
-                        "Microsoft SQL Server" -> sqlInsertStatementMsSQL
-                        "HSQL Database Engine" -> sqlInsertStatementHSQL
-                        else -> sqlInsertStatement
+            // Insert SQL
+            if (sqlInsertStatement == "") {
+                sqlInsertStatement = when (databaseProductName) {
+                    "MySQL" -> sqlInsertStatementMySQL
+                    "Crate" -> sqlInsertStatementCrate
+                    "PostgreSQL" -> when (sqlDbType) {
+                        "QuestDB" -> sqlInsertStatementQuestDB
+                        "RisingWave" -> sqlInsertStatementRisingWave
+                        else -> sqlInsertStatementPostgreSQL
                     }
+                    "Microsoft SQL Server" -> sqlInsertStatementMsSQL
+                    "HSQL Database Engine" -> sqlInsertStatementHSQL
+                    else -> sqlInsertStatement
                 }
+            }
 
-                if (sqlInsertStatement == "") {
-                    logger.severe("Please provide a sqlInsertStatement in config file!")
-                }
+            if (sqlInsertStatement == "") {
+                logger.severe("Please provide a sqlInsertStatement in config file!")
+            }
 
-                // Create Table
-                if (sqlCreateTable) {
-                    if (sqlCreateStatements.isNotEmpty()) {
-                        sqlCreateStatements.forEach { sql ->
-                            connection.createStatement().use { statement ->
-                                try {
-                                    statement.execute(sql)
-                                } catch (e: Exception) {
-                                    logger.warning("Create table exception [${e.message}]")
-                                }
-                                connection.commit()
-                            }
-                        }
-                    } else when (connection.metaData.databaseProductName) {
+            // Create Table
+            if (sqlCreateTable) {
+                sqlCreateStatements.ifEmpty {
+                    when (databaseProductName) {
                         "MySQL" -> sqlCreateTableMySQL
                         "Crate" -> sqlCreateTableCrate
                         "PostgreSQL" -> when (sqlDbType) {
@@ -243,27 +233,33 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
                         }
                         "Microsoft SQL Server" -> sqlCreateTableMsSQL
                         "HSQL Database Engine" -> sqlCreateTableHSQL
-                        else -> listOf<String>()
-                    }.forEach { sql ->
-                        connection.createStatement().use { statement ->
-                            try {
-                                statement.execute(sql)
-                            } catch (e: Exception) {
-                                logger.warning("Create table exception [${e.message}]")
-                            }
-                            connection.commit()
-                        }
+                        else -> listOf()
                     }
-                }
-
-                promise.complete()
-                logger.info("Open connection done [${connection.metaData.databaseProductName}] [${connection.metaData.databaseProductVersion}]")
+                }.forEach { sql -> createTable(connection, sql) }
             }
+
+            this.readConnection = getConnection()
+            // The writer thread uses the connection as soon as it is set
+            this.writeConnection = connection
+
+            promise.complete()
+            logger.info("Open connection done [$databaseProductName] [$databaseProductVersion]")
         } catch (e: SQLException) {
             logger.severe("SQL Exception: ${e.message}")
+            closeQuietly(connection)
             promise.fail(e)
         }
         return promise.future()
+    }
+
+    private fun createTable(connection: Connection, sql: String) {
+        try {
+            connection.createStatement().use { it.execute(sql) }
+            connection.commit()
+        } catch (e: Exception) {
+            logger.warning("Create table exception [${e.message}]")
+            connection.rollback()
+        }
     }
 
     private fun getConnection(): Connection = (if (username == "" && password == "")
@@ -272,65 +268,361 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
         DriverManager.getConnection(url, username, password))
 
     override fun close(): Future<Unit> {
-        val promise = Promise.promise<Unit>()
-        readConnection?.let {
-            if (!it.isClosed) it.close()
-            readConnection = null
+        closeConnections()
+        skippedRows.flush()
+        duplicateRows.flush()
+        return Future.succeededFuture()
+    }
+
+    private fun closeConnections() {
+        closeQuietly(readConnection)
+        readConnection = null
+        closeQuietly(writeConnection)
+        writeConnection = null
+    }
+
+    private fun closeQuietly(connection: Connection?) {
+        try {
+            connection?.close()
+        } catch (e: SQLException) {
+            logger.fine { "Error closing the connection [${e.message}]" }
         }
-        writeConnection?.let {
-            if (!it.isClosed) it.close()
-            writeConnection = null
-        }
-        promise.complete()
-        return promise.future()
     }
 
     override fun isEnabled(): Boolean {
         return writeConnection != null
     }
 
-    override fun writeExecutor() {
-        val connection = this.writeConnection
-        if (connection != null) {
-            if (!connection.isClosed) {
-                try {
-                    connection.prepareStatement(sqlInsertStatement).use(::writeBatch)
-                    commitDatapointBlock()
-                } catch (e: Exception) {
-                    logger.severe("Error writing batch [${e.message}]")
-                }
-            } else {
-                reconnect()
-            }
-        } 
+    // --------------------------------------------------------------------------------------------------------------
+
+    private enum class Failure {
+        CONNECTION, // connect again and repeat
+        READ_ONLY,  // the same, but the values are never the reason
+        TEMPORARY,  // repeat, the values are not the reason
+        REFUSED,    // missing table or permission, but it can also be a rule for single rows
+        DATA,       // the database does not accept the values
+        UNKNOWN
     }
 
-    // PostgreSQL refuses the whole block if a text contains a zero character, for example of a binary MQTT payload
-    private fun textOf(value: TopicValue): String =
-        if (isPostgreSQL) value.valueAsString().replace('\u0000', '\uFFFD') else value.valueAsString()
+    /** A part of the block which is not written yet. */
+    private class Part(val rows: List<DataPoint>, var failedAt: Long? = null, var connectionFailures: Int = 0) {
+        var proofs = 0
 
-    private fun writeBatch(batch: PreparedStatement) {
-        val size = pollDatapointBlock {
-            batch.setString(1, it.topic.systemName)
-            batch.setString(2, it.topic.getNodeOrBrowsePath())
-            batch.setString(3, it.topic.getBrowsePathOrNode().toString())
-            batch.setTimestamp(4, Timestamp.from(it.value.sourceTime()))
-            batch.setTimestamp(5, Timestamp.from(it.value.serverTime()))
-            val doubleValue = it.value.valueAsDouble()
-            if (doubleValue != null && !doubleValue.isNaN()) {
-                batch.setDouble(6, doubleValue)
-                batch.setNull(7, Types.VARCHAR)
-            } else {
-                batch.setNull(6, Types.DOUBLE)
-                batch.setString(7, textOf(it.value))
-            }
-            batch.setString(8, it.value.statusAsString())
-            batch.addBatch()
+        /** It has failed before, and other rows were written since then. */
+        fun isProven(written: Long) = failedAt.let { it != null && written > it }
+    }
+
+    companion object {
+        private const val CONNECTION_CHECK_SECONDS = 5
+        private const val MAX_FAILED_ROWS = 100
+        private const val MAX_ROW_FAILURES = 2
+        private const val MAX_CONNECTION_FAILURES = 3
+        private const val MAX_ADDITIONAL_ROWS = 100
+        private const val MAX_UNPROVEN_ROWS = 10_000
+        private const val MAX_MESSAGE_LENGTH = 300
+
+        // Error codes of databases which don't report a meaningful SQLState
+        private val MYSQL_READ_ONLY = setOf(1290, 1792, 1836)
+        private val MYSQL_TEMPORARY = setOf(1021, 1030, 1037, 1041, 1114, 1205, 1213, 3024)
+        private const val MYSQL_DUPLICATE_KEY = 1062
+        private val MSSQL_READ_ONLY = setOf(976, 978, 3906)
+        // Locks, disk or log full, out of memory
+        private val MSSQL_TEMPORARY = setOf(701, 802, 1101, 1105, 1204, 1205, 1222, 3960, 8645, 9002)
+        // Missing table or column, permissions
+        private val MSSQL_REFUSED = setOf(207, 208, 229, 230)
+        // Overflow, conversion, row or index entry too long, text too long, invalid number
+        private val MSSQL_DATA = setOf(220, 232, 241, 242, 511, 1946, 2628, 8023, 8114, 8115, 8152)
+        private val MSSQL_TEXT_TOO_LONG = setOf(2628, 8152)
+        private val MSSQL_DUPLICATE_KEY = setOf(2601, 2627)
+    }
+
+    /** Upper limit of the milliseconds between two attempts, in addition to the pause of the queue */
+    internal var maxRetryPause = 10_000L
+
+    // All of this belongs to the writer thread
+    private var block: List<DataPoint> = listOf()
+    private val pending = ArrayDeque<Part>()
+    private var written = 0L // rows, without ignored duplicates
+    private var failedAttempts = 0
+
+    private val skippedRows = LimitedLog("values were skipped, because the database rejected them", 10)
+    private val duplicateRows = LimitedLog("values were skipped, because the table already has a value with the same key", 1)
+
+    override fun writeExecutor() {
+        val connection = this.writeConnection
+        if (connection == null || connection.isClosed) {
+            if (!isStopping()) reconnect()
+            Thread.sleep(100)
+            return
         }
-        if (size > 0) {
-            batch.executeBatch()
-            batch.connection.commit()
-            valueCounterOutput+=size
+
+        skippedRows.flushAfterInterval()
+        duplicateRows.flushAfterInterval()
+
+        val polled = ArrayList<DataPoint>()
+        if (pollDatapointBlock { polled.add(it) } == 0) return
+
+        // The queue repeats a block until it is committed, but parts of it can be written already
+        if (polled.size != block.size || polled.first() !== block.first()) {
+            block = polled
+            pending.clear()
+            pending.add(Part(polled))
+        }
+
+        if (writePending(connection)) {
+            commitDatapointBlock()
+            block = listOf()
+            failedAttempts = 0
+        } else {
+            pauseAfterFailure()
+        }
+    }
+
+    private fun pauseAfterFailure() {
+        val end = System.nanoTime() + minOf(failedAttempts * 1000L, maxRetryPause) * 1_000_000
+        failedAttempts++
+        while (!isStopping() && System.nanoTime() < end) Thread.sleep(100)
+    }
+
+    /** Returns false when the rest must be repeated later. */
+    private fun writePending(connection: Connection): Boolean {
+        var failedRows = 0
+        while (pending.isNotEmpty()) {
+            val part = pending.removeFirst()
+            val error = write(connection, part)
+            if (error == null) {
+                failedRows = 0
+                continue
+            }
+            val failure = rollback(connection, error)
+            val connectionLost = failure == Failure.CONNECTION || failure == Failure.READ_ONLY
+            if (failure == Failure.CONNECTION) part.connectionFailures++
+            when {
+                failure == Failure.DATA && part.rows.size == 1 -> {
+                    skip(part.rows.first(), error)
+                    continue
+                }
+                failure == Failure.READ_ONLY || failure == Failure.TEMPORARY -> pending.addFirst(part)
+                // A row can also be the reason for a closed connection, for example when it is too big for the server
+                failure == Failure.CONNECTION && part.connectionFailures < MAX_CONNECTION_FAILURES && part.rows.size > 1 -> pending.addFirst(part)
+                part.rows.size > 1 -> {
+                    split(part)
+                    if (!connectionLost) continue
+                }
+                countProof(part) >= (if (failure == Failure.CONNECTION) MAX_CONNECTION_FAILURES else MAX_ROW_FAILURES) -> {
+                    skip(part.rows.first(), error)
+                    if (!connectionLost) continue
+                }
+                else -> {
+                    pending.addLast(part) // try others first
+                    failedRows++
+                    if (!connectionLost && failedRows < minOf(MAX_FAILED_ROWS, pending.size)) continue
+                    addRowsForProof()
+                }
+            }
+            if (connectionLost) {
+                closeConnections()
+                if (!isStopping()) reconnect()
+            }
+            if (pending.isEmpty()) return true
+            logger.severe("Error writing batch, repeat it later [${messageOf(error)}]")
+            return false
+        }
+        return true
+    }
+
+    private fun split(part: Part) {
+        val half = part.rows.size / 2
+        listOf(part.rows.subList(half, part.rows.size), part.rows.subList(0, half)).forEach {
+            pending.addFirst(Part(it, written, part.connectionFailures))
+        }
+    }
+
+    /** A single row is only the reason for an error if it fails again and again after other rows were written. */
+    private fun countProof(part: Part): Int {
+        if (part.isProven(written)) part.proofs++
+        part.failedAt = written
+        return part.proofs
+    }
+
+    /** Without other rows it would stay unclear if the rest of the block or the database is the reason. */
+    private fun addRowsForProof() {
+        if (pending.size >= writeParameterBlockSize + MAX_UNPROVEN_ROWS) return
+        if (pending.any { it.rows.size > 1 || it.failedAt == null || it.isProven(written) }) return
+        val rows = ArrayList<DataPoint>()
+        if (extendDatapointBlock(MAX_ADDITIONAL_ROWS) { rows.add(it) } == 0) return
+        block = block + rows
+        pending.addFirst(Part(rows))
+    }
+
+    private fun write(connection: Connection, part: Part): Exception? =
+        try {
+            val results = execute(connection, part.rows)
+            connection.commit()
+            val before = written
+            val rejected = part.rows.filterIndexed { index, _ -> results.getOrNull(index) == Statement.EXECUTE_FAILED }
+            valueCounterOutput += part.rows.size - rejected.size
+            // An ignored duplicate has the result 0, and doesn't show that the database can write
+            written += results.count { it != 0 && it != Statement.EXECUTE_FAILED }
+            if (written > before) failedAttempts = 0
+            // The reason is only reported for single rows
+            rejected.asReversed().forEach { pending.addFirst(Part(listOf(it), before)) }
+            null
+        } catch (e: Exception) {
+            e
+        }
+
+    /** Returns the results of the rows. Some drivers report a rejected row there, without an exception. */
+    private fun execute(connection: Connection, rows: List<DataPoint>): IntArray =
+        connection.prepareStatement(sqlInsertStatement).use { statement ->
+            if (rows.size == 1) {
+                setParameters(statement, rows.first())
+                intArrayOf(statement.executeUpdate()) // some drivers don't report the reason for a batch
+            } else {
+                rows.forEach {
+                    setParameters(statement, it)
+                    statement.addBatch()
+                }
+                statement.executeBatch()
+            }
+        }
+
+    private fun rollback(connection: Connection, error: Exception): Failure {
+        val failure = failureOf(error)
+        if (failure == Failure.CONNECTION || failure == Failure.READ_ONLY) return failure
+        val done = try {
+            connection.rollback()
+            true
+        } catch (e: SQLException) {
+            false
+        }
+        return if ((!done || failure != Failure.DATA) && !isValid(connection)) Failure.CONNECTION else failure
+    }
+
+    private fun isValid(connection: Connection): Boolean =
+        try {
+            connection.isValid(CONNECTION_CHECK_SECONDS)
+        } catch (e: SQLException) {
+            false
+        }
+
+    private fun errorsOf(error: Exception): List<SQLException> =
+        if (error is SQLException) error.filterIsInstance<SQLException>() else listOf()
+
+    private fun failureOf(error: Exception): Failure =
+        errorsOf(error).map(::failureOf).minOrNull() ?: Failure.UNKNOWN
+
+    private fun failureOf(error: SQLException): Failure {
+        val state = error.sqlState ?: ""
+        val isMySQL = databaseProductName == "MySQL"
+        val isMsSQL = databaseProductName == "Microsoft SQL Server"
+        return when {
+            // After a failover the connection can lead to a server which is read-only now
+            isMySQL && error.errorCode in MYSQL_READ_ONLY -> Failure.READ_ONLY
+            isMsSQL && error.errorCode in MSSQL_READ_ONLY -> Failure.READ_ONLY
+            state.startsWith("25") -> Failure.READ_ONLY
+            error is SQLRecoverableException
+                    || error is SQLNonTransientConnectionException
+                    || error is SQLTransientConnectionException
+                    || error is SQLInvalidAuthorizationSpecException -> Failure.CONNECTION
+            listOf("08", "28", "57P").any { state.startsWith(it) } -> Failure.CONNECTION
+            isMySQL && error.errorCode in MYSQL_TEMPORARY -> Failure.TEMPORARY
+            isMsSQL && error.errorCode in MSSQL_TEMPORARY -> Failure.TEMPORARY
+            error is SQLTransientException -> Failure.TEMPORARY
+            // Deadlock, disk full, locked, canceled, system error, timeout
+            listOf("40", "53", "55", "57", "58", "HYT").any { state.startsWith(it) } -> Failure.TEMPORARY
+            state.startsWith("42") || (isMsSQL && error.errorCode in MSSQL_REFUSED) -> Failure.REFUSED
+            isMsSQL && error.errorCode in MSSQL_DATA -> Failure.DATA
+            error is SQLDataException || error is SQLIntegrityConstraintViolationException -> Failure.DATA
+            // Invalid value, constraint, check option, limits like the size of an index entry
+            listOf("22", "23", "44", "54").any { state.startsWith(it) } -> Failure.DATA
+            else -> Failure.UNKNOWN
+        }
+    }
+
+    private fun isDuplicateKey(error: Exception): Boolean = errorsOf(error).any {
+        it.sqlState == "23505"
+                || (databaseProductName == "MySQL" && it.errorCode == MYSQL_DUPLICATE_KEY)
+                || (databaseProductName == "Microsoft SQL Server" && it.errorCode in MSSQL_DUPLICATE_KEY)
+    }
+
+    private fun isTextTooLong(error: Exception): Boolean = errorsOf(error).any {
+        it.sqlState == "22001" || (databaseProductName == "Microsoft SQL Server" && it.errorCode in MSSQL_TEXT_TOO_LONG)
+    }
+
+    // The message of a batch can contain the whole statement with its values
+    private fun messageOf(error: Exception): String {
+        val reason = (error as? BatchUpdateException)?.nextException ?: error
+        return (reason.message ?: reason.toString()).replace(Regex("\\s+"), " ").take(MAX_MESSAGE_LENGTH)
+    }
+
+    private fun skip(row: DataPoint, error: Exception) {
+        val value = "Value of [${row.topic.topicName}] with source time [${row.value.sourceTimeAsISO()}] skipped"
+        if (isDuplicateKey(error)) {
+            duplicateRows.add { "$value, the table already has a value with the same key" }
+        } else {
+            skippedRows.add {
+                val hint = if (isTextTooLong(error)) ". A column of the table is too short, see \"Column sizes\" in doc/databases.md" else ""
+                "$value, the database rejected it [${messageOf(error)}]$hint"
+            }
+        }
+    }
+
+    /** Every value can have the same problem, so only the first messages of an interval are logged, and the number of the others. */
+    private inner class LimitedLog(private val summary: String, private val limit: Int) {
+        private val interval = 60_000_000_000L
+        private var start = System.nanoTime()
+        private var shown = 0
+        private var hidden = 0
+
+        @Synchronized
+        fun add(message: () -> String) {
+            flushAfterInterval()
+            if (shown == 0) start = System.nanoTime()
+            if (shown < limit) {
+                shown++
+                logger.warning(message())
+            } else {
+                hidden++
+            }
+        }
+
+        @Synchronized
+        fun flushAfterInterval() {
+            if (shown > 0 && System.nanoTime() - start >= interval) flush()
+        }
+
+        @Synchronized
+        fun flush() {
+            if (hidden > 0) logger.warning("[$hidden] more $summary")
+            shown = 0
+            hidden = 0
+        }
+    }
+
+    // PostgreSQL refuses texts with a zero character, for example of a binary MQTT payload
+    private fun textOf(text: String): String =
+        if (databaseProductName == "PostgreSQL") text.replace('\u0000', '\uFFFD') else text
+
+    private fun setParameters(statement: PreparedStatement, row: DataPoint) {
+        try {
+            statement.setString(1, textOf(row.topic.systemName))
+            statement.setString(2, textOf(row.topic.getNodeOrBrowsePath()))
+            statement.setString(3, textOf(row.topic.getBrowsePathOrNode().toString()))
+            statement.setTimestamp(4, Timestamp.from(row.value.sourceTime()))
+            statement.setTimestamp(5, Timestamp.from(row.value.serverTime()))
+            // Most databases have no number for NaN and Infinity
+            val doubleValue = row.value.valueAsDouble()?.takeIf { it.isFinite() }
+            if (doubleValue != null) {
+                statement.setDouble(6, doubleValue)
+                statement.setNull(7, Types.VARCHAR)
+            } else {
+                statement.setNull(6, Types.DOUBLE)
+                statement.setString(7, textOf(row.value.valueAsString()))
+            }
+            statement.setString(8, textOf(row.value.statusAsString()))
+        } catch (e: RuntimeException) {
+            throw SQLDataException("Invalid value: $e", e) // for example a time outside the range of a timestamp
         }
     }
 

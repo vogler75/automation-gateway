@@ -29,6 +29,40 @@ The logger selects statements from JDBC product metadata. For PostgreSQL-compati
 
 `SqlTableName` defaults to `frankenstein`. `SqlCreateTable` defaults to true. Pre-create the table and disable creation if the account lacks DDL permissions. Check for new rows by system, node and source time.
 
+### Rejected values and connection problems
+
+- **Rejected values:** When the database rejects values because of their content, for example a text that is too long, the logger skips only these values and writes the rest of the block. The log shows the topic, the source time and the reason of the first 10 values within a minute, and after that the number of the others.
+- **Same key:** The table keeps one value for each system, node and source time. With PostgreSQL, MySQL and CrateDB further values are ignored without a message. HSQLDB rejects them, and the logger skips them and logs the first one within a minute and the number of the others. QuestDB keeps the last value.
+- **Connection problems:** The logger connects again and repeats the values that are not written yet. A server that has become read-only counts as a connection problem.
+- **Other problems:** After a deadlock, a timeout or a full disk the logger repeats the values until it works. New values wait in the [queue](logging.md#logger-queues-and-backpressure).
+- **Unclear errors:** Some errors don't tell whether the value or the database is the reason, for example a missing permission or a connection that the server closes because a text is too long. The logger tries such a value again after it has written others. If the value still fails while others are written, two times or three times for a closed connection, it is skipped and logged. As long as nothing can be written, for example because the table is missing, no value is skipped.
+
+MySQL shortens texts that are too long instead of rejecting them. `NaN` and infinite numbers are written as text to the string column. For PostgreSQL zero characters in texts are replaced, because the database refuses them.
+
+### Column sizes
+
+New tables have space for a status of 255 characters. System and node ID can have 1000 characters. MySQL allows only 250 and 500 characters with its default character set, because the size of a key is limited. PostgreSQL and SQL Server also limit the size of a key, so very long names can be rejected although they fit into the columns.
+
+Tables of version 1.38 or older have only 30 characters for the status, and with HSQLDB also for system and node ID. The logger does not change existing tables. It keeps working with them, but skips values that don't fit. Names such as `Uncertain_NoCommunicationLastUsableValue` need 40 characters. Change the table once, with the name from `SqlTableName`:
+
+```sql
+-- PostgreSQL and TimescaleDB
+ALTER TABLE measurements ALTER COLUMN status TYPE character varying(255);
+
+-- MySQL
+ALTER TABLE measurements MODIFY status varchar(255);
+
+-- Microsoft SQL Server
+ALTER TABLE measurements ALTER COLUMN status varchar(255) NULL;
+
+-- HSQLDB
+ALTER TABLE measurements ALTER COLUMN sys SET DATA TYPE varchar(1000);
+ALTER TABLE measurements ALTER COLUMN nodeid SET DATA TYPE varchar(1000);
+ALTER TABLE measurements ALTER COLUMN status SET DATA TYPE varchar(255);
+```
+
+QuestDB, CrateDB and RisingWave have no such limits and need no change.
+
 ### Custom JDBC statements and history
 
 `SqlCreateStatements` is an array of SQL strings. `SqlInsertStatement` uses eight positional parameters in order. Bind system, node ID or resolved path, browse path or node, source timestamp, server timestamp, numeric value, string value and status. One of the two value columns is null.

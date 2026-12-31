@@ -59,6 +59,19 @@ class LoggerQueueMemory(
         }
     }
 
+    override fun extendBlock(maxCount: Int, handler: (DataPoint)->Unit): Int {
+        var count = 0
+        while (count < maxCount) {
+            val point = pollNoWait() ?: break
+            if (point.value.sourceTime.epochSecond > 0) {
+                outputBlock.add(point)
+                handler(point)
+                count++
+            }
+        }
+        return count
+    }
+
     override fun pollCommit() {
         outputBlock.clear()
     }

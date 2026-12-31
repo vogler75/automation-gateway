@@ -45,3 +45,18 @@ Most values of a burst were lost with `Qos` 1 or 2, without a warning. See [issu
 - **`Output v/s`:** Only values that were sent are counted. A bulk message counts with all its values.
 
 See [Logging](doc/logging.md) for details.
+
+### The JDBC logger no longer stops at a value that the database rejects
+
+One rejected value, for example with a status text that was too long, stopped the logger for good. See [issue 15](https://github.com/vogler75/automation-gateway/issues/15).
+
+- **Rejected values:** Only these values are skipped and logged, the others are written. With HSQLDB this includes a second value with the same timestamp.
+- **Connection loss:** The logger connects again and repeats the values that are not written yet.
+- **Values that break the connection:** A value for which the server closes the connection every time, for example a very long text with QuestDB, is skipped too.
+- **CrateDB:** Rejected values are now logged. They were lost without a message before.
+- **Existing tables:** New tables have longer columns for the status, and with HSQLDB also for system and node ID. Existing tables are not changed, and values that don't fit are skipped. See [Column sizes](doc/databases.md#column-sizes) for the `ALTER TABLE` statements.
+- **MySQL:** The table can now also be created with the default character set `utf8mb4`. The log still shows one warning about the key length when this happens.
+- **Zero characters:** For PostgreSQL they are now also replaced in names and in the status.
+- **Infinite numbers:** They are written as text to the string column, like `NaN`. PostgreSQL 14 and later stored them in the numeric column before.
+
+See [Databases](doc/databases.md) for details.

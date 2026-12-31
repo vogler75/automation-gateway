@@ -17,5 +17,8 @@ interface ILoggerQueue {
 
     fun pollBlock(handler: (DataPoint)->Unit): Int
 
+    /** Adds more values to the block which is not committed yet, without waiting for them. */
+    fun extendBlock(maxCount: Int, handler: (DataPoint)->Unit): Int
+
     fun pollCommit()
 }

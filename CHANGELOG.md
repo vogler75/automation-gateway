@@ -60,3 +60,15 @@ One rejected value, for example with a status text that was too long, stopped th
 - **Infinite numbers:** They are written as text to the string column, like `NaN`. PostgreSQL 14 and later stored them in the numeric column before.
 
 See [Databases](doc/databases.md) for details.
+
+### The InfluxDB logger no longer loses values while the database is unreachable
+
+With InfluxDB 2 all values of an outage were lost, no matter which `QueueType` was used. With InfluxDB 1 one rejected value stopped the logger for good. See [issue 16](https://github.com/vogler75/automation-gateway/issues/16).
+
+- **Outage:** Both versions keep the values and repeat them until InfluxDB works again. This includes a wrong token and a missing bucket or organization. InfluxDB can also be started after the gateway.
+- **Rejected values:** Only these values are skipped and logged, for example when a field has another type. The others are written.
+- **Username with InfluxDB 2:** The logger now uses `Org` and `Bucket` together with `Username` and `Password`. Before, nothing could be written this way. It also signs in again when the session has expired.
+- **`NaN` and infinite numbers:** They are written as text to the field `text`. They were dropped without a message before.
+- **InfluxDB 1 without permission to create databases:** The logger now only logs a warning and writes to the existing database.
+
+See [Databases](doc/databases.md#influxdb-outages-and-rejected-values) for details.

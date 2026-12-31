@@ -1,6 +1,7 @@
 package at.rocworks.gateway.logger
 
 import at.rocworks.gateway.core.data.DataPoint
+import at.rocworks.gateway.core.logger.LimitedLog
 import at.rocworks.gateway.core.logger.LoggerBase
 import io.vertx.core.Future
 import io.vertx.core.Promise
@@ -345,8 +346,8 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
     private var written = 0L // rows, without ignored duplicates
     private var failedAttempts = 0
 
-    private val skippedRows = LimitedLog("values were skipped, because the database rejected them", 10)
-    private val duplicateRows = LimitedLog("values were skipped, because the table already has a value with the same key", 1)
+    private val skippedRows = LimitedLog(logger, "values were skipped, because the database rejected them", 10)
+    private val duplicateRows = LimitedLog(logger, "values were skipped, because the table already has a value with the same key", 1)
 
     override fun writeExecutor() {
         val connection = this.writeConnection
@@ -565,38 +566,6 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
                 val hint = if (isTextTooLong(error)) ". A column of the table is too short, see \"Column sizes\" in doc/databases.md" else ""
                 "$value, the database rejected it [${messageOf(error)}]$hint"
             }
-        }
-    }
-
-    /** Every value can have the same problem, so only the first messages of an interval are logged, and the number of the others. */
-    private inner class LimitedLog(private val summary: String, private val limit: Int) {
-        private val interval = 60_000_000_000L
-        private var start = System.nanoTime()
-        private var shown = 0
-        private var hidden = 0
-
-        @Synchronized
-        fun add(message: () -> String) {
-            flushAfterInterval()
-            if (shown == 0) start = System.nanoTime()
-            if (shown < limit) {
-                shown++
-                logger.warning(message())
-            } else {
-                hidden++
-            }
-        }
-
-        @Synchronized
-        fun flushAfterInterval() {
-            if (shown > 0 && System.nanoTime() - start >= interval) flush()
-        }
-
-        @Synchronized
-        fun flush() {
-            if (hidden > 0) logger.warning("[$hidden] more $summary")
-            shown = 0
-            hidden = 0
         }
     }
 

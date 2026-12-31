@@ -1,76 +1,54 @@
 package at.rocworks.gateway.logger.influx
 
 import at.rocworks.gateway.core.data.DataPoint
-import at.rocworks.gateway.core.logger.LoggerBase
-import io.vertx.core.Future
-import io.vertx.core.Promise
 
 import io.vertx.core.json.JsonObject
 import java.util.concurrent.TimeUnit
 
-import org.influxdb.BatchOptions
 import org.influxdb.InfluxDB
+import org.influxdb.InfluxDBException
 import org.influxdb.InfluxDBFactory
+import org.influxdb.InfluxDBIOException
 import org.influxdb.dto.*
-import java.util.concurrent.Callable
 
 
-class InfluxDBLoggerV1(config: JsonObject) : LoggerBase(config) {
-    private val url = config.getString("Url", "")
-    private val username = config.getString("Username", "")
-    private val password = config.getString("Password", "")
-    private val database = config.getString("Database", "test")
+class InfluxDBLoggerV1(config: JsonObject) : InfluxDBLoggerBase<InfluxDB>(config) {
+    private val database = config.getString("Database") ?: "test"
 
-    private var enabled = false
-
-    private var session: InfluxDB? = null
-
-    private fun connect() = if (username == null || username == "")
-        InfluxDBFactory.connect(url)
-    else
-        InfluxDBFactory.connect(url, username, password)
-
-    override fun open(): Future<Unit> {
-        val result = Promise.promise<Unit>()
-        vertx.executeBlocking(Callable {
-            try {
-                connect().let {
-                    session = it
-                    val response: Pong = it.ping()
-                    if (!response.isGood) {
-                        enabled = true
-                        result.complete()
-                    } else {
-                        it.setLogLevel(InfluxDB.LogLevel.NONE)
-                        it.query(Query("CREATE DATABASE $database"))
-                        it.setDatabase(database)
-                        var options = BatchOptions.DEFAULTS
-                        options = options.bufferLimit(writeParameterBlockSize)
-                        it.enableBatch(options)
-                        logger.info("InfluxDB connected.")
-                        enabled = true
-                        result.complete()
-                    }
-                }
-            } catch (e: Exception) {
-                logger.severe("InfluxDB connect failed! [${e.message}]")
-                enabled = false
-                result.fail(e)
-            }
-        })
-        return result.future()
+    override fun createClient(http: InfluxDBHttp): InfluxDB {
+        require(database.isNotEmpty()) { "The option Database is empty" }
+        val client = if (username.isEmpty())
+            InfluxDBFactory.connect(url, http.clientBuilder())
+        else
+            InfluxDBFactory.connect(url, username, password, http.clientBuilder())
+        client.setLogLevel(InfluxDB.LogLevel.NONE)
+        client.setDatabase(database)
+        return client
     }
 
-    override fun close(): Future<Unit> {
-        val promise = Promise.promise<Unit>()
-        session?.close()
-        enabled = false
-        promise.complete()
-        return promise.future()
+    override fun closeClient(client: InfluxDB) = client.close()
+
+    override fun checkConnection(client: InfluxDB): String {
+        val version = client.ping().version
+        // The database can exist already, and the user is only allowed to write
+        createDatabase(client)?.let { logger.warning("Create database failed [$it]") }
+        return version
     }
 
-    override fun isEnabled(): Boolean {
-        return enabled
+    /** Returns the error if the server refuses it. */
+    private fun createDatabase(client: InfluxDB): String? =
+        try {
+            val result = client.query(Query("CREATE DATABASE $database"))
+            result.error ?: result.results?.firstNotNullOfOrNull { it.error }
+        } catch (e: InfluxDBIOException) {
+            throw e
+        } catch (e: InfluxDBException) {
+            e.message
+        }
+
+    // The database was deleted, or it could not be created before
+    override fun repairAccess(status: Int) {
+        if (status == 404) session?.let(::createDatabase)
     }
 
     private fun influxPointOf(dp: DataPoint): Point {
@@ -80,7 +58,7 @@ class InfluxDBLoggerV1(config: JsonObject) : LoggerBase(config) {
             .tag("address", dp.topic.topicNode)
             .tag("status", dp.value.statusAsString())
 
-        val numeric: Double? = dp.value.valueAsDouble()
+        val numeric: Double? = numberOf(dp)
         if (numeric != null) {
             //logger.debug("topic [$topic] numeric [$numeric]")
             point.addField("value", numeric)
@@ -92,21 +70,10 @@ class InfluxDBLoggerV1(config: JsonObject) : LoggerBase(config) {
         return point.build()
     }
 
-    override fun writeExecutor() {
-        val batch = BatchPoints.database(database).build()
-        pollDatapointBlock {
-            batch.point(influxPointOf(it))
-        }
-        if (batch.points.size > 0) {
-            try {
-                session?.write(batch)
-                commitDatapointBlock()
-                valueCounterOutput+=batch.points.size
-            } catch (e: Exception) {
-                logger.severe("Error writing batch [${e.message}]")
-            }
-        }
-    }
+    override fun lineOf(dp: DataPoint): String = influxPointOf(dp).lineProtocol()
+
+    override fun writeLines(client: InfluxDB, lines: String) =
+        client.write(database, null, InfluxDB.ConsistencyLevel.ONE, TimeUnit.NANOSECONDS, lines)
 
     override fun queryExecutor(
         system: String,

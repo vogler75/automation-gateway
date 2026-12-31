@@ -84,9 +84,21 @@ Loggers:
         - Topic: "opc/line1/node/i=2258"
 ```
 
-Version 1 is the default. Use `Database` (default `test`), `Username` and `Password` for v1. For v2 token authentication leave `Username` empty because username authentication takes precedence. Set `Org`, `Bucket` and `Token`. Use `Measurement` to override the v2 measurement name.
+Version 1 is the default. Use `Database` (default `test`), `Username` and `Password` for v1. For v2 set `Org` and `Bucket`, and either `Token` or `Username` and `Password`. Leave `Username` empty to use the token, because username authentication takes precedence. Use `Measurement` to override the v2 measurement name.
 
 Both versions default to a measurement named for the driver system. Check tags `tag`, `address` and `status`. Numeric values go to `value` and other values to `text`. Check both fields when investigating missing samples. Both logger classes implement history queries. Verify reads against your chosen measurement and tag mapping.
+
+`NaN` and infinite numbers are written as text to the field `text`, because InfluxDB does not accept them as numbers.
+
+### InfluxDB outages and rejected values
+
+- **Outage:** When InfluxDB is not reachable, does not answer in time or reports an error of its own, the logger keeps the values and repeats them until it works. The pause between two attempts grows up to 10 seconds. If the server demands a longer one with `Retry-After`, the logger waits up to 60 seconds. New values wait in the [queue](logging.md#logger-queues-and-backpressure). InfluxDB can also be started after the gateway.
+- **Wrong settings:** A wrong token, a missing bucket or a missing organization also keep the values. The log shows each kind of error at most once a minute. For v1 the logger creates a missing database again.
+- **Rejected values:** When InfluxDB rejects values, for example because the field has another type or the time is outside the retention period, the logger skips only these values and writes the others. The log shows the topic, the source time and the reason of the first 10 values within a minute, and after that the number of the others.
+- **Too large requests:** A block that the server refuses because of its size is sent in smaller parts. If this happens often, reduce `BlockSize`.
+- **Unclear errors:** A value can also be the reason for a closed connection, an internal error or a refusal by a proxy. The logger skips such a value after it has failed at least 20 more times while others were written, which takes 20 seconds or longer. As long as nothing can be written, no value is skipped. The high number is there because a server or load balancer can also fail now and then without a relation to the value.
+
+The logger can send a value more than once. This makes no difference in InfluxDB, because the same point is only stored once.
 
 ## Apache IoTDB and Neo4j
 

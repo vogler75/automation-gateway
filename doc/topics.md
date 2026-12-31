@@ -16,7 +16,7 @@ A gateway topic identifies the driver and the address to monitor. Use the same s
 
 Protocol and selector keywords parse case-insensitively. Keep the driver ID and upstream name exact. Use letters, digits and underscores for IDs. PLC4X accepts `node` only. MQTT accepts `path` only. An OPC UA path needs a starting node and at least one following segment. The gateway path splitter treats `\/` as a literal slash in a name.
 
-Use `+` for a single level and a terminal `#` for descendants. Start with one leaf. A broad OPC UA filter can trigger many browse requests and monitored items. Quote topics in YAML and shell commands.
+Use `+` for a single level and a terminal `#` for descendants. See [OPC UA wildcards](opcua.md#wildcards-in-paths) for the nodes that they deliver. Start with one leaf. A broad OPC UA filter can trigger many browse requests and monitored items. Quote topics in YAML and shell commands.
 
 ## MQTT subscription format and response
 

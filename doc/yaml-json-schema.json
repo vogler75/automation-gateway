@@ -627,6 +627,11 @@
                 "WriteSchemaToFile": {
                     "type": "boolean"
                 },
+                "BrowseProperties": {
+                    "description": "Wildcards in paths also deliver properties. Default: false",
+                    "type": "boolean",
+                    "default": false
+                },
                 "UsernameProvider": {
                     "$ref": "#/definitions/OpcUaClientUsernameProvider"
                 },

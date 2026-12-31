@@ -53,6 +53,11 @@ import kotlin.concurrent.thread
 
 
 class OpcUaDriver(config: JsonObject) : DriverBase(config) {
+    companion object {
+        private const val MIN_REPEATED_LIMIT = 100_000
+        private const val REPEATED_PER_NODE = 10
+    }
+
     override fun getType() = Topic.SystemType.Opc
 
     private val endpointUrl: String = config.getString("EndpointUrl", "")
@@ -88,6 +93,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private val writeParametersWithTimeDef = false
 
     private val writeSchemaToFile: Boolean = config.getBoolean("WriteSchemaToFile", false)
+    private val browseProperties: Boolean = config.getBoolean("BrowseProperties", false)
 
     private var client: OpcUaClient? = null
     private var subscription: OpcUaSubscription? = null
@@ -208,7 +214,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
     private fun browseSchema(nodeId: String): JsonArray {
         logger.fine { "Start object browsing [${nodeId}]..." }
-        val tree = browseNode(NodeId.parse(nodeId), maxLevel=-1)
+        val tree = browseNode(NodeId.parse(nodeId), recursive = true)
         logger.fine { "Object browsing finished [${nodeId}]." }
         if (writeSchemaToFile) {
             File("schema-${id}.json".lowercase()).writeText(tree.encodePrettily())
@@ -319,9 +325,8 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         try {
             val startNodeId = NodeId.parseOrNull(message.body().getString("NodeId", ""))
             val reverse = message.body().getBoolean("Reverse", false)
-            val maxLevel = if (reverse) -1 else 1
             if (startNodeId != null) {
-                val result = browseNode(startNodeId, reverse = reverse, maxLevel = maxLevel)
+                val result = browseNode(startNodeId, recursive = reverse, reverse = reverse)
                 message.reply(JsonObject().put("Ok", true).put("Result", result))
             } else {
                 message.reply(JsonObject().put("Ok", false).put("Result", null))
@@ -697,63 +702,62 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         }
     }
 
-    private fun browseNode(
-        nodeId: NodeId,
-        maxLevel: Int=1,
-        flat: Boolean=false,
-        reverse: Boolean=false,
-        onError: ((UaException) -> Unit)?=null
-    ): JsonArray {
-        val tStart = Instant.now()
-        var tLast = tStart
-        var counter = 0
+    /** A node that was found on the way through the address space, [item] is its entry in a browse result */
+    private class BrowseStep(val nodeId: NodeId, val path: String, val parent: BrowseStep? = null, val item: JsonObject = JsonObject()) {
+        fun child(nodeId: NodeId, name: String, item: JsonObject = JsonObject()) =
+            BrowseStep(nodeId, if (path.isEmpty()) name else "$path/$name", this, item)
 
-        fun browse(startNodeId: NodeId, maxLevel: Int, level: Int, flat: Boolean, path: String=""): JsonArray {
-            val result = JsonArray()
+        fun comesFrom(nodeId: NodeId) = generateSequence(this) { it.parent }.any { it.nodeId == nodeId }
+    }
+
+    /**
+     * References can form loops, and with cross references the number of ways to a node grows exponentially.
+     * Every node is browsed only once, and the number of additional names for known nodes is limited.
+     * The limit grows with the number of different nodes, so that large servers can have several names for every node.
+     */
+    private inner class Browser(private val start: String, private val reverse: Boolean = false, private val onError: (NodeId, UaException) -> Unit) {
+        private val references = HashMap<NodeId, List<ReferenceDescription>>()
+        private val found = HashSet<NodeId>()
+        private var repeated = 0
+        private var omitted = 0
+        private var tLast = Instant.now()
+        var counter = 0
+            private set
+
+        fun getReferences(nodeId: NodeId) = references.getOrPut(nodeId) { browseReferences(nodeId) }
+
+        fun startLevel() = found.clear()
+
+        /** Returns false if the node is known already and there are too many additional names. Nodes of other servers have no [nodeId]. */
+        fun accept(nodeId: NodeId?): Boolean {
+            if (nodeId != null && found.add(nodeId)) return true
+            if (repeated < maxOf(MIN_REPEATED_LIMIT, REPEATED_PER_NODE * found.size)) {
+                repeated++
+                return true
+            }
+            omitted++
+            return false
+        }
+
+        fun logOmitted() {
+            if (omitted > 0) logger.warning("Browsing [$start] finds the same nodes on too many different paths, [$omitted] further names and everything below them are left out.")
+        }
+
+        private fun browseReferences(nodeId: NodeId): List<ReferenceDescription> {
+            val result = ArrayList<ReferenceDescription>()
 
             fun addResult(references: List<ReferenceDescription>) {
-                references.forEach { rd ->
-                    val referenceType = when (rd.referenceTypeId) {
-                        NodeIds.Organizes -> "Organizes"
-                        NodeIds.HasComponent -> "HasComponent"
-                        NodeIds.HasProperty -> "HasProperty"
-                        else -> return@forEach
-                    }
-                    counter++
-                    if (counter % 1000 == 0) { // It's faster not do get the current time with every item
-                        val tNow = Instant.now()
-                        if (Duration.between(tLast, tNow).seconds > 1 ) {
-                            tLast = tNow
-                            logger.fine { "Browsed [${counter}] items..." }
-                        }
-                    }
-                    val item = JsonObject()
-                    item.put("BrowseName", rd.browseName.name)
-                    item.put("BrowsePath", path+rd.browseName.name)
-                    item.put("DisplayName", rd.displayName.text)
-                    item.put("NodeId", rd.nodeId.toParseableString())
-                    item.put("NodeClass", rd.nodeClass.toString())
-                    item.put("ReferenceType", referenceType)
-
-                    if (rd.nodeClass === NodeClass.Variable || !flat) result.add(item)
-
-                    // recursively browse to children if it is an object node
-                    if ((maxLevel == -1 || level < maxLevel) && (rd.nodeClass === NodeClass.Object || rd.nodeClass === NodeClass.Variable)) {
-                        val rdNodeId = rd.nodeId.toNodeId(client!!.namespaceTable)
-                        if (rdNodeId.isPresent) {
-                            val next = browse(rdNodeId.get(), maxLevel, level + 1, flat, path+rd.browseName.name+"/")
-                            if (flat) {
-                                result.addAll(next)
-                            } else {
-                                item.put("Nodes", next)
-                            }
-                        }
-                    }
+                references.filterTo(result) { getReferenceTypeName(it) != null }
+                counter += references.size
+                val tNow = Instant.now()
+                if (Duration.between(tLast, tNow).seconds > 1) {
+                    tLast = tNow
+                    logger.fine { "Browsed [${counter}] items..." }
                 }
             }
 
             val browse = BrowseDescription(
-                startNodeId,
+                nodeId,
                 if (reverse) BrowseDirection.Inverse else BrowseDirection.Forward,
                 NodeIds.References,
                 true,
@@ -770,64 +774,104 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                     page = client!!.browseNext(false, listOf(continuation)).results.orEmpty().single()
                 }
             } catch (e: UaException) {
-                if (onError != null) onError(e)
-                else logger.severe("Browsing nodeId [${startNodeId}] exception: [${e.message}]")
+                onError(nodeId, e)
             }
 
             return result
         }
+    }
 
-        val result = browse(nodeId, maxLevel, 1, flat)
+    private fun getReferenceTypeName(rd: ReferenceDescription) = when (rd.referenceTypeId) {
+        NodeIds.Organizes -> "Organizes"
+        NodeIds.HasComponent -> "HasComponent"
+        NodeIds.HasProperty -> "HasProperty"
+        else -> null
+    }
+
+    private fun isObjectOrVariable(rd: ReferenceDescription) = rd.nodeClass === NodeClass.Object || rd.nodeClass === NodeClass.Variable
+
+    private fun browseNode(nodeId: NodeId, recursive: Boolean=false, reverse: Boolean=false): JsonArray {
+        val tStart = Instant.now()
+        val browser = Browser(nodeId.toParseableString(), reverse) { node, e ->
+            logger.severe("Browsing nodeId [${node}] exception: [${e.message}]")
+        }
+
+        val root = BrowseStep(nodeId, "")
+        browser.accept(nodeId)
+        val queue = ArrayDeque(listOf(root))
+        while (queue.isNotEmpty()) {
+            val step = queue.removeFirst()
+            val nodes = JsonArray()
+            step.item.put("Nodes", nodes)
+            browser.getReferences(step.nodeId).forEach { rd ->
+                val item = JsonObject()
+                val child = rd.nodeId.toNodeId(client!!.namespaceTable).orElse(null)
+                    ?.let { step.child(it, rd.browseName.name ?: "", item) }
+                if (!browser.accept(child?.nodeId)) return@forEach
+                item.put("BrowseName", rd.browseName.name)
+                item.put("BrowsePath", child?.path ?: rd.browseName.name)
+                item.put("DisplayName", rd.displayName.text)
+                item.put("NodeId", rd.nodeId.toParseableString())
+                item.put("NodeClass", rd.nodeClass.toString())
+                item.put("ReferenceType", getReferenceTypeName(rd))
+                nodes.add(item)
+                if (recursive && child != null && isObjectOrVariable(rd)) {
+                    item.put("Nodes", JsonArray())
+                    if (!step.comesFrom(child.nodeId)) queue.add(child)
+                }
+            }
+        }
+        browser.logOmitted()
+
         val duration = Duration.between(tStart, Instant.now())
         val seconds = duration.seconds + duration.nano/1_000_000_000.0
         if (seconds > 1.0) {
-            logger.warning("Browsing nodes took long time: [${nodeId}] with [${counter}] items in [${seconds}] seconds [${if (seconds>0) counter / seconds else 0}] items/s.")
+            logger.warning("Browsing nodes took long time: [${nodeId}] with [${browser.counter}] items in [${seconds}] seconds [${browser.counter / seconds}] items/s.")
         }
 
-        return result
+        return root.item.getJsonArray("Nodes")
     }
 
     private fun browsePath(path: String): List<Pair<NodeId, String>> {
-        val resolvedNodeIds = mutableListOf<Pair<NodeId, String>>()
+        val tStart = Instant.now()
         val items = Topic.splitTopic(path)
         logger.finest { "Browse address [$path] [${items.joinToString("|")}]" }
         var error: UaException? = null
-        fun find(node: String, itemIdx: Int, path: String): Int {
-            val item = items[itemIdx]
-            logger.finest { "Find $node | $item ($itemIdx) | $path" }
-            val nodeId = NodeId.parseOrNull(node)
-            if (nodeId != null) {
-                val nodes = browseNode(nodeId, onError = { error = it })
-                logger.finest { "Find $node | $item ($itemIdx) | $path >>> Nodes: ${nodes.filterIsInstance<JsonObject>().joinToString { it.getString("BrowseName") }}" }
-                val result = nodes
-                    .filterIsInstance<JsonObject>()
-                    .filter { item == "#" || item == "+" || item == it.getString("BrowseName", "") }
-                logger.finest {  "Find $node | $item ($itemIdx) | $path >>> Found: ${result.joinToString { it.getString("BrowseName") }}" }
-                val nextIdx = if (item != "#" && itemIdx + 1 < items.size) itemIdx + 1 else itemIdx
-                return result.sumOf {
-                    val childNodeId = NodeId.parseOrNull(it.getString("NodeId"))
-                    val browsePath = path + "/" + it.getString("BrowseName")
-                    if (childNodeId != null) when (it.getString("NodeClass")) {
-                        "Variable" -> {
-                            val count = find(it.getString("NodeId", ""), nextIdx, browsePath)
-                            if (count > 0) count
-                            else {
-                                resolvedNodeIds.add(Pair(childNodeId, browsePath))
-                                1
-                            }
-                        }
-                        "Object" -> {
-                            find(it.getString("NodeId", ""), nextIdx, browsePath)
-                        }
-                        else -> 0
-                    } else 0
+        val browser = Browser(path) { _, e -> error = e }
+
+        fun find(step: BrowseStep, item: String): List<Pair<BrowseStep, NodeClass?>> {
+            val isWildcard = item == "#" || item == "+"
+            val result = browser.getReferences(step.nodeId)
+                .filter { isObjectOrVariable(it) }
+                .filter { if (isWildcard) browseProperties || it.referenceTypeId != NodeIds.HasProperty else item == it.browseName.name }
+                .mapNotNull { rd ->
+                    rd.nodeId.toNodeId(client!!.namespaceTable).orElse(null)?.let { Pair(step.child(it, rd.browseName.name ?: ""), rd.nodeClass) }
+                }
+                .distinctBy { (child, _) -> Pair(child.nodeId, child.path) } // there can be several references to the same node
+                .filter { (child, _) -> (item != "#" || !step.comesFrom(child.nodeId)) && browser.accept(child.nodeId) }
+            logger.finest { "Find ${step.nodeId.toParseableString()} | $item | ${step.path} >>> Found: ${result.joinToString { it.first.path }}" }
+            return result
+        }
+
+        val resolvedNodeIds = LinkedHashSet<Pair<NodeId, String>>()
+        val levels = items.drop(1)
+        val end = levels.indexOf("#").let { if (it < 0) levels.lastIndex else it }
+        if (end < levels.lastIndex) logger.warning("Everything after # is ignored in [$path]")
+        var steps = listOfNotNull(NodeId.parseOrNull(getRootNodeIdOfName(items.first()))?.let { BrowseStep(it, items.first()) })
+        levels.take(end + 1).forEachIndexed { index, item ->
+            browser.startLevel()
+            val next = ArrayList<BrowseStep>()
+            val queue = ArrayDeque(steps)
+            while (queue.isNotEmpty()) {
+                find(queue.removeFirst(), item).forEach { (child, nodeClass) ->
+                    if (index == end && nodeClass === NodeClass.Variable) resolvedNodeIds.add(Pair(child.nodeId, child.path))
+                    if (item == "#") queue.add(child) else next.add(child)
                 }
             }
-            else return 0
+            steps = next
         }
-        val tStart = Instant.now()
-        val start = getRootNodeIdOfName(items.first())
-        find(start, 1, items.first())
+        browser.logOmitted()
+
         error?.let {
             if (resolvedNodeIds.isEmpty()) throw it
             logger.severe("Browsing [$path] is not complete, exception: [${it.message}]")
@@ -836,7 +880,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         val seconds = duration.seconds + duration.nano/1_000_000_000.0
         if (seconds > 0.100)
             logger.warning("Browsing childs took long time: [${path}] took [${seconds}]s for [${resolvedNodeIds.size}]")
-        return resolvedNodeIds
+        return resolvedNodeIds.toList()
     }
 
     private fun fromDataValue(v: DataValue): TopicValue {

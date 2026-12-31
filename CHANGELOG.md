@@ -96,3 +96,18 @@ A topic that could not be subscribed at the first attempt or after a reconnect n
 - **Log:** A topic is logged once when it fails and once when it works again.
 
 See [Subscriptions that fail](doc/configuration.md#subscriptions-that-fail) for details.
+
+### OPC UA wildcards deliver other topics than before
+
+Variables with children were missing from wildcard subscriptions, often the process values themselves, and `+` went down more than one level. See [issue 19](https://github.com/vogler75/automation-gateway/issues/19).
+
+**Check your OPC UA topics with `+` and `#` before upgrading.** Loggers and clients can receive more, fewer or other values than before.
+
+- **Variables with children:** `+` and `#` now deliver them. With `#` their children are delivered as well, for example an array and each of its elements.
+- **`+`:** It matches exactly one level. Values from deeper levels are no longer delivered, use `#` or another `/+` for them.
+- **Properties:** Wildcards no longer deliver properties such as `EURange`. The new driver option `BrowseProperties: true` brings them back. A property that is addressed by its name still works, for example `Objects/Test/+/EURange`.
+- **Names:** A path delivers only nodes that match it completely. `Objects/Test/+/Speed` no longer delivers variables without a `Speed` below them, and a path that ends at an object delivers nothing.
+- **Loops:** Loops in the references of a server no longer lead to endless browsing. This also applies to the GraphQL schema.
+- **Several names:** A node that is reachable on several paths is still delivered under each of its names. Only with an extreme number of additional names, more than 100,000 and more than 10 for each node, are further names left out, with a warning in the log.
+
+See [Wildcards in paths](doc/opcua.md#wildcards-in-paths) for details.

@@ -34,6 +34,7 @@ Set `UpdateEndpointUrl: true` if discovery returns an unreachable advertised add
 | `MonitoringParameters.BufferSize`, `DiscardOldest` | 100, false | Monitored-item queue and overflow preference |
 | `MonitoringParameters.DataChangeTrigger` | `StatusValueTimestamp` | Also accepts `Status` or `StatusValue` |
 | `AddressCache.MaximumSize`, `ExpireAfterSeconds` | 1000, 60 | Resolved path cache limits |
+| `BrowseProperties` | false | Wildcards in paths also deliver properties, see [below](#wildcards-in-paths) |
 | `WriteParameters.QueueSize`, `BlockSize`, `WithTime` | 1000, 100, false | Pending writes, batch size and timestamp handling |
 
 The server can revise requested intervals. If a constant value is reported frequently, check whether source timestamps change and consider `StatusValue`. Use decimal numbers for interval fields. Set `WriteSchemaToFile` only when you need browse output for diagnosis.
@@ -41,6 +42,24 @@ The server can revise requested intervals. If a constant value is reported frequ
 ## Browse or subscribe by NodeId
 
 Use `opc/line1/node/i=2258` to bypass path resolution. For paths, `Objects`, `Types` and `Views` map to `i=85`, `i=86` and `i=87`. Match browse names exactly. For example, `opc/line1/path/Objects/Line1/+/Speed` matches Speed below each machine. Use [GraphQL browsing](graphql.md) to check names and NodeIds.
+
+### Wildcards in paths
+
+Only variables are delivered. A path that ends at an object has no value. In this example `Temperature` is a variable with the property `EURange`, and `Motor` is an object with the variable `Speed`. Both are below `Objects/Tank`.
+
+| Path | Delivered |
+| --- | --- |
+| `Objects/Tank/+` | `Temperature` |
+| `Objects/Tank/#` | `Temperature`, `Motor/Speed` |
+| `Objects/Tank/+/Speed` | `Motor/Speed` |
+| `Objects/Tank/+/EURange` | `Temperature/EURange` |
+| `Objects/Tank/Temperature` | `Temperature` |
+| `Objects/Tank/Motor` | Nothing |
+
+- **`+`** matches exactly one level, also in the middle of a path.
+- **`#`** delivers all variables below, including variables that have children and the children themselves. For an array or a structure whose elements are nodes of their own, these are the whole value and each element. Use `#` only at the end, everything after it is ignored.
+- **Properties**, such as `EURange` or `EngineeringUnits`, are left out by `+` and `#`. A property that is addressed by its name always works. Set `BrowseProperties: true` on the driver if wildcards should deliver properties too.
+- **Several paths to a node:** A node is delivered under each of its names. Loops in the references are not followed. The number of additional names in one browse is limited to 100,000, or to 10 times the number of different nodes if that is more. Further names are left out, and the driver logs a warning with their number. Every node keeps at least one name.
 
 ## Expose data through the integrated OPC UA server
 

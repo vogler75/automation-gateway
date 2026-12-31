@@ -2,6 +2,7 @@ package at.rocworks.gateway.core.opcua
 
 import org.eclipse.milo.opcua.sdk.core.AccessLevel
 import org.eclipse.milo.opcua.sdk.core.Reference
+import org.eclipse.milo.opcua.sdk.server.AddressSpace
 import org.eclipse.milo.opcua.sdk.server.AddressSpace.RevisedDataItemParameters
 import org.eclipse.milo.opcua.sdk.server.EndpointConfig
 import org.eclipse.milo.opcua.sdk.server.ManagedNamespaceWithLifecycle
@@ -23,8 +24,10 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.Variant
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId
+import org.eclipse.milo.opcua.stack.core.types.structured.ViewDescription
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransport
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransportConfig
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 /** An OPC UA server without security. The variables are in the folder Objects/Test, their node ids are ns=2;s=<name> by default. */
@@ -34,6 +37,9 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
 
     /** The name of a variable that can be browsed, but not monitored */
     @Volatile var refused = ""
+
+    /** The ids of the nodes that were browsed, once for each request */
+    val browsed = CopyOnWriteArrayList<String>()
 
     private val server = OpcUaServer(
         OpcUaServerConfig.builder()
@@ -58,9 +64,12 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             lifecycleManager.addLifecycle(subscriptions)
         }
 
-        fun addFolder() = add(UaFolderNode(nodeContext, newNodeId("Test"), newQualifiedName("Test"), LocalizedText("Test")), NodeIds.ObjectsFolder)
+        fun addFolder(name: String, id: String, parent: NodeId) =
+            add(UaFolderNode(nodeContext, newNodeId(id), newQualifiedName(name), LocalizedText(name)), parent, NodeIds.HasComponent)
 
-        fun addVariable(name: String, value: Any, id: String) {
+        fun addFolder(name: String, id: String, parent: String) = addFolder(name, id, newNodeId(parent))
+
+        fun addVariable(name: String, value: Any, id: String, parent: String, reference: NodeId) {
             val node = UaVariableNode.UaVariableNodeBuilder(nodeContext)
                 .setNodeId(newNodeId(id))
                 .setAccessLevel(AccessLevel.toValue(AccessLevel.READ_WRITE))
@@ -72,16 +81,26 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
                 .setValue(DataValue(Variant(value)))
                 .build()
             variables[name] = node
-            add(node, newNodeId("Test"))
+            add(node, newNodeId(parent), reference)
         }
 
         fun set(name: String, value: Any) {
             variables.getValue(name).value = DataValue(Variant(value))
         }
 
-        private fun add(node: UaNode, parent: NodeId) {
+        fun addReference(parent: String, id: String, reference: NodeId) {
+            val node = nodeManager.getNode(newNodeId(id)).get()
+            node.addReference(Reference(node.nodeId, reference, newNodeId(parent).expanded(), Reference.Direction.INVERSE))
+        }
+
+        private fun add(node: UaNode, parent: NodeId, reference: NodeId) {
             nodeManager.addNode(node)
-            node.addReference(Reference(node.nodeId, NodeIds.HasComponent, parent.expanded(), Reference.Direction.INVERSE))
+            node.addReference(Reference(node.nodeId, reference, parent.expanded(), Reference.Direction.INVERSE))
+        }
+
+        override fun browse(context: AddressSpace.BrowseContext, view: ViewDescription, nodeIds: List<NodeId>): List<AddressSpace.ReferenceResult> {
+            nodeIds.forEach { browsed.add(it.identifier.toString()) }
+            return super.browse(context, view, nodeIds)
         }
 
         override fun onCreateDataItem(item: ReadValueId, interval: Double, queueSize: UInteger): RevisedDataItemParameters {
@@ -97,12 +116,18 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
 
     private val nodes = Nodes().also {
         it.startup()
-        it.addFolder()
+        it.addFolder("Test", "Test", NodeIds.ObjectsFolder)
     }
 
     fun start() = apply { server.startup().get(10, TimeUnit.SECONDS) }
 
-    fun add(name: String, value: Int, id: String = name) = nodes.addVariable(name, value, id)
+    fun add(name: String, value: Int, id: String = name, parent: String = "Test", reference: NodeId = NodeIds.HasComponent) =
+        nodes.addVariable(name, value, id, parent, reference)
+
+    fun addFolder(name: String, id: String = name, parent: String = "Test") = nodes.addFolder(name, id, parent)
+
+    fun addReference(parent: String, id: String, reference: NodeId = NodeIds.Organizes) = nodes.addReference(parent, id, reference)
+
     fun set(name: String, value: Int) = nodes.set(name, value)
 
     /** The number of monitored items of all clients */

@@ -9,6 +9,7 @@ import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
+import org.eclipse.milo.opcua.stack.core.NodeIds
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -57,11 +58,12 @@ class OpcUaDriverTest {
         }
     }
 
-    private fun start(vararg startup: String): String {
+    private fun start(vararg startup: String, browseProperties: Boolean? = null): String {
         val driver = OpcUaDriver(
             JsonObject().put("Id", id).put("EndpointUrl", "opc.tcp://127.0.0.1:$port")
                 .put("RequestTimeout", 2000).put("SubscriptionSamplingInterval", 50.0)
                 .put("SubscribeOnStartup", JsonArray(startup.toList()))
+                .also { config -> browseProperties?.let { config.put("BrowseProperties", it) } }
         )
         driver.subscribeRetry = SubscribeRetry(100, 200)
         return vertx.deployVerticle(driver).get()
@@ -80,6 +82,38 @@ class OpcUaDriverTest {
         val values = CopyOnWriteArrayList<Any?>()
         vertx.eventBus().consumer<DataPoint>("Opc/$id/$address") { values.add(it.body().value.value) }
         return values
+    }
+
+    /** Subscribes the path below Objects/Test, waits for its values and returns their names below Objects/Test */
+    private fun namesOf(path: String): List<String> {
+        val names = CopyOnWriteArrayList<String>()
+        val address = "Opc/$id/path/Objects/Test/$path"
+        val consumer = vertx.eventBus().consumer<DataPoint>(address) { names.add(it.body().topic.getBrowsePathOrNode().toString()) }
+        val before = server.monitoredItems()
+        val reply = send("Subscribe", "path/Objects/Test/$path", "client")
+        if (reply.getBoolean("Ok")) {
+            val expected = server.monitoredItems() - before
+            waitFor("values of $path") { names.size >= expected }
+            assertTrue(unsubscribe("path/Objects/Test/$path"))
+            assertEquals(expected, names.size) { "$names" }
+        } else {
+            assertEquals("No nodes found", reply.getString("Error"))
+        }
+        consumer.unregister().get()
+        return names.map { it.removePrefix("Objects/Test/") }.sorted()
+    }
+
+    /** L1 with the variable L2, which has the variable L3, and an object with variables */
+    private fun addTree() {
+        server.add("L1", 1)
+        server.add("L2", 2, parent = "L1")
+        server.add("L3", 3, parent = "L2")
+        server.add("EURange", 4, id = "L1.EURange", parent = "L1", reference = NodeIds.HasProperty)
+        server.add("Plain", 5)
+        server.addFolder("Folder")
+        server.add("Speed", 6, parent = "Folder")
+        server.addFolder("Folder", id = "Folder.Folder", parent = "Folder")
+        server.add("Folder", 7, id = "Folder.Folder.Folder", parent = "Folder.Folder")
     }
 
     private fun restartServer(prepare: () -> Unit) {
@@ -224,5 +258,163 @@ class OpcUaDriverTest {
         assertTrue(message.contains("[1] [ns=2;s=b]")) { message }
         val error = send("Subscribe", "path/Objects/Test/b", "client").getString("Error")
         assertTrue(error.startsWith("No node works: [1] [ns=2;s=b]")) { error }
+    }
+
+    @Test
+    fun `wildcards deliver variables with children`() {
+        addTree()
+        start()
+        assertEquals(listOf("L1", "Plain"), namesOf("+"))
+        assertEquals(listOf("Folder/Folder/Folder", "Folder/Speed", "L1", "L1/L2", "L1/L2/L3", "Plain"), namesOf("#"))
+        assertEquals(listOf("Folder/Speed", "L1/L2"), namesOf("+/+"))
+        assertEquals(listOf("Folder/Folder/Folder", "L1/L2/L3"), namesOf("+/+/#"))
+        assertEquals(listOf("L1/L2"), namesOf("L1/+"))
+        assertEquals(listOf("L1/L2/L3"), namesOf("+/L2/L3"))
+    }
+
+    @Test
+    fun `a name matches exactly one level`() {
+        addTree()
+        start()
+        assertEquals(listOf("L1"), namesOf("L1"))
+        assertEquals(listOf("L1/L2"), namesOf("+/L2"))
+        assertEquals(listOf("Folder/Folder/Folder"), namesOf("Folder/Folder/Folder"))
+        listOf("Folder", "Folder/Folder", "Plain/Missing", "+/Missing", "Plain/+", "Plain/#").forEach {
+            assertEquals(emptyList<String>(), namesOf(it)) { it }
+        }
+    }
+
+    @Test
+    fun `properties are only delivered by name`() {
+        addTree()
+        server.add("Unit", 8, parent = "L1.EURange")
+        start()
+        assertEquals(listOf("L1/EURange"), namesOf("L1/EURange"))
+        assertEquals(listOf("L1/EURange"), namesOf("+/EURange"))
+        assertEquals(listOf("L1/EURange/Unit"), namesOf("L1/EURange/#"))
+        assertEquals(listOf("L1/L2", "L1/L2/L3"), namesOf("L1/#"))
+    }
+
+    @Test
+    fun `wildcards deliver properties with BrowseProperties`() {
+        addTree()
+        start(browseProperties = true)
+        assertEquals(listOf("L1/EURange", "L1/L2"), namesOf("L1/+"))
+        assertEquals(listOf("L1/EURange", "L1/L2", "L1/L2/L3"), namesOf("L1/#"))
+    }
+
+    @Test
+    fun `a wildcard browses every node once and the last level of + not at all`() {
+        addTree()
+        server.addReference("L1", "Plain")
+        start()
+        server.browsed.clear()
+        namesOf("+")
+        assertEquals(listOf("Test"), server.browsed)
+        server.browsed.clear()
+        assertEquals(listOf("Folder/Folder/Folder", "Folder/Speed", "L1", "L1/L2", "L1/L2/L3", "L1/Plain", "Plain"), namesOf("#"))
+        assertEquals(listOf("Folder", "Folder.Folder", "Folder.Folder.Folder", "L1", "L2", "L3", "Plain", "Speed", "Test"), server.browsed.sorted())
+    }
+
+    @Test
+    fun `a node is delivered once for each of its names and loops end`() {
+        server.addFolder("A")
+        server.addFolder("B")
+        server.add("x", 1, parent = "A")
+        server.addReference("A", "x") // a second reference with another type
+        server.addReference("B", "x")
+        server.addReference("x", "x")
+        server.addReference("A", "B")
+        server.addReference("B", "A")
+        server.addReference("x", "Test")
+        start()
+        assertEquals(listOf("A/B/x", "A/x", "B/A/x", "B/x"), namesOf("#"))
+        assertEquals(listOf("A/x", "B/x"), namesOf("+/+"))
+        assertEquals(listOf("A/B/A/x"), namesOf("A/B/A/x"))
+        assertEquals(setOf("Test", "A", "B", "x"), server.browsed.toSet())
+    }
+
+    @Test
+    fun `many cross references do not block`() {
+        val levels = 40
+        for (level in 1..levels) for (side in listOf("a", "b")) {
+            server.addFolder("$side$level", parent = if (level == 1) "Test" else "a${level - 1}")
+            if (level > 1) server.addReference("b${level - 1}", "$side$level")
+        }
+        server.add("x", 1, parent = "b$levels")
+        start()
+        server.browsed.clear()
+        assertTrue(subscribe("path/Objects/Test/#"))
+        assertTrue(server.monitoredItems() > 0)
+        assertEquals(server.browsed.toSet().size, server.browsed.size)
+        assertEquals(1, messages(Level.WARNING, "on too many different paths").size)
+        assertFalse(subscribe("path/Objects/Test/" + "+/".repeat(levels) + "Missing"))
+        val schema = vertx.eventBus().request<JsonArray>("Opc/$id/Schema", JsonObject().put("NodeId", "ns=2;s=Test")).get().body()
+        assertEquals(2, schema.getJsonObject(0).getJsonArray("Nodes").size())
+    }
+
+    private fun schemaSize(): Int {
+        fun count(nodes: JsonArray): Int = nodes.sumOf { node -> 1 + ((node as JsonObject).getJsonArray("Nodes")?.let { count(it) } ?: 0) }
+        return count(vertx.eventBus().request<JsonArray>("Opc/$id/Schema", JsonObject().put("NodeId", "ns=2;s=Test")).get().body())
+    }
+
+    @Test
+    fun `the schema stays small when all nodes reference each other`() {
+        val names = (1..20).map { "f$it" }
+        names.forEach { server.addFolder(it) }
+        names.forEach { parent -> names.filter { it != parent }.forEach { server.addReference(parent, it) } }
+        start()
+        val size = schemaSize()
+        assertTrue(size in 100_000..101_000) { "$size" }
+        assertEquals(1, messages(Level.WARNING, "on too many different paths").size)
+    }
+
+    @Test
+    fun `all names are used when many nodes have several names`() {
+        val views = 10
+        val nodes = 12_000
+        server.addFolder("Line", parent = "Test")
+        (1..nodes).forEach { server.addFolder("n$it", parent = "Line") }
+        (1..views).forEach {
+            server.addFolder("v$it")
+            server.addReference("v$it", "Line")
+        }
+        start()
+        val names = (views + 1) * (1 + nodes) + views
+        assertEquals(names, schemaSize() - 1) // without the entry of the start node
+        subscribe("path/Objects/Test/#")
+        assertEquals(0, messages(Level.WARNING, "on too many different paths").size)
+    }
+
+    @Test
+    fun `unusual paths are no exception`() {
+        addTree()
+        server.add("a/b", 9)
+        start()
+        assertEquals(listOf("a/b"), namesOf("a\\/b"))
+        listOf("", "/L1", "L1/", "L1//L2").forEach { assertEquals(emptyList<String>(), namesOf(it)) { it } }
+        assertEquals("No nodes found", send("Subscribe", "path/Objects\\/Test", "client").getString("Error"))
+        assertEquals("No nodes found", send("Subscribe", "path/Missing/#", "client").getString("Error"))
+        assertEquals(listOf("L1/L2", "L1/L2/L3"), namesOf("L1/#/L3"))
+        assertEquals(1, messages(Level.WARNING, "Everything after # is ignored").size)
+    }
+
+    @Test
+    fun `browsing for GraphQL ends when there are loops`() {
+        server.addFolder("A")
+        server.add("x", 1, parent = "A")
+        server.addReference("x", "A")
+        start()
+        fun names(nodes: JsonArray): List<Any> = nodes.filterIsInstance<JsonObject>()
+            .map { node -> listOf(node.getString("BrowsePath"), node.getJsonArray("Nodes")?.let { names(it) }) }
+
+        val schema = vertx.eventBus().request<JsonArray>("Opc/$id/Schema", JsonObject().put("NodeId", "ns=2;s=Test")).get().body()
+        val loop = listOf("A/x/A", emptyList<Any>())
+        assertEquals(listOf(listOf("A", listOf(listOf("A/x", listOf(loop))))), names(schema.getJsonObject(0).getJsonArray("Nodes")))
+
+        fun browse(reverse: Boolean) = vertx.eventBus()
+            .request<JsonObject>("Opc/$id/Browse", JsonObject().put("NodeId", "ns=2;s=A").put("Reverse", reverse)).get().body().getJsonArray("Result")
+        assertEquals(listOf(listOf("x", null)), names(browse(false)))
+        assertTrue(browse(true).encode().contains("Objects"))
     }
 }

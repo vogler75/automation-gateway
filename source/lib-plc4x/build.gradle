@@ -11,4 +11,7 @@ dependencies {
     implementation libs.vertx.service.discovery
 
     implementation libs.plc4j.api
+
+    testRuntimeOnly libs.plc4j.driver.s7
+    testRuntimeOnly libs.plc4j.driver.modbus
 }

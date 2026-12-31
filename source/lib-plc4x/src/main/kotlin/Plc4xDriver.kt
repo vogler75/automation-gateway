@@ -14,7 +14,10 @@ import io.vertx.core.json.JsonObject
 import org.apache.plc4x.java.api.PlcConnection
 import org.apache.plc4x.java.api.PlcDriverManager
 import org.apache.plc4x.java.api.messages.*
+import org.apache.plc4x.java.api.model.PlcSubscriptionHandle
+import org.apache.plc4x.java.api.types.PlcResponseCode
 import org.apache.plc4x.java.api.value.PlcValue
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -22,7 +25,11 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
     override fun getType() = Topic.SystemType.Plc
 
     private val url: String = config.getString("Url", "")
-    private var plc: PlcConnection? = null
+    @Volatile private var plc: PlcConnection? = null
+
+    // Each start and stop begins a new generation. Connect attempts of an older one end without a result.
+    @Volatile private var generation = 0
+    @Volatile private var connecting = false
 
     private val pollingTime: Long
     private val pollingTimeout: Long
@@ -31,7 +38,8 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
     private val readTimeout: Long
     private val retryWaitTime: Long
 
-    private val pollingTopics = HashMap<Topic, PlcValue?>()
+    // All subscribed topics by name. Also used as lock for the connection state and the subscriptions.
+    private val tags = LinkedHashMap<String, Plc4xTag>()
 
     init {
         val polling = config.getJsonObject("Polling", JsonObject())
@@ -45,115 +53,113 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
 
     override fun start(startPromise: Promise<Void>) {
         super.start(startPromise)
-        if (pollingTime>0) {
-            vertx.setPeriodic(pollingTime, ::pollingExecutor)
-        }
-    }
-
-    private var pollingRequestId = 0
-    private var pollingResponseId = 0
-
-    @Suppress("UNUSED_PARAMETER")
-    private fun pollingExecutor(id: Long) {
-        if (isConnected() && pollingTopics.isNotEmpty()) {
-            if (pollingRequestId > pollingResponseId) {
-                logger.warning("Polling request id [${pollingRequestId}] is still pending (response id [${pollingResponseId})].")
-            }
-            val localRequestId = ++pollingRequestId
-            val builder: PlcReadRequest.Builder = plc!!.readRequestBuilder()
-            pollingTopics.forEach {
-                builder.addTagAddress(it.key.topicName, it.key.topicNode)
-            }
-            logger.finest { "Poll request [${localRequestId}] for [${pollingTopics.size}] items..." }
-            try {
-                val request = builder.build()
-                val response = request.execute()
-                response.orTimeout(pollingTimeout, TimeUnit.MILLISECONDS)
-                response.whenComplete { readResponse, throwable ->
-                    ++pollingResponseId
-                    if (readResponse != null) {
-                        logger.finest { "Poll response [${readResponse.asPlcValue}]" }
-                        pollingTopics.forEach { topic ->
-                            val value = readResponse.getPlcValue(topic.key.topicName)
-                            if (!pollingOldNew || value.toString() != topic.value.toString()) { // TODO: String Compare?
-                                pollingTopics[topic.key] = value
-                                valueConsumer(topic.key, value)
-                            }
-                        }
-                    } else {
-                        if (throwable is java.util.concurrent.TimeoutException) {
-                            logger.info("Timeout occurred at pollingExecutor.")
-                        } else {
-                            logger.severe("An error occurred at pollingExecutor: $throwable")
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                ++pollingResponseId
-                logger.severe("An exception occurred at pollingExecutor: $e")
+        // Both timers belong to this verticle, so they end when the driver is stopped.
+        vertx.setPeriodic(1000) { checkConnection() }
+        if (pollingTime > 0) {
+            vertx.setPeriodic(pollingTime) {
+                plc?.let { if (it.isConnected) poller.poll(it) }
             }
         }
     }
+
+    private val isS7 = url.startsWith("s7", ignoreCase = true)
+
+    private val poller = Plc4xPoller(logger, url, pollingTime, pollingTimeout, pollingOldNew, retryWaitTime,
+        publish = { tag, value -> valueConsumer(tag.topic, value) },
+        closeConnection = { thread(isDaemon = true) { closeConnection(it) } } // checkConnection connects again
+    )
+
+    private fun describe(code: PlcResponseCode) = if (code == PlcResponseCode.OK) "no value" else code.name
+
+    private fun clearTagError(tag: Plc4xTag) {
+        if (tag.error != null) logger.info("Tag [${tag.address}] works again.")
+        tag.error = null
+    }
+
+    // ---- Connection ----
 
     override fun connect(): Future<Boolean> {
-        return connectClientAsync()
+        val current = synchronized(tags) {
+            connecting = true
+            ++generation
+        }
+        return connectClientAsync(current)
     }
 
-    private var reconnectInProgress = false
-    private val connectionStateThread = thread {
-        while (true) {
-            Thread.sleep(1000)
-            plc?.let { plc ->
-                if (!plc.isConnected && !reconnectInProgress) {
-                    reconnectInProgress = true
-                    connectClientAsync().onComplete {
-                        logger.info("Reconnect complete with result [${it.result()}]")
-                        reconnectInProgress = false
-                    }
-                }
+    private fun checkConnection() {
+        val current = synchronized(tags) {
+            val connection = plc
+            if (connection == null || connection.isConnected || connecting) return
+            connecting = true
+            generation
+        }
+        logger.warning("Connection lost, reconnecting...")
+        connectClientAsync(current).onComplete { logger.info("Reconnect complete with result [${it.succeeded()}]") }
+    }
+
+    /** Returns false if the driver was stopped in the meantime. */
+    private fun connectPlc4xDriver(current: Int): Boolean {
+        val previous = synchronized(tags) { if (generation == current) plc else return false }
+        previous?.let(::closeConnection) // PLC4X doesn't clean up a lost connection by itself
+        val connection = PlcDriverManager.getDefault().connectionFactory.getConnection(url)
+        val info = (if (connection.metadata?.isReadSupported == true) "Read " else " ") +
+                (if (connection.metadata?.isWriteSupported == true) "Write " else " ") +
+                if (connection.metadata?.isSubscribeSupported == true) "Subscribe " else " "
+        logger.fine("This connection supports: $info")
+        val subscribed = synchronized(tags) {
+            if (generation != current) null else {
+                plc = connection
+                connecting = false
+                poller.reset()
+                tags.values.toList()
             }
         }
+        if (subscribed == null) {
+            closeConnection(connection)
+            return false
+        }
+        if (pollingTime <= 0) subscribed.forEach { subscribeTag(connection, it) }
+        return true
     }
 
-    private fun connectPlc4xDriver() {
-        plc = PlcDriverManager.getDefault().connectionFactory.getConnection(url)
-        plc?.let {
-            val info = (if (it.metadata?.isReadSupported == true) "Read " else " ") +
-                    (if (it.metadata?.isWriteSupported == true) "Write " else " ") +
-                    if (it.metadata?.isSubscribeSupported == true) "Subscribe " else " "
-            logger.fine("This connection supports: $info")
+    private fun closeConnection(connection: PlcConnection) {
+        try {
+            connection.close()
+        } catch (e: Exception) {
+            logger.fine { "Closing the connection failed [$e]" }
         }
     }
 
-    private fun connectClientAsync(): Future<Boolean> {
+    private fun connectClientAsync(current: Int): Future<Boolean> {
         val ret = Promise.promise<Boolean>()
-        connectClientThread(ret)
+        connectClientThread(current, ret)
         return ret.future()
     }
 
-    private fun connectClientThread(ret: Promise<Boolean>) {
-        thread {
+    private fun connectClientThread(current: Int, ret: Promise<Boolean>) {
+        thread(isDaemon = true) {
             try {
-                connectPlc4xDriver()
-                ret.complete(true)
+                if (connectPlc4xDriver(current)) ret.complete(true) else ret.fail("Driver was stopped")
             } catch (e: Exception) {
                 logger.info("Plc4x connect failed! Wait and retry... " + e.message)
-                vertx.setTimer(retryWaitTime.toLong()) { connectClientThread(ret) }
-            } catch (e: Exception) {
+                vertx.setTimer(retryWaitTime) { connectClientThread(current, ret) }
+            } catch (e: Throwable) {
+                logger.severe("Plc4x connect failed: $e")
+                synchronized(tags) { if (generation == current) connecting = false }
                 ret.fail(e)
             }
         }
     }
 
     override fun disconnect(): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
-        if (plc != null && plc?.isConnected == true) {
-            plc?.close()
-            promise.complete(true)
-        } else {
-            promise.complete(false)
+        val connection = synchronized(tags) {
+            generation++
+            connecting = false
+            plc.also { plc = null }
         }
-        return promise.future()
+        val connected = connection?.isConnected == true
+        connection?.let(::closeConnection)
+        return Future.succeededFuture(connected)
     }
 
     override fun shutdown() {
@@ -161,49 +167,125 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
     }
 
     override fun subscribeTopics(topics: List<Topic>): Future<Boolean> {
-        return subscribeTopic(topics.filter { it.topicType === Topic.TopicType.Node })
+        val results = topics.filter { it.topicType === Topic.TopicType.Node }.map(::subscribeTopic)
+        return Future.join(results).map(true).otherwise(false).map { ok -> ok && results.all { it.result() } }
     }
 
-    private fun subscribeTopic(topics: List<Topic>) : Future<Boolean> {
-        logger.fine {"Subscribe topic [${topics.size}]" }
-        val ret = Promise.promise<Boolean>()
-        when {
-            plc?.metadata?.isSubscribeSupported == false -> {
-                topics.forEach { topic ->
-                    if (!pollingTopics.containsKey(topic)) {
-                        pollingTopics[topic] = null
-                        registry.addMonitoredItem(Plc4xPolledItem(topic), topic)
-                    }
-                }
-                ret.complete(true)
-            }
-            topics.isEmpty() -> ret.complete(true)
-            else -> {
-                val builder: PlcSubscriptionRequest.Builder = plc!!.subscriptionRequestBuilder()
-                topics.forEach {
-                    builder.addChangeOfStateTagAddress(it.topicName, it.topicNode)
-                }
-                val request = builder.build()
+    private fun subscribeTopic(topic: Topic): Future<Boolean> {
+        logger.fine { "Subscribe topic [$topic]" }
+        val current = plc
+        val problem = when {
+            current == null -> "not connected"
+            pollingTime <= 0 && isS7 -> "PLC4X has no subscriptions for S7 tags, please set Polling.Time"
+            pollingTime <= 0 && current.metadata?.isSubscribeSupported != true -> "the connection has no subscriptions, please set Polling.Time"
+            !isValidAddress(current, topic.topicNode) -> "invalid address"
+            pollingTime > 0 -> poller.unsupported(topic.topicNode)
+            else -> null
+        }
+        if (problem != null) {
+            logger.severe("Can't subscribe to [${topic.topicNode}]: $problem")
+            return Future.succeededFuture(false)
+        }
+        // Take the connection together with adding the tag, a reconnect subscribes all tags which exist at that time
+        val (connection, tag) = synchronized(tags) {
+            tags[topic.topicName]?.let { return Future.succeededFuture(true) }
+            Pair(plc ?: return Future.succeededFuture(false), Plc4xTag(topic).also { tags[topic.topicName] = it })
+        }
+        registry.addMonitoredItem(tag, topic)
+        if (pollingTime > 0) {
+            poller.add(tag)
+            return Future.succeededFuture(true)
+        }
 
-                request.execute().whenComplete { subscribeResponse, throwable ->
-                    if (subscribeResponse != null) {
-                        topics.forEach { topic ->
-                            val handle = subscribeResponse.getSubscriptionHandle(topic.topicName)
-                            registry.addMonitoredItem(Plc4xMonitoredItem(handle), topic)
-                            handle.register { event ->
-                                val value = event.getPlcValue(topic.topicName)
-                                valueConsumer(topic, value)
-                            }
-                        }
-                        ret.complete(true)
-                    } else {
-                        logger.severe("An error occurred at plc subscription request: ${throwable.message}")
-                        ret.complete(false)
-                    }
-                }
+        // The registry isn't thread safe, so return to the thread of the request
+        val context = vertx.getOrCreateContext()
+        val ret = Promise.promise<Boolean>()
+        subscribeTag(connection, tag).whenComplete { ok, _ ->
+            context.runOnContext {
+                // Without a connection the topic is kept and subscribed after the reconnect
+                val keep = ok == true || !connection.isConnected
+                if (!keep && synchronized(tags) { tags.remove(tag.name, tag) }) registry.delTopic(topic)
+                ret.complete(keep)
             }
         }
         return ret.future()
+    }
+
+    private fun isValidAddress(connection: PlcConnection, address: String) = try {
+        connection.parseTagAddress(address).isPresent
+    } catch (e: Exception) {
+        logger.fine { "Parsing the address [$address] failed [$e]" }
+        false
+    }
+
+    // ---- Subscriptions by PLC4X (Polling.Time = 0) ----
+
+    /** One request per tag, because PLC4X ends all subscriptions of a request with the first unsubscribe. */
+    private fun subscribeTag(connection: PlcConnection, tag: Plc4xTag): CompletableFuture<Boolean> {
+        synchronized(tags) {
+            if (tags[tag.name] !== tag || plc !== connection) return CompletableFuture.completedFuture(false)
+            if (tag.subscribedOn === connection) return CompletableFuture.completedFuture(true)
+            tag.subscribedOn = connection
+            tag.handle = null
+        }
+        val response: CompletableFuture<out PlcSubscriptionResponse> = try {
+            // Register the consumer with the request, otherwise the first value may be lost
+            connection.subscriptionRequestBuilder().addChangeOfStateTagAddress(tag.name, tag.address) { event ->
+                subscriptionConsumer(connection, tag, event)
+            }.build().execute()
+        } catch (e: Exception) {
+            CompletableFuture.failedFuture(e)
+        }
+        return response.handle { result, error ->
+            val problem = try {
+                val code = result?.getResponseCode(tag.name)
+                val handle = if (code == PlcResponseCode.OK) result.getSubscriptionHandle(tag.name) else null
+                if (handle != null) {
+                    val active = synchronized(tags) {
+                        clearTagError(tag)
+                        tag.handle = handle
+                        tags[tag.name] === tag
+                    }
+                    if (!active) unsubscribeHandle(connection, handle) // unsubscribed in the meantime
+                    null
+                } else error?.toString() ?: code?.let(::describe) ?: "No response"
+            } catch (e: Exception) {
+                e.toString()
+            }
+            if (problem != null) subscribeFailed(connection, tag, problem)
+            problem == null
+        }
+    }
+
+    private fun subscribeFailed(connection: PlcConnection, tag: Plc4xTag, problem: String) {
+        synchronized(tags) {
+            if (tag.subscribedOn === connection) tag.subscribedOn = null
+            if (tag.error != problem) logger.severe("Subscribing to [${tag.address}] failed [$problem]")
+            tag.error = problem
+        }
+        // Does nothing if the topic was removed or if there is a new connection
+        vertx.setTimer(retryWaitTime) { if (connection.isConnected) subscribeTag(connection, tag) }
+    }
+
+    private fun subscriptionConsumer(connection: PlcConnection, tag: Plc4xTag, event: PlcSubscriptionEvent) {
+        try {
+            val active = synchronized(tags) { tags[tag.name] === tag && tag.subscribedOn === connection }
+            if (active && event.tagNames.contains(tag.name) && event.getResponseCode(tag.name) == PlcResponseCode.OK) {
+                event.getPlcValue(tag.name)?.let { valueConsumer(tag.topic, it) }
+            }
+        } catch (e: Exception) {
+            logger.severe("Processing a value of [${tag.address}] failed [$e]")
+        }
+    }
+
+    private fun unsubscribeHandle(connection: PlcConnection, handle: PlcSubscriptionHandle): CompletableFuture<Boolean> = try {
+        connection.unsubscriptionRequestBuilder().addHandles(handle).build().execute().handle { _, error ->
+            if (error != null) logger.severe("An error occurred at unsubscribe: $error")
+            error == null
+        }
+    } catch (e: Exception) {
+        logger.severe("An exception occurred at unsubscribe: $e")
+        CompletableFuture.completedFuture(false)
     }
 
     private fun toValue(value: PlcValue): TopicValue {
@@ -230,37 +312,18 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
     }
 
     override fun unsubscribeTopics(topics: List<Topic>, items: List<MonitoredItem>): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
-        try {
-            val xs = items.filterIsInstance<Plc4xMonitoredItem>()
-            if (xs.isNotEmpty()) {
-                val builder = plc!!.unsubscriptionRequestBuilder()
-                items.filterIsInstance<Plc4xMonitoredItem>().forEach { item ->
-                    builder.addHandles(item.item)
-                }
-                val request = builder.build()
-                request.execute().whenComplete { response, throwable ->
-                    if (response!=null) promise.complete(true)
-                    else {
-                        logger.severe("An error occurred: ${throwable.message}")
-                        promise.complete(false)
-                    }
-                }
-            }
-
-            val polledItems = items.filterIsInstance<Plc4xPolledItem>()
-            polledItems.forEach { item ->
-                pollingTopics.filter { poll -> poll.key.topicName == item.item.topicName }.forEach {
-                    pollingTopics.remove(it.key)
-                }
-            }
-            if (polledItems.isNotEmpty()) {
-                promise.complete(true)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        val connection = plc
+        val removed = items.filterIsInstance<Plc4xTag>()
+        removed.forEach(poller::remove)
+        val handles = synchronized(tags) {
+            removed.onEach { tags.remove(it.name, it) }
+                .filter { it.subscribedOn === connection }.mapNotNull { it.handle }
         }
-        return promise.future()
+        if (connection == null || !connection.isConnected || handles.isEmpty()) return Future.succeededFuture(true)
+        val ret = Promise.promise<Boolean>()
+        val results = handles.map { unsubscribeHandle(connection, it) }
+        CompletableFuture.allOf(*results.toTypedArray()).whenComplete { _, _ -> ret.complete(results.all { it.join() }) }
+        return ret.future()
     }
 
     override fun publishTopic(topic: Topic, value: Buffer): Future<Boolean> {

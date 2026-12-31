@@ -37,6 +37,6 @@ Topic metadata also includes `topicName`, `systemType`, `topicType`, `topicPath`
 
 ## MQTT writes to a driver
 
-Publishing to a driver topic requests a write. Use a single writable test address. With JSON send the inner value object, for example `{"value":42.5}`. With `:value` the driver receives a raw buffer. Confirm the result by reading the source independently. MQTT delivery alone cannot confirm a device write.
+Publishing to a driver topic requests a write. Use a single writable test address. With JSON send the inner value object, for example `{"value":42.5}`. With `:value` the driver receives a raw buffer. OPC UA drivers convert both to the [type of the node](opcua.md#writing-values). Confirm the result by reading the source independently. MQTT delivery alone cannot confirm a device write.
 
 The external [MQTT driver](mqtt.md) and [publisher loggers](logging.md) have their own `Format` settings. A logger subscription must use the JSON topic format even when the outgoing message is raw.

@@ -11,20 +11,25 @@ import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfig
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfigLimits
 import org.eclipse.milo.opcua.sdk.server.items.DataItem
 import org.eclipse.milo.opcua.sdk.server.items.MonitoredItem
+import org.eclipse.milo.opcua.sdk.server.nodes.UaDataTypeNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaFolderNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaVariableNode
 import org.eclipse.milo.opcua.sdk.server.util.SubscriptionModel
+import org.eclipse.milo.opcua.stack.core.AttributeId
 import org.eclipse.milo.opcua.stack.core.NodeIds
 import org.eclipse.milo.opcua.stack.core.security.DefaultCertificateManager
 import org.eclipse.milo.opcua.stack.core.types.builtin.DataValue
 import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText
 import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId
+import org.eclipse.milo.opcua.stack.core.types.builtin.StatusCode
 import org.eclipse.milo.opcua.stack.core.types.builtin.Variant
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint
+import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId
 import org.eclipse.milo.opcua.stack.core.types.structured.ViewDescription
+import org.eclipse.milo.opcua.stack.core.types.structured.WriteValue
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransport
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransportConfig
 import java.util.concurrent.CopyOnWriteArrayList
@@ -38,8 +43,17 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
     /** The name of a variable that can be browsed, but not monitored */
     @Volatile var refused = ""
 
+    /** The id of a node that can't be browsed */
+    @Volatile var hidden = ""
+
     /** The ids of the nodes that were browsed, once for each request */
     val browsed = CopyOnWriteArrayList<String>()
+
+    /** The ids of the nodes whose data type was read */
+    val typesRead = CopyOnWriteArrayList<String>()
+
+    /** The ids and values of all requests to write */
+    val written = CopyOnWriteArrayList<Pair<String, DataValue>>()
 
     private val server = OpcUaServer(
         OpcUaServerConfig.builder()
@@ -69,14 +83,15 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
 
         fun addFolder(name: String, id: String, parent: String) = addFolder(name, id, newNodeId(parent))
 
-        fun addVariable(name: String, value: Any, id: String, parent: String, reference: NodeId) {
+        fun addVariable(name: String, value: Any?, id: String, parent: String, reference: NodeId, dataType: NodeId, valueRank: Int, access: Set<AccessLevel>) {
             val node = UaVariableNode.UaVariableNodeBuilder(nodeContext)
                 .setNodeId(newNodeId(id))
-                .setAccessLevel(AccessLevel.toValue(AccessLevel.READ_WRITE))
-                .setUserAccessLevel(AccessLevel.toValue(AccessLevel.READ_WRITE))
+                .setAccessLevel(AccessLevel.toValue(access))
+                .setUserAccessLevel(AccessLevel.toValue(access))
                 .setBrowseName(newQualifiedName(name))
                 .setDisplayName(LocalizedText(name))
-                .setDataType(NodeIds.Int32)
+                .setDataType(dataType)
+                .setValueRank(valueRank)
                 .setTypeDefinition(NodeIds.BaseDataVariableType)
                 .setValue(DataValue(Variant(value)))
                 .build()
@@ -84,8 +99,19 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             add(node, newNodeId(parent), reference)
         }
 
-        fun set(name: String, value: Any) {
+        fun addDataType(name: String, parent: NodeId) = add(
+            UaDataTypeNode(nodeContext, newNodeId(name), newQualifiedName(name), LocalizedText(name), LocalizedText.NULL_VALUE, uint(0), uint(0), false),
+            parent, NodeIds.HasSubtype
+        )
+
+        fun set(name: String, value: Any?) {
             variables.getValue(name).value = DataValue(Variant(value))
+        }
+
+        fun get(name: String): DataValue = variables.getValue(name).value
+
+        fun setDataType(name: String, dataType: NodeId) {
+            variables.getValue(name).dataType = dataType
         }
 
         fun addReference(parent: String, id: String, reference: NodeId) {
@@ -100,7 +126,19 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
 
         override fun browse(context: AddressSpace.BrowseContext, view: ViewDescription, nodeIds: List<NodeId>): List<AddressSpace.ReferenceResult> {
             nodeIds.forEach { browsed.add(it.identifier.toString()) }
-            return super.browse(context, view, nodeIds)
+            return super.browse(context, view, nodeIds).zip(nodeIds) { result, nodeId ->
+                if (nodeId.identifier == hidden) AddressSpace.ReferenceResult.unknown() else result
+            }
+        }
+
+        override fun read(context: AddressSpace.ReadContext, maxAge: Double, timestamps: TimestampsToReturn, ids: List<ReadValueId>): List<DataValue> {
+            ids.filter { it.attributeId == AttributeId.DataType.uid() }.forEach { typesRead.add(it.nodeId.identifier.toString()) }
+            return super.read(context, maxAge, timestamps, ids)
+        }
+
+        override fun write(context: AddressSpace.WriteContext, values: List<WriteValue>): List<StatusCode> {
+            values.forEach { written.add(Pair(it.nodeId.identifier.toString(), it.value)) }
+            return super.write(context, values)
         }
 
         override fun onCreateDataItem(item: ReadValueId, interval: Double, queueSize: UInteger): RevisedDataItemParameters {
@@ -122,13 +160,22 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
     fun start() = apply { server.startup().get(10, TimeUnit.SECONDS) }
 
     fun add(name: String, value: Int, id: String = name, parent: String = "Test", reference: NodeId = NodeIds.HasComponent) =
-        nodes.addVariable(name, value, id, parent, reference)
+        nodes.addVariable(name, value, id, parent, reference, NodeIds.Int32, -1, AccessLevel.READ_WRITE)
+
+    fun addTyped(name: String, dataType: NodeId, value: Any? = null, valueRank: Int = -1, access: Set<AccessLevel> = AccessLevel.READ_WRITE) =
+        nodes.addVariable(name, value, name, "Test", NodeIds.HasComponent, dataType, valueRank, access)
+
+    fun addDataType(name: String, parent: NodeId) = nodes.addDataType(name, parent)
 
     fun addFolder(name: String, id: String = name, parent: String = "Test") = nodes.addFolder(name, id, parent)
 
     fun addReference(parent: String, id: String, reference: NodeId = NodeIds.Organizes) = nodes.addReference(parent, id, reference)
 
-    fun set(name: String, value: Int) = nodes.set(name, value)
+    fun set(name: String, value: Any?) = nodes.set(name, value)
+
+    fun get(name: String) = nodes.get(name)
+
+    fun setDataType(name: String, dataType: NodeId) = nodes.setDataType(name, dataType)
 
     /** The number of monitored items of all clients */
     fun monitoredItems() = server.subscriptions.values.sumOf { it.monitoredItems.size }

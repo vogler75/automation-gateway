@@ -63,7 +63,7 @@ subscription WatchTime {
 }
 ```
 
-`NodeValues` subscriptions accept `NodeIds` and emit individual values. For a write, use an authorized simulator with a writable variable. The mutation returns a Boolean. Read back the node to verify the result.
+`NodeValues` subscriptions accept `NodeIds` and emit individual values. For a write, use an authorized simulator with a writable variable. The mutation returns a Boolean. When it is `false`, `errors` in the response contains the reason if the driver knows it. Read back the node to verify the result.
 
 ```graphql
 mutation SetSimulator {
@@ -71,7 +71,7 @@ mutation SetSimulator {
 }
 ```
 
-For batch writes use `NodeValues` with parallel `NodeIds` and `Values` arrays. Inspect each Boolean result.
+For batch writes use `NodeValues` with parallel `NodeIds` and `Values` arrays. Inspect each Boolean result, they have the order of the nodes. The `path` of an entry in `errors` ends with the position of the node, for example `["NodeValues", 1]` for the second one. OPC UA drivers convert the text to the [type of the node](opcua.md#writing-values).
 
 ## Query logged history
 

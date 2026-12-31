@@ -10,6 +10,9 @@ import at.rocworks.gateway.core.service.ComponentLogger
 import at.rocworks.gateway.core.service.ServiceHandler
 
 import graphql.GraphQL
+import graphql.GraphQLError
+import graphql.GraphqlErrorBuilder
+import graphql.execution.DataFetcherResult
 import graphql.schema.DataFetcher
 import graphql.schema.DataFetchingEnvironment
 import graphql.schema.idl.*
@@ -539,10 +542,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         }
     }
 
-    private fun setNodeValue(): DataFetcher<CompletableFuture<Boolean>> {
-        return DataFetcher<CompletableFuture<Boolean>> { env ->
-            val promise = CompletableFuture<Boolean>()
-
+    private fun setNodeValue(): DataFetcher<CompletableFuture<DataFetcherResult<Boolean>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<Boolean>>> { env ->
             val (type, system) = getEnvTypeAndSystem(env)
             val nodeId: String = getEnvArgument(env, "NodeId") ?: ""
             val value: String = getEnvArgument(env, "Value") ?: ""
@@ -552,31 +553,16 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             request.put("Value", value)
 
             logger.finest { "setNodeValue $type $system $nodeId $value" }
-            try {
-                val address = "$type/$system/Write"
-                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
-                    logger.finest { "setNodeValue write response [${response.succeeded()}] [${response.result()?.body()}]" }
-                    promise.complete(
-                        if (response.succeeded()) {
-                            response.result().body().getBoolean("Ok")
-                        } else {
-                            response.cause().printStackTrace()
-                            false
-                        })
-                }
-            } catch (e: Exception) {
-                logger.warning(e.message)
-                //e.printStackTrace()
+            requestWrite(type, system, request) { reply, error ->
+                val result = DataFetcherResult.newResult<Boolean>().data(reply?.getValue("Ok") == true)
+                (error ?: reply?.getValue("Error"))?.let { result.error(writeError(env, it)) }
+                result.build()
             }
-
-            promise
         }
     }
 
-    private fun setNodeValues(): DataFetcher<CompletableFuture<List<Boolean>>> {
-        return DataFetcher<CompletableFuture<List<Boolean>>> { env ->
-            val promise = CompletableFuture<List<Boolean>>()
-
+    private fun setNodeValues(): DataFetcher<CompletableFuture<DataFetcherResult<List<Boolean>>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<List<Boolean>>>> { env ->
             val (type, system) = getEnvTypeAndSystem(env)
             val nodeIds = env.getArgument<List<String>>("NodeIds").orEmpty()
             val values = env.getArgument<List<String>>("Values").orEmpty()
@@ -585,28 +571,32 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             request.put("NodeId", nodeIds)
             request.put("Value", values)
 
-            try {
-                val address = "$type/$system/Write"
-                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
-                    logger.finest { "setNodeValues write response [${response.succeeded()}] [${response.result()?.body()}]" }
-                    promise.complete(
-                        if (response.succeeded()) {
-                            response.result()
-                                .body()
-                                .getJsonArray("Ok")
-                                .map { ok -> ok as? Boolean ?: false }
-                        } else {
-                            response.cause().printStackTrace()
-                            nodeIds.map { false }
-                        })
+            requestWrite(type, system, request) { reply, error ->
+                val ok = reply?.getValue("Ok") as? JsonArray ?: JsonArray() // not a list if the driver refuses the whole request
+                val result = DataFetcherResult.newResult<List<Boolean>>()
+                    .data(nodeIds.indices.map { it < ok.size() && ok.getValue(it) == true })
+                when (val errors = error ?: reply?.getValue("Error")) {
+                    null -> {}
+                    is JsonArray -> errors.forEachIndexed { index, it -> if (it != null) result.error(writeError(env, it, index)) }
+                    else -> result.error(writeError(env, errors))
                 }
-            } catch (e: Exception) {
-                logger.warning(e.message)
-                //e.printStackTrace()
+                result.build()
             }
-
-            promise
         }
+    }
+
+    /** Calls [toResult] with the reply of the driver, or with the reason if there is none. */
+    private fun <T> requestWrite(type: String, system: String, request: JsonObject, toResult: (JsonObject?, String?) -> T): CompletableFuture<T> {
+        return vertx.eventBus().request<JsonObject>("$type/$system/Write", request).transform { response ->
+            logger.finest { "Write response [${response.succeeded()}] [${response.result()?.body()}]" }
+            if (response.failed()) logger.warning("Write request to [$type/$system] failed: ${response.cause().message}")
+            Future.succeededFuture(toResult(response.result()?.body(), response.cause()?.let { it.message ?: it.toString() }))
+        }.toCompletionStage().toCompletableFuture()
+    }
+
+    private fun writeError(env: DataFetchingEnvironment, message: Any, index: Int? = null): GraphQLError {
+        val path = env.executionStepInfo.path
+        return GraphqlErrorBuilder.newError(env).message("%s", message).path(if (index == null) path else path.segment(index)).build()
     }
 
     private fun getBrowseNode(): DataFetcher<CompletableFuture<List<Map<String, Any?>>>> {

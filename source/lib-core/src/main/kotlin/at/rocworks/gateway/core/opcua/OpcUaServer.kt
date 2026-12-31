@@ -69,7 +69,11 @@ class OpcUaServer(config: JsonObject): Component(config) {
         writeValueStop.set(false)
         while (!writeValueStop.get()) {
             writeValueQueue.poll(10, TimeUnit.MILLISECONDS)?.let { data ->
-                eventBus.requestPublishDataPoint(vertx, data)
+                try {
+                    eventBus.requestPublishDataPoint(vertx, data)
+                } catch (e: Exception) {
+                    logger.warning("Can't write value of [${data.topic}]: ${e.message}")
+                }
             }
         }
     }

@@ -246,7 +246,7 @@ class BacNetGatewayObjects(
             is Real -> value.floatValue()
             is com.serotonin.bacnet4j.type.primitive.Double -> value.doubleValue()
             is BinaryPV -> value == BinaryPV.active
-            is UnsignedInteger -> value.intValue()
+            is UnsignedInteger -> value.longValue().let { if (it > Int.MAX_VALUE) it else it.toInt() }
             is SignedInteger -> value.intValue()
             is CharacterString -> value.value
             else -> value.toString()

@@ -177,18 +177,12 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
             if (body.containsKey("Value")) {
                 val value = TopicValue.decodeFromJson(body.getJsonObject("Value"))
                 logger.finest { "Publish [$topic] [$value]" }
-                publishTopic(topic, value).onComplete { result: AsyncResult<Boolean> ->
-                    if (result.cause() != null) result.cause().printStackTrace()
-                    message.reply(JsonObject().put("Ok", result.succeeded() && result.result()))
-                }
+                publishTopic(topic, value).onComplete { replyPublish(message, it) }
             }
             else if (body.containsKey("Buffer")) {
                 val value = body.getBuffer("Buffer")
                 logger.finest { "Publish [$topic] [$value]" }
-                publishTopic(topic, value).onComplete { result: AsyncResult<Boolean> ->
-                    if (result.cause() != null) result.cause().printStackTrace()
-                    message.reply(JsonObject().put("Ok", result.succeeded() && result.result()))
-                }
+                publishTopic(topic, value).onComplete { replyPublish(message, it) }
             }
         } catch (e: ExecutionException) {
             e.printStackTrace()
@@ -197,6 +191,15 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
             e.printStackTrace()
             message.reply(JsonObject().put("Ok", false))
         }
+    }
+
+    private fun replyPublish(message: Message<JsonObject>, result: AsyncResult<Boolean>) {
+        val reply = JsonObject().put("Ok", result.succeeded() && result.result())
+        if (result.failed()) {
+            if (result.cause() !is WriteException) result.cause().printStackTrace()
+            reply.put("Error", result.cause().message)
+        }
+        message.reply(reply)
     }
 
     // ---- Subscriptions, everything here runs on the context of the driver ----

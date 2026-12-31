@@ -18,6 +18,7 @@ import org.eclipse.milo.opcua.stack.core.OpcUaDataType
 import org.eclipse.milo.opcua.stack.core.NodeIds
 import org.eclipse.milo.opcua.stack.core.types.builtin.*
 import java.time.Instant
+import java.util.UUID
 
 
 class OpcUaGatewayNodes(
@@ -164,13 +165,27 @@ class OpcUaGatewayNodes(
     private fun publishVariableValue(id: String, dataValue: DataValue) {
         variableTopics[id]?.let { topic ->
             val data = TopicValue(
-                value = dataValue.value.value,
+                value = toJsonValue(dataValue.value.value),
                 statusCode = if (dataValue.statusCode.isGood) TopicStatus.GOOD else TopicStatus.BAD,
                 sourceTime = dataValue.sourceTime?.javaInstant ?: Instant.now(),
                 serverTime = dataValue.serverTime?.javaInstant ?: Instant.now()
             )
             config.writeValue(DataPoint(topic, data))
         }
+    }
+
+    /** The value is sent to the driver as JSON, which can't contain the other types of OPC UA. */
+    private fun toJsonValue(value: Any?): Any? = when (value) {
+        is DateTime -> value.javaInstant
+        is ByteString -> value.bytesOrEmpty()
+        is UUID -> value.toString()
+        is LocalizedText -> value.text
+        is QualifiedName -> value.toParseableString()
+        is NodeId -> value.toParseableString()
+        is ExpandedNodeId -> value.toParseableString()
+        is XmlElement -> value.fragment
+        is StatusCode -> value.value
+        else -> value
     }
 
     private fun getDataValue(data: TopicValue): DataValue {
@@ -180,14 +195,10 @@ class OpcUaGatewayNodes(
         }
         return DataValue(
             value,
-            getStatusCode(data.statusCode),
+            if (data.isStatusGood()) StatusCode.GOOD else StatusCode.BAD,
             DateTime(data.sourceTime),
             DateTime(data.serverTime)
         )
-    }
-
-    private fun getStatusCode(status: String): StatusCode {
-        return if (status.isNullOrEmpty() || status == TopicStatus.GOOD) StatusCode.GOOD else StatusCode.BAD
     }
 
 

@@ -26,7 +26,8 @@ data class TopicValue (
     }
     fun stringValue(): String = if (value is String || value is Buffer) value.toString() else ""
 
-    fun isStatusGood() = statusCode == TopicStatus.GOOD
+    /** A missing status is good, and also Good_Clamped and the like. */
+    fun isStatusGood() = statusCode.isBlank() || statusCode.startsWith(TopicStatus.GOOD, ignoreCase = true)
 
     fun serverTime() = serverTime
     fun sourceTime() = sourceTime
@@ -71,7 +72,7 @@ data class TopicValue (
 
             return TopicValue(
                 json.getValue("value", null),
-                json.getString("statusCode", ""),
+                json.getString("statusCode") ?: "",
                 getTime("sourceTime"),
                 getTime("serverTime")
                 //json.getInteger("sourcePicoseconds", 0),

@@ -111,3 +111,18 @@ Variables with children were missing from wildcard subscriptions, often the proc
 - **Several names:** A node that is reachable on several paths is still delivered under each of its names. Only with an extreme number of additional names, more than 100,000 and more than 10 for each node, are further names left out, with a warning in the log.
 
 See [Wildcards in paths](doc/opcua.md#wildcards-in-paths) for details.
+
+### OPC UA writes convert values to the type of the node
+
+Several types were written wrongly or rejected, for example `5` to a `Byte` node was stored as 53. JSON writes without a status set the quality to Bad. See [issue 20](https://github.com/vogler75/automation-gateway/issues/20).
+
+- **All types:** `Byte`, `SByte`, the full range of the unsigned types, `DateTime`, `Guid`, `ByteString`, enumerations, subtypes such as `Duration` and others now work. JSON values are converted too, for example to `Float` and `Int16`.
+- **Values that don't fit:** They are not written, and the log shows the node, the value, the type and the reason. Before, a null value was sent to the server.
+- **`Boolean`:** Only `true`, `false` and numbers are accepted. Before, every other text was written as `true`, also `off`.
+- **Empty MQTT messages with `:value`:** They write an empty text to a `String` node and are an error for numbers. Before, they were a null value.
+- **Status in JSON:** A missing status is now Good. Names such as `Bad_NotConnected` are written as they are, before they became `Bad`.
+- **GraphQL:** A failed write still returns `false`, and the response now also contains the reason in `errors`. Some client libraries report every response with `errors` as a failure. The results of `NodeValues` now have the order of the nodes also when some are invalid.
+- **Many writes at once:** Reading the types no longer slows down the clients. A burst of MQTT messages can therefore fill the write queue sooner, and what doesn't fit is not written. Increase `WriteParameters.QueueSize` (default 1000) if the log shows `Queue full`. A `NodeValues` batch counts as one entry of the queue and can have any size.
+- **OPC UA server:** A client that wrote a `DateTime` or another type without a JSON form stopped all further writes through the server. These writes now work, except for arrays and structures.
+
+See [Writing values](doc/opcua.md#writing-values) for details.

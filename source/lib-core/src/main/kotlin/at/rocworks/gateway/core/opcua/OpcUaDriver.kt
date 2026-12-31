@@ -3,10 +3,14 @@ package at.rocworks.gateway.core.opcua
 import at.rocworks.gateway.core.data.BrowsePath
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
+import at.rocworks.gateway.core.data.TopicStatus
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.driver.DriverBase
 import at.rocworks.gateway.core.driver.MonitoredItem
+import at.rocworks.gateway.core.driver.WriteException
 import at.rocworks.gateway.core.opcua.driver.OpcUaMonitoredItem
+import at.rocworks.gateway.core.opcua.driver.OpcUaValueConverter
+import at.rocworks.gateway.core.opcua.driver.OpcUaVariableTypes
 import at.rocworks.gateway.core.service.SubscribeRetry
 import com.google.common.cache.CacheBuilder
 import com.google.common.cache.CacheLoader
@@ -21,6 +25,8 @@ import io.vertx.core.json.JsonObject
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.eclipse.milo.opcua.sdk.client.OpcUaClient
 import org.eclipse.milo.opcua.sdk.client.OpcUaClientConfigBuilder
+import org.eclipse.milo.opcua.sdk.client.SessionActivityListener
+import org.eclipse.milo.opcua.sdk.client.UaSession
 import org.eclipse.milo.opcua.sdk.client.identity.AnonymousProvider
 import org.eclipse.milo.opcua.sdk.client.identity.IdentityProvider
 import org.eclipse.milo.opcua.sdk.client.identity.UsernameProvider
@@ -38,7 +44,6 @@ import org.eclipse.milo.opcua.stack.core.types.enumerated.*
 import org.eclipse.milo.opcua.stack.core.types.structured.*
 import org.eclipse.milo.opcua.stack.core.util.EndpointUtil
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.security.Security
 import java.time.Duration
 import java.time.Instant
@@ -209,6 +214,9 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     override fun connect(): Future<Boolean> =
         createClientAsync().compose { connectClientAsync() }.compose {
             client!!.addFaultListener { fault -> logger.warning("Service Fault: $fault") }
+            client!!.addSessionActivityListener(object : SessionActivityListener {
+                override fun onSessionActive(session: UaSession) = variableTypes.clear() // the server can have other types now
+            })
             createSubscription()
         }
 
@@ -387,126 +395,114 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         return promises.mapValues { it.value.future() }
     }
 
-    private fun getVariantOfValue(value: Buffer, nodeId: NodeId): Variant {
-        return if (value.length() == 0)
-            Variant.NULL_VALUE
-        else
-            getVariantOfValue(value.toString(), nodeId)
+    private fun writeValue(node: String, value: Any?, status: StatusCode = StatusCode.GOOD): Future<Boolean> {
+        val request = createWriteRequest(node, value, status)
+        writeValuesQueued(listOf(request))
+        return request.promise.future()
     }
 
-    private fun getVariantOfValue(value: String, nodeId: NodeId): Variant {
-        try {
-            return when (val type = client!!.addressSpace.getVariableNode(nodeId).dataType.identifier) {
-                NodeIds.String.identifier -> Variant(value)
-                NodeIds.Float.identifier -> Variant(value.toFloat())
-                NodeIds.Double.identifier -> Variant(value.toDouble())
-
-                NodeIds.Int16.identifier -> Variant(value.toShort())
-                NodeIds.Int32.identifier -> Variant(value.toInt())
-                NodeIds.Integer.identifier -> Variant(value.toInt())
-
-                NodeIds.UInt16.identifier -> Variant(ushort(value.toShort()))
-                NodeIds.UInt32.identifier -> Variant(uint(value.toInt()))
-                NodeIds.UInteger.identifier -> Variant(uint(value.toInt()))
-
-                NodeIds.Int64.identifier -> Variant(value.toLong())
-                NodeIds.UInt64.identifier -> Variant(ulong(value.toLong()))
-
-                NodeIds.SByte.identifier,
-                NodeIds.Byte.identifier -> Variant(
-                    ubyte(value.toByteArray(StandardCharsets.UTF_8)[0])
-                )
-                NodeIds.Boolean.identifier -> Variant(
-                    !(value == "0" || value.equals("false", ignoreCase = true))
-                )
-                else -> {
-                    logger.warning("Unhandled datatype $type")
-                    Variant.NULL_VALUE
-                }
-            }
-        } catch (e: Exception) {
-            logger.warning("Converting value to variant exception [${nodeId}] [${value}] [${e.message}]")
-            return Variant.NULL_VALUE
-        }
+    /** The promise has failed already if the node id is not valid. */
+    private fun createWriteRequest(node: String?, value: Any?, status: StatusCode = StatusCode.GOOD): WriteRequest {
+        val nodeId = node?.let(NodeId::parseOrNull)
+        val request = WriteRequest(nodeId ?: NodeId.NULL_VALUE, value, status, writeGetTime(), Promise.promise())
+        if (nodeId == null) writeFailed(request, "Write to [$node] failed: Invalid node id")
+        return request
     }
 
-    private fun writeValue(topic: Topic, value: (NodeId)->DataValue, promise: Promise<Boolean>) {
-        val nodeId = NodeId.parse(topic.topicNode)
-        writeValueQueued(nodeId, value(nodeId)).onComplete(promise)
+    private fun writeFailed(request: WriteRequest, message: String) {
+        logger.warning(message)
+        request.promise.fail(WriteException(message))
     }
 
-    override fun publishTopic(topic: Topic, value: Buffer): Future<Boolean> {
-        val ret = Promise.promise<Boolean>()
-        try {
-            fun dataValue(nodeId: NodeId) = DataValue(getVariantOfValue(value, nodeId), StatusCode.GOOD, writeGetTime())
-            writeValue(topic, ::dataValue, ret)
-        } catch (e: NumberFormatException) {
-            logger.warning("Not a valid number [${value}] for numeric tag [${topic}] value!")
-            ret.complete(false)
-        } catch (e: Exception) {
-            ret.fail(e)
-        }
-        return ret.future()
-    }
+    override fun publishTopic(topic: Topic, value: Buffer): Future<Boolean> = writeValue(topic.topicNode, value)
 
     override fun publishTopic(topic: Topic, value: TopicValue): Future<Boolean> {
-        val ret = Promise.promise<Boolean>()
-        try {
-            fun dataValue(@Suppress("UNUSED_PARAMETER") nodeId: NodeId) = DataValue(
-                Variant(value.value),
-                if (value.isStatusGood()) StatusCode.GOOD else StatusCode.BAD,
-                writeGetTime()
-            )
-            writeValue(topic, ::dataValue, ret)
-        } catch (e: NumberFormatException) {
-            logger.warning("Not a valid number [${value}] for numeric tag [${topic}] value!")
-            ret.complete(false)
-        } catch (e: Exception) {
-            ret.fail(e)
-        }
-        return ret.future()
+        val status = if (value.isStatusGood()) StatusCode.GOOD else OpcUaValueConverter.toStatusCode(value.statusCode)
+        return writeValue(topic.topicNode, value.value, status)
     }
 
+    private class WriteRequest(val nodeId: NodeId, val value: Any?, val status: StatusCode, val time: DateTime?, val promise: Promise<Boolean>)
+
     private val writeValueStop = AtomicBoolean(false)
-    private val writeValueQueue = ArrayBlockingQueue<Triple<NodeId, DataValue, Promise<Boolean>>>(writeParameterQueueSize)
+    private val writeValueQueue = ArrayBlockingQueue<List<WriteRequest>>(writeParameterQueueSize) // a batch is one entry
+    private val variableTypes = OpcUaVariableTypes()
 
     private val writeValueThread =
         thread {
             writeValueStop.set(false)
             while (!writeValueStop.get()) {
-                val nodeIds = ArrayList<NodeId>(writeParametersBlockSize)
-                val dataValues = ArrayList<DataValue>(writeParametersBlockSize)
-                val promises = ArrayList<Promise<Boolean>>(writeParametersBlockSize)
-                fun addIt(it : Triple<NodeId, DataValue, Promise<Boolean>>) : Boolean {
-                    nodeIds.add(it.first)
-                    dataValues.add(it.second)
-                    promises.add(it.third)
-                    return true
+                val requests = ArrayList<WriteRequest>()
+                var got = writeValueQueue.poll(1, TimeUnit.SECONDS)?.let(requests::addAll) ?: false
+                while (got && requests.size < writeParametersBlockSize) {
+                    got = writeValueQueue.poll()?.let(requests::addAll) ?: false
                 }
-                var got = writeValueQueue.poll(1, TimeUnit.SECONDS)?.let(::addIt) ?: false
-                while (got && nodeIds.size < writeParametersBlockSize) {
-                    got = writeValueQueue.poll()?.let(::addIt) ?: false
-                }
-                if (nodeIds.size > 0) {
+                requests.chunked(maxOf(writeParametersBlockSize, 1)).forEach { block ->
                     try {
-                        val results = client!!.writeValues(nodeIds, dataValues)
-                        results.zip(promises).forEach {
-                            if (!it.first.isGood) logger.warning("Writing value was not good [${it.first}]")
-                            it.second.complete(it.first.isGood)
-                        }
+                        writeValues(client!!, block)
                     } catch (e: Exception) {
                         logger.warning("Write value threw exception [${e.message}]")
-                        promises.forEach { it.tryFail(e) }
+                        block.forEach { it.promise.tryFail(WriteException("Write to [${it.nodeId.toParseableString()}] failed: ${e.message}")) }
                     }
                 }
             }
         }
 
+    /** The types are read here and not before the queue, so that the values are written in the order of the requests. */
+    private fun writeValues(client: OpcUaClient, requests: List<WriteRequest>) {
+        val known = requests.map { it.nodeId }.filterTo(HashSet(), variableTypes::contains)
+        val repeat = HashSet<WriteRequest>()
+
+        fun fail(request: WriteRequest, reason: String?, canRepeat: Boolean) {
+            if (canRepeat && request.nodeId in known) { // the node can have another type now
+                variableTypes.remove(request.nodeId)
+                repeat.add(request)
+                return
+            }
+            writeFailed(request, "Write to [${request.nodeId.toParseableString()}] failed: $reason")
+        }
+
+        val types = variableTypes.get(client, requests.map { it.nodeId })
+        val currentValues = variableTypes.readValues(client, types.filterValues { it.getOrNull()?.type?.isAbstract == true }.keys.toList())
+        val held = HashSet<NodeId>()
+        val writes = requests.mapNotNull { request ->
+            if (request.nodeId in held) { // must not overtake the one that is repeated
+                repeat.add(request)
+                return@mapNotNull null
+            }
+            val type = types.getValue(request.nodeId)
+            try {
+                val variable = type.getOrThrow()
+                val current = currentValues[request.nodeId] ?: OpcUaValueConverter.NO_VALUE
+                val variant = OpcUaValueConverter.toVariant(request.value, variable.type, variable.valueRank, current)
+                Pair(request, DataValue(variant, request.status, request.time))
+            } catch (e: Exception) {
+                fail(request, e.message, type.isSuccess)
+                if (request in repeat) held.add(request.nodeId)
+                null
+            }
+        }
+        val results = if (writes.isEmpty()) emptyList() else client.writeValues(writes.map { it.first.nodeId }, writes.map { it.second })
+        check(results.size == writes.size) { "The server returned ${results.size} instead of ${writes.size} results" }
+        val lastWritten = HashMap<NodeId, Int>()
+        results.forEachIndexed { index, result -> if (result.isGood) lastWritten[writes[index].first.nodeId] = index }
+        writes.zip(results).forEachIndexed { index, (write, result) ->
+            val (request, dataValue) = write
+            if (result.isGood) request.promise.complete(true)
+            else fail(
+                request,
+                "${OpcUaVariableTypes.statusText(result)} for ${dataValue.value.dataType.map { it.name }.orElse("")} [${OpcUaValueConverter.shorten(request.value)}]",
+                result.value == StatusCodes.Bad_TypeMismatch && index > (lastWritten[request.nodeId] ?: -1) // never over a newer value
+            )
+        }
+        if (repeat.isNotEmpty()) writeValues(client, requests.filter { it in repeat })
+    }
+
     private var lastWriteFailures = 0
-    private fun writeValueQueued(nodeId: NodeId, dataValue: DataValue): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
+    private fun writeValuesQueued(requests: List<WriteRequest>) {
+        val open = requests.filter { !it.promise.future().isComplete }
+        if (open.isEmpty()) return
         try {
-            writeValueQueue.add(Triple(nodeId, dataValue, promise))
+            writeValueQueue.add(open)
             if (lastWriteFailures > 0) {
                 logger.severe("Add to write queue: Ok [${lastWriteFailures} missed writes]")
                 lastWriteFailures = 0
@@ -516,9 +512,8 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                 logger.severe("Add to write queue: ${e.message}")
             }
             lastWriteFailures++
-            promise.complete(false)
+            open.forEach { it.promise.fail(WriteException("Write to [${it.nodeId.toParseableString()}] failed: ${e.message}")) }
         }
-        return promise.future()
     }
 
     override fun readServerInfo(): JsonObject {
@@ -565,35 +560,30 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun writeHandler(message: Message<JsonObject>) {
-        val node = message.body().getValue("NodeId")
-        when {
-            node != null && node is String -> {
-                val nodeId = NodeId.parse(node)
-                val value = message.body().getString("Value", "")
-                val dataValue = DataValue(getVariantOfValue(value, nodeId), StatusCode.GOOD, writeGetTime())
-                writeValueQueued(nodeId, dataValue).onComplete {
-                    message.reply(JsonObject().put("Ok", it.succeeded() && it.result()))
+        when (val node = message.body().getValue("NodeId")) {
+            is String -> {
+                writeValue(node, message.body().getValue("Value") ?: "").onComplete {
+                    val reply = JsonObject().put("Ok", it.succeeded() && it.result())
+                    if (it.failed()) reply.put("Error", it.cause().message)
+                    message.reply(reply)
                 }
             }
-            node != null && node is JsonArray -> {
-                val values = message.body().getJsonArray("Value", JsonArray())
-                Future.all(node.zip(values).mapNotNull {
-                    if (it.first is String && it.second is String) {
-                        val nodeId = NodeId.parseSafe(it.first as String)
-                        if (nodeId.isPresent) {
-                            val variant = getVariantOfValue(it.second as String, nodeId.get())
-                            val dataValue = DataValue(variant, StatusCode.GOOD, writeGetTime())
-                            writeValueQueued(nodeId.get(), dataValue) // TODO: optimize and replace with client.writeValues(nodeIds, dataValues)
-                        } else null
-                    } else null
-                }).onComplete { result ->
-                    val results = result.result().list<Boolean>()
-                    message.reply(JsonObject().put("Ok", JsonArray(results)))
+            is JsonArray -> {
+                val values = message.body().getValue("Value") as? JsonArray ?: JsonArray()
+                val requests = node.mapIndexed { index, item ->
+                    createWriteRequest(item as? String, if (index < values.size()) values.getValue(index) else null)
+                }
+                writeValuesQueued(requests)
+                val results = requests.map { it.promise.future() }
+                Future.join(results).onComplete {
+                    val reply = JsonObject().put("Ok", JsonArray(results.map { it.succeeded() && it.result() }))
+                    if (it.failed()) reply.put("Error", JsonArray(results.map { result -> result.cause()?.message }))
+                    message.reply(reply)
                 }
             }
             else -> {
                 val err = String.format("Invalid format in write request!")
-                message.reply(JsonObject().put("Ok", false))
+                message.reply(JsonObject().put("Ok", false).put("Error", err))
                 logger.severe(err)
             }
         }
@@ -657,13 +647,11 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                 items.add(Pair(topic, OpcUaMonitoredItem(item)))
             } else {
                 current.removeMonitoredItem(item)
-                errors.add(Pair(topic, result?.let { statusText(it.operationResult().orElse(it.serviceResult())) } ?: "No result"))
+                errors.add(Pair(topic, result?.let { OpcUaVariableTypes.statusText(it.operationResult().orElse(it.serviceResult())) } ?: "No result"))
             }
         }
         return MonitoredItemResults(items, errors)
     }
-
-    private fun statusText(code: StatusCode): String = StatusCodes.lookup(code.value).map { it.first() }.orElse(code.toString())
 
     private fun getRootNodeIdOfName(item: String) = when (item) {
         "Root" -> "i=84"
@@ -905,7 +893,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             is DataValue -> value.toString()
             else -> value
         }
-        val statusCode = StatusCodes.lookup(v.statusCode.value).map { it.first() }.orElse("")
+        val statusCode = StatusCodes.lookup(v.statusCode.value).map { it.first() }.orElse(if (v.statusCode.isGood) TopicStatus.GOOD else TopicStatus.BAD)
         return TopicValue(
             value = result,
             statusCode = statusCode,

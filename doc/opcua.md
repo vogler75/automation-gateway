@@ -61,6 +61,31 @@ Only variables are delivered. A path that ends at an object has no value. In thi
 - **Properties**, such as `EURange` or `EngineeringUnits`, are left out by `+` and `#`. A property that is addressed by its name always works. Set `BrowseProperties: true` on the driver if wildcards should deliver properties too.
 - **Several paths to a node:** A node is delivered under each of its names. Loops in the references are not followed. The number of additional names in one browse is limited to 100,000, or to 10 times the number of different nodes if that is more. Further names are left out, and the driver logs a warning with their number. Every node keeps at least one name.
 
+## Writing values
+
+The driver reads the data type of the node and converts every value to it. This applies to MQTT, GraphQL, the OPC UA server and BACnet. A value that doesn't fit is not written. The log then shows the node, the value, the type and the reason, and GraphQL returns them too.
+
+| Type of the node | Accepted values |
+| --- | --- |
+| `Boolean` | `true`, `false` and numbers, where 0 is `false` |
+| Integers, signed and unsigned | Whole numbers in the range of the type. `3.0` is accepted, `3.7` is an error. |
+| `Float`, `Double` | Numbers, `NaN`, `Infinity` |
+| `String`, `LocalizedText` | Any text, also an empty one. Numbers and Booleans in JSON are written as text. |
+| `DateTime` | ISO 8601 with time zone, for example `2026-01-31T12:00:00Z` or `2026-01-31T14:00:00+02:00`, or the milliseconds since 1970 |
+| `ByteString` | Base64 |
+| `Guid`, `NodeId`, `ExpandedNodeId`, `XmlElement` | The usual text, for example `ns=2;s=Tank` |
+| `QualifiedName` | The name, or the namespace index and the name, for example `2:Tank` |
+| `StatusCode` | The name, for example `Bad_Timeout`, or the number |
+| Enumerations | The number |
+
+- **Subtypes** such as `Duration` or `UtcTime` are written like the type that they are derived from.
+- **Abstract types:** For `Number`, `Integer`, `UInteger` and `BaseDataType` the driver uses the type of the current value. If there is none, or if a number doesn't fit, it chooses a type that suits the new value. A text for a `BaseDataType` node must always fit the type of the current value, and is not written if that value can't be read.
+- **Arrays and structures** can't be written yet.
+- **Empty values:** An empty MQTT message with `:value` writes an empty text to a `String` node. For numbers and most other types it is an error.
+- **Status in JSON:** `statusCode` is optional. A missing status and everything that starts with `Good` is written as `Good`. Other names such as `Bad_NotConnected` are written as they are, and an unknown name as `Bad`. Some servers refuse values with a status that is not good.
+- **Many writes at once:** Up to `WriteParameters.QueueSize` requests wait for the server, further ones fail with an entry in the log. A batch with GraphQL `NodeValues` counts as one request. Increase the value if clients publish more messages in a burst.
+- **Time:** The driver sends no timestamp. With `WriteParameters.WithTime: true` it sends the current time of the gateway, which some servers refuse. The `sourceTime` in JSON is not used.
+
 ## Expose data through the integrated OPC UA server
 
 `Servers.OpcUa` listens for downstream clients. Combine this fragment with the driver above. Connect to `opc.tcp://localhost:4841/server` and browse after the first update.

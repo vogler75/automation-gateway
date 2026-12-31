@@ -7,9 +7,11 @@ import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.driver.DriverBase
 import at.rocworks.gateway.core.driver.MonitoredItem
 import at.rocworks.gateway.core.opcua.driver.OpcUaMonitoredItem
+import at.rocworks.gateway.core.service.SubscribeRetry
 import com.google.common.cache.CacheBuilder
 import com.google.common.cache.CacheLoader
 import com.google.common.cache.LoadingCache
+import com.google.common.util.concurrent.UncheckedExecutionException
 import io.vertx.core.Future
 import io.vertx.core.Promise
 import io.vertx.core.buffer.Buffer
@@ -43,6 +45,7 @@ import java.time.Instant
 import java.util.*
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Predicate
@@ -193,7 +196,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
         override fun onTransferFailed(subscription: OpcUaSubscription, statusCode: StatusCode) {
             logger.warning("onTransferFailed: $statusCode")
-            createSubscription().onFailure { logger.severe("Cannot restore subscription: $it") }
+            restoreSubscription(subscription, subscribeRetry.first)
         }
     }
 
@@ -226,10 +229,22 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private fun createSubscription(): Future<Boolean> {
         val next = OpcUaSubscription(client!!, subscriptionSamplingInterval)
         next.setSubscriptionListener(subscriptionListener)
-        return Future.fromCompletionStage(next.createAsync(), vertx.orCreateContext).map {
+        return Future.fromCompletionStage(next.createAsync(), context).map {
+            // Both in one step, so that every topic is subscribed either on the old or on the new subscription
             subscription = next
+            pathNodeIdCache.invalidateAll() // the server can have other nodes now
             resubscribe()
             true
+        }
+    }
+
+    private fun restoreSubscription(lost: OpcUaSubscription, delay: Long) {
+        context.runOnContext {
+            if (stopped || subscription !== lost) return@runOnContext
+            createSubscription().onFailure {
+                logger.severe("Cannot restore subscription, try again: $it")
+                vertx.setTimer(delay) { restoreSubscription(lost, subscribeRetry.next(delay)) }
+            }
         }
     }
 
@@ -347,10 +362,24 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         return ComponentGroup.Driver
     }
 
-    override fun subscribeTopics(topics: List<Topic>): Future<Boolean> {
-        val nodes = subscribeNodes(topics.filter { it.topicType == Topic.TopicType.Node })
-        val paths = subscribePaths(topics.filter { it.topicType == Topic.TopicType.Path })
-        return Future.all(nodes, paths).map { nodes.result() && paths.result() }
+    override fun subscribeTopics(topics: List<Topic>): Map<Topic, Future<List<MonitoredItem>>> {
+        val current = subscription
+        val promises = topics.associateWith { Promise.promise<List<MonitoredItem>>() }
+
+        // Milo synchronizes monitored items with a blocking call. Serialize changes on a worker.
+        fun subscribe(topics: List<Topic>, action: (OpcUaSubscription) -> Unit) {
+            context.executeBlocking(Callable {
+                if (stopped) throw Exception("Driver is stopped")
+                action(current ?: throw Exception("Missing OPC UA subscription"))
+            }).onFailure { e -> topics.forEach { promises.getValue(it).tryFail(e) } }
+        }
+
+        val (nodes, paths) = topics.partition { it.topicType == Topic.TopicType.Node }
+        if (nodes.isNotEmpty()) subscribe(nodes) { subscribeNodes(it, nodes, promises) }
+        paths.forEach { topic ->
+            subscribe(listOf(topic)) { promises.getValue(topic).complete(subscribePath(it, topic)) }
+        }
+        return promises.mapValues { it.value.future() }
     }
 
     private fun getVariantOfValue(value: Buffer, nodeId: NodeId): Variant {
@@ -565,52 +594,71 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         }
     }
 
-    private fun subscribeNodes(topics: List<Topic>): Future<Boolean> {
-        if (topics.isEmpty()) return Future.succeededFuture(true)
-        val current = subscription ?: return Future.failedFuture("Missing OPC UA subscription")
-        // Milo synchronizes monitored items with a blocking call. Serialize changes on a worker.
-        return vertx.executeBlocking(Callable {
-            val filter = DataChangeFilter(dataChangeTrigger, uint(DeadbandType.None.value), 0.0)
-            val requested = topics.associateBy { topic ->
-                MiloMonitoredItem.newDataItem(NodeId.parse(topic.topicNode)).apply {
-                    setSamplingInterval(monitoringParametersSamplingInterval)
-                    setQueueSize(monitoringParametersBufferSize)
-                    setDiscardOldest(monitoringParametersDiscardOldest)
-                    setFilter(filter)
-                    setDataValueListener { _, data -> valueConsumer(topic, data) }
-                }
-            }
-            current.addMonitoredItems(requested.keys.toList())
-            current.createMonitoredItems { it in requested }.mapNotNull { result ->
-                val item = result.monitoredItem()
-                if (result.isGood) {
-                    item to requested.getValue(item)
-                } else {
-                    current.removeMonitoredItem(item)
-                    logger.warning("Failed to monitor ${item.readValueId.nodeId}: ${result.operationResult().orElse(result.serviceResult())}")
-                    null
-                }
-            }
-        }).map { results ->
-            val created = results.orEmpty()
-            created.forEach { (item, topic) -> registry.addMonitoredItem(OpcUaMonitoredItem(item), topic) }
-            created.isNotEmpty()
-        }
+    private fun subscribeNodes(current: OpcUaSubscription, topics: List<Topic>, promises: Map<Topic, Promise<List<MonitoredItem>>>) {
+        val (valid, invalid) = topics.partition { NodeId.parseOrNull(it.topicNode) != null }
+        invalid.forEach { promises.getValue(it).fail("Invalid node id") }
+        val results = createMonitoredItems(current, valid)
+        results.items.forEach { (topic, item) -> promises.getValue(topic).complete(listOf(item)) }
+        results.errors.forEach { (topic, error) -> promises.getValue(topic).fail(error) }
     }
 
-    private fun subscribePaths(topics: List<Topic>): Future<Boolean> {
-        if (topics.isEmpty()) return Future.succeededFuture(true)
-        return vertx.executeBlocking(Callable {
-            topics.flatMap { topic ->
-                logger.fine { "Subscribe path [${topic.topicPath}]" }
-                pathNodeIdCache.get(topic.topicPath).map { (nodeId, path) ->
-                    topic.copy(topicNode = nodeId.toParseableString(), browsePath = BrowsePath(path))
-                }
-            }
-        }).compose { resolved ->
-            if (resolved.isNullOrEmpty()) Future.succeededFuture(false) else subscribeNodes(resolved)
+    /** At least one node of the path must work. */
+    private fun subscribePath(current: OpcUaSubscription, topic: Topic): List<MonitoredItem> {
+        logger.fine { "Subscribe path [${topic.topicPath}]" }
+        val resolved = try {
+            pathNodeIdCache.get(topic.topicPath)
+        } catch (e: UncheckedExecutionException) {
+            throw e.cause ?: e
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }.map { (nodeId, path) ->
+            topic.copy(topicNode = nodeId.toParseableString(), browsePath = BrowsePath(path))
         }
+        val results = createMonitoredItems(current, resolved)
+        // Browse again the next time, otherwise a node that appears later is never found
+        if (resolved.isEmpty() || results.errors.isNotEmpty()) pathNodeIdCache.invalidate(topic.topicPath)
+        if (resolved.isEmpty()) throw Exception("No nodes found")
+        val errors = results.errors.map { (node, error) -> "[${node.topicNode}] ($error)" }
+        if (results.items.isEmpty()) throw Exception("No node works: " + SubscribeRetry.describe(errors))
+        if (errors.isNotEmpty()) logger.warning("Failed to monitor nodes of [${topic.topicName}]: " + SubscribeRetry.describe(errors))
+        return results.items.map { it.second }
     }
+
+    private class MonitoredItemResults(val items: List<Pair<Topic, MonitoredItem>>, val errors: List<Pair<Topic, String>>)
+
+    private fun createMonitoredItems(current: OpcUaSubscription, topics: List<Topic>): MonitoredItemResults {
+        val filter = DataChangeFilter(dataChangeTrigger, uint(DeadbandType.None.value), 0.0)
+        val requested = topics.associateBy { topic ->
+            MiloMonitoredItem.newDataItem(NodeId.parse(topic.topicNode)).apply {
+                setSamplingInterval(monitoringParametersSamplingInterval)
+                setQueueSize(monitoringParametersBufferSize)
+                setDiscardOldest(monitoringParametersDiscardOldest)
+                setFilter(filter)
+                setDataValueListener { _, data -> valueConsumer(topic, data) }
+            }
+        }
+        val results = try {
+            current.addMonitoredItems(requested.keys.toList())
+            current.createMonitoredItems { it in requested }.associateBy { it.monitoredItem() }
+        } catch (e: Exception) {
+            current.removeMonitoredItems(requested.keys.toList())
+            throw e
+        }
+        val items = ArrayList<Pair<Topic, MonitoredItem>>()
+        val errors = ArrayList<Pair<Topic, String>>()
+        requested.forEach { (item, topic) ->
+            val result = results[item]
+            if (result?.isGood == true) {
+                items.add(Pair(topic, OpcUaMonitoredItem(item)))
+            } else {
+                current.removeMonitoredItem(item)
+                errors.add(Pair(topic, result?.let { statusText(it.operationResult().orElse(it.serviceResult())) } ?: "No result"))
+            }
+        }
+        return MonitoredItemResults(items, errors)
+    }
+
+    private fun statusText(code: StatusCode): String = StatusCodes.lookup(code.value).map { it.first() }.orElse(code.toString())
 
     private fun getRootNodeIdOfName(item: String) = when (item) {
         "Root" -> "i=84"
@@ -623,7 +671,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     override fun unsubscribeTopics(topics: List<Topic>, items: List<MonitoredItem>): Future<Boolean> {
         if (items.isEmpty()) return Future.succeededFuture(true)
         val current = subscription ?: return Future.failedFuture("Missing OPC UA subscription")
-        return vertx.executeBlocking(Callable {
+        return context.executeBlocking(Callable {
             current.removeMonitoredItems(items.map { (it as OpcUaMonitoredItem).item })
             current.deleteMonitoredItems().all { it.isGood }
         }).map { it == true }
@@ -653,7 +701,8 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         nodeId: NodeId,
         maxLevel: Int=1,
         flat: Boolean=false,
-        reverse: Boolean=false
+        reverse: Boolean=false,
+        onError: ((UaException) -> Unit)?=null
     ): JsonArray {
         val tStart = Instant.now()
         var tLast = tStart
@@ -721,7 +770,8 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                     page = client!!.browseNext(false, listOf(continuation)).results.orEmpty().single()
                 }
             } catch (e: UaException) {
-                logger.severe("Browsing nodeId [${startNodeId}] exception: [${e.message}]")
+                if (onError != null) onError(e)
+                else logger.severe("Browsing nodeId [${startNodeId}] exception: [${e.message}]")
             }
 
             return result
@@ -741,12 +791,13 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         val resolvedNodeIds = mutableListOf<Pair<NodeId, String>>()
         val items = Topic.splitTopic(path)
         logger.finest { "Browse address [$path] [${items.joinToString("|")}]" }
+        var error: UaException? = null
         fun find(node: String, itemIdx: Int, path: String): Int {
             val item = items[itemIdx]
             logger.finest { "Find $node | $item ($itemIdx) | $path" }
             val nodeId = NodeId.parseOrNull(node)
             if (nodeId != null) {
-                val nodes = browseNode(nodeId)
+                val nodes = browseNode(nodeId, onError = { error = it })
                 logger.finest { "Find $node | $item ($itemIdx) | $path >>> Nodes: ${nodes.filterIsInstance<JsonObject>().joinToString { it.getString("BrowseName") }}" }
                 val result = nodes
                     .filterIsInstance<JsonObject>()
@@ -777,6 +828,10 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         val tStart = Instant.now()
         val start = getRootNodeIdOfName(items.first())
         find(start, 1, items.first())
+        error?.let {
+            if (resolvedNodeIds.isEmpty()) throw it
+            logger.severe("Browsing [$path] is not complete, exception: [${it.message}]")
+        }
         val duration = Duration.between(tStart, Instant.now())
         val seconds = duration.seconds + duration.nano/1_000_000_000.0
         if (seconds > 0.100)

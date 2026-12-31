@@ -43,7 +43,7 @@ The gateway looks for `logging.properties` in the working directory before the b
 | Unknown component or no startup message | Verify [application support](configuration.md), exact capitalization, list syntax and `Enabled`. Give every instance a distinct ID. |
 | HTTP 401 or missing GraphQL UI | Sign in again and pass the Bearer token to `/graphql`. Use an external client. Check the configured port and any schema browse delay. |
 | OPC UA connection fails | Check the discovered address, endpoint policy, certificate trust, persistent security directory and account permissions. |
-| Connected but no updates | Subscribe to one concrete address. Match the driver ID, verify the upstream value changes and check the topic selector. For PLC polling set a positive interval. |
+| Connected but no updates | Search the log for `Can't subscribe`, it shows the reason, see [failed subscriptions](configuration.md#subscriptions-that-fail). Subscribe to one concrete address. Match the driver ID, verify the upstream value changes and check the topic selector. For PLC polling set a positive interval. |
 | MQTT receives unexpected JSON | Inspect the [envelope](topics.md). Check driver decoding, subscription suffix and publisher format separately. |
 | BACnet device missing | Verify UDP port, network adapter, broadcast address, device instance and firewall. Send Who-Is on the correct subnet. |
 | Logger write queue is full | Inspect destination availability and write errors. Compare incoming and outgoing rates. Check [queue units](logging.md) before resizing. A full buffer can lose samples. |

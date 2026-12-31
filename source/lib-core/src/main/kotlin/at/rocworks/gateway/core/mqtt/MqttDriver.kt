@@ -68,6 +68,11 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
     private val subscribedTopics = HashSet<Topic>() // Subscribed topic name can have wildcard
     private val receivedTopics = HashMap<String, List<Topic>>()
 
+    /** Milliseconds to wait for the answer of the broker, less than the timeout of the clients */
+    internal var subscribeTimeout = 20_000L
+    private val pendingSubscriptions = LinkedHashSet<Promise<Void>>()
+    private val pendingAcknowledges = HashMap<Int, Promise<Void>>() // by message id
+
     private val decodeMessage: (topic: Topic, topicReceived: String, message: Buffer) -> List<DataPoint> = when (format) {
         PayloadFormat.Raw -> ::decodeValueMessage
         PayloadFormat.DefaultJson -> ::decodeDefaultJsonMessage
@@ -110,12 +115,21 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
 
         client?.closeHandler {
             logger.severe("Connection closed!")
+            pendingSubscriptions.toList().forEach { it.tryFail("Connection closed") }
             connectMqttClient(Promise.promise<Boolean>())
         }
 
         client?.publishHandler(::valueConsumer)
 
-        connectMqttClient(promise)
+        client?.subscribeCompletionHandler { message ->
+            pendingAcknowledges[message.messageId()]?.let { pending ->
+                if (message.grantedQoSLevels().all { it in 0..2 }) pending.tryComplete()
+                else pending.tryFail("Refused by the broker")
+            }
+        }
+
+        // The client uses the context for its events, there they can't overlap with the subscriptions
+        context.runOnContext { connectMqttClient(promise) }
 
         return promise.future()
     }
@@ -152,43 +166,60 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
         return actualTopic.matches(regex.toRegex());
     }
 
-    override fun subscribeTopics(topics: List<Topic>): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
-        if (topics.isEmpty()) promise.complete(true)
-        else {
-            logger.fine { "Subscribe to [${topics.size}] topics" }
-            topics.forEach { topic ->
-                logger.fine { "Subscribe topic [${topic.topicName}] node [${topic.topicPath}]" }
-                client?.subscribe(topic.topicPath, qos)
-                registry.addMonitoredItem(MqttMonitoredItem(topic.topicPath), topic)
-                subscribedTopics.add(topic)
-                resetReceivedTopics(topic.topicPath)
-            }
-            promise.complete(true)
+    override fun subscribeTopics(topics: List<Topic>): Map<Topic, Future<List<MonitoredItem>>> {
+        logger.fine { "Subscribe to [${topics.size}] topics" }
+        return topics.associateWith { topic ->
+            subscribeTopic(topic).map { listOf<MonitoredItem>(MqttMonitoredItem(topic.topicPath)) }
         }
-        return promise.future()
+    }
+
+    private fun subscribeTopic(topic: Topic): Future<Void> {
+        logger.fine { "Subscribe topic [${topic.topicName}] node [${topic.topicPath}]" }
+        val pending = Promise.promise<Void>()
+        var messageId: Int? = null
+        try {
+            subscribedTopics.add(topic)
+            resetReceivedTopics(topic.topicPath)
+            val current = client
+            // Without a connection the topic is kept and subscribed after the reconnect
+            if (current == null || !current.isConnected) return Future.succeededFuture()
+            current.subscribe(topic.topicPath, qos).onSuccess {
+                messageId = it
+                pendingAcknowledges[it] = pending
+            }.onFailure {
+                pending.tryFail(it)
+            }
+        } catch (e: Exception) {
+            pending.tryFail(e)
+        }
+        val timer = vertx.setTimer(subscribeTimeout) {
+            if (pending.tryFail("No answer from the broker")) unsubscribeUnusedNode(topic.topicPath)
+        }
+        pendingSubscriptions.add(pending)
+        return pending.future().onComplete {
+            vertx.cancelTimer(timer)
+            pendingSubscriptions.remove(pending)
+            messageId?.let { id -> pendingAcknowledges.remove(id, pending) }
+            if (it.failed()) {
+                subscribedTopics.remove(topic)
+                receivedTopics.clear()
+            }
+        }
     }
 
     override fun unsubscribeTopics(topics: List<Topic>, items: List<MonitoredItem>): Future<Boolean> {
-        val promise = Promise.promise<Boolean>()
+        topics.forEach(subscribedTopics::remove)
+        items.map { (it as MqttMonitoredItem).item }.distinct().forEach(::unsubscribeUnusedNode)
+        return Future.succeededFuture(true)
+    }
 
-        subscribedTopics.removeIf { topic ->
-            topics.any { it.topicName == topic.topicName }
+    private fun unsubscribeUnusedNode(node: String) {
+        if (subscribedTopics.any { it.topicPath == node }) return
+        logger.info("Unsubscribe node [${node}]")
+        client?.takeIf { it.isConnected }?.unsubscribe(node)?.onComplete {
+            logger.info("Unsubscribe node [${node}] result [${it.succeeded()}]")
         }
-
-        items.map { (it as MqttMonitoredItem).item }
-            .filter { node ->
-                subscribedTopics.none { it.topicPath == node }
-            }
-            .forEach { node ->
-                logger.info("Unsubscribe node [${node}]")
-                client?.unsubscribe(node)?.onComplete {
-                    logger.info("Unsubscribe node [${node}] result [${it.succeeded()}]")
-                }
-                resetReceivedTopics(node)
-            }
-        promise.complete(true)
-        return promise.future()
+        resetReceivedTopics(node)
     }
 
     private fun resetReceivedTopics(node: String) {

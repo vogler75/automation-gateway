@@ -46,6 +46,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     private val id = config.getString("Id", "")
     private val logger = ComponentLogger.getLogger(this::class.java.simpleName, id)
+    private val eventBus = EventBus(logger)
 
     private val schemas: JsonObject = JsonObject()
     private val defaultFieldName: String = "DisplayName"
@@ -788,18 +789,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     logger.info("Unsubscribe response [${it.succeeded()}] [${it.result()?.body()}]")
                 }
             }
+            requestSubscribeTopics(uuid, listOf(topic), emitter)
         }, BackpressureStrategy.BUFFER)
-
-        val request = JsonObject().put("ClientId", uuid).put("Topic", topic.encodeToJson())
-        val address = "${topic.systemType}/${topic.systemName}/Subscribe"
-        logger.info("Subscribe [${address}] [${uuid}]...")
-        vertx.eventBus().request<JsonObject>(address, request).onComplete {
-            if (it.succeeded()) {
-                logger.info("Subscribe response [${topic.topicName}] [${it.result().body().getBoolean("Ok")}] [${uuid}]")
-            } else {
-                logger.info("Subscribe not succeeded!")
-            }
-        }
 
         return flowable
     }
@@ -833,22 +824,21 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     }
                 }
             }
+            requestSubscribeTopics(uuid, nodeIds.map { Topic.parseTopic("$type/$system/node:json/$it") }, emitter)
         }, BackpressureStrategy.BUFFER)
+        return flowable
+    }
 
-        nodeIds.forEach { nodeId ->
-            val topic = Topic.parseTopic("$type/$system/node:json/$nodeId")
-            val request = JsonObject().put("ClientId", uuid).put("Topic", topic.encodeToJson())
-            val address = "${topic.systemType}/${topic.systemName}/Subscribe"
-            logger.info("Subscribe [${address}] [${uuid}]...")
-            vertx.eventBus().request<JsonObject>(address, request).onComplete {
-                if (it.succeeded()) {
-                    logger.info("Subscribe response [${topic.topicName}] [${it.result().body().getBoolean("Ok")}] [${uuid}]")
-                } else {
-                    logger.info("Subscribe not succeeded!")
-                }
+    /** The client gets an error if no topic works. Otherwise the topics that failed are only logged. */
+    private fun requestSubscribeTopics(uuid: String, topics: List<Topic>, emitter: FlowableEmitter<*>) {
+        val results = topics.map { topic ->
+            logger.info("Subscribe [${topic.topicName}] [${uuid}]...")
+            eventBus.requestSubscribeTopic(vertx, uuid, topic).onComplete {
+                if (it.succeeded()) logger.info("Subscribed [${topic.topicName}] [${uuid}]")
+                else if (!emitter.isCancelled) logger.warning("Can't subscribe to [${topic.topicName}] (${it.cause().message}) [${uuid}]")
             }
         }
-        return flowable
+        if (results.isNotEmpty()) Future.any(results).onFailure { emitter.tryOnError(it) }
     }
 
     private fun getValueHistory(): DataFetcher<CompletableFuture<List<Map<String, Any?>>>> {

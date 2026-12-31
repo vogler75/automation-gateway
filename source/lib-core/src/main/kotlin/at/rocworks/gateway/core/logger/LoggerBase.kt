@@ -7,14 +7,14 @@ import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.service.Common
 import at.rocworks.gateway.core.service.Component
 import at.rocworks.gateway.core.service.ComponentLogger
-import at.rocworks.gateway.core.service.ServiceHandler
+import at.rocworks.gateway.core.service.SubscribeRetry
+import at.rocworks.gateway.core.service.TopicSubscriber
 import io.vertx.core.Future
 import io.vertx.core.Promise
 import io.vertx.core.eventbus.Message
 import io.vertx.core.eventbus.MessageConsumer
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
-import io.vertx.servicediscovery.Status
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
@@ -31,7 +31,6 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     protected val topicsWithConfig : List<Pair<Topic, JsonObject>>
     private val topics : List<Topic>
-    private val services : List<Pair<Topic.SystemType, String>>
 
     /** Milliseconds between two attempts to connect */
     protected open val connectRetryTime = 5000L
@@ -51,7 +50,8 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     private val writeQueue : ILoggerQueue
 
-    private val messageConsumers = mutableListOf<MessageConsumer<DataPoint>>()
+    private var topicSubscriber: TopicSubscriber? = null
+    internal var subscribeRetry = SubscribeRetry()
 
     init {
         logger.level = Level.parse(config.getString("LogLevel", "INFO"))
@@ -86,8 +86,6 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
             .toList()
 
         topics = topicsWithConfig.map { it.first }
-
-        services = topics.map { Pair(it.systemType, it.systemName) }.distinct()
 
         logger.fine { "Valid topics: ${topics.joinToString(separator = "|") { it.topicName }}" }
     }
@@ -236,7 +234,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
         periodicMetricCalculator = vertx.setPeriodic(1000, ::metricCalculator)
         writerThread(run)
-        subscribeTopics(run)
+        topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, ::valueConsumerDataPoint).also { it.start() }
     }
 
     /** The returned future completes when the writer thread has ended and the queue is closed. */
@@ -250,7 +248,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         busConsumerQueryHistory?.unregister()
         busConsumerExecuteSQL?.unregister()
         vertx.cancelTimer(periodicMetricCalculator)
-        unsubscribeTopics()
+        topicSubscriber?.stop()
 
         // Let the writer finish its block, but a closed connection can be the only way to end it
         val context = vertx.getOrCreateContext()
@@ -276,32 +274,6 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     private fun closeConnection(): Future<*> = vertx.executeBlocking(Callable { close() }).onFailure {
         logger.warning("Error closing the connection [$it]")
-    }
-
-    private fun subscribeTopics(run: Run) {
-        val handler = ServiceHandler(vertx, logger)
-        fun onComplete(ok: Boolean, consumer: MessageConsumer<DataPoint>) {
-            if (ok && !run.stopped) messageConsumers.add(consumer) else if (ok) consumer.unregister()
-        }
-        fun onMessage(@Suppress("UNUSED_PARAMETER") topic: Topic, message: Message<DataPoint>) {
-            valueConsumerDataPoint(message.body())
-        }
-        services.forEach { it ->
-            handler.observeService(it.first.name, it.second) { service ->
-                logger.info("Service [${service.name}] changed status [${service.status}]")
-                if (service.status == Status.UP && !run.stopped) {
-                    topics
-                        .filter { it.systemType.name == service.type && it.systemName == service.name }
-                        .forEach { topic -> eventBus.requestSubscribeTopic(vertx, this.id, topic, ::onComplete, ::onMessage ) }
-                }
-            }
-        }
-    }
-
-    private fun unsubscribeTopics() {
-        messageConsumers.forEach { it.unregister() }
-        messageConsumers.clear()
-        eventBus.requestUnsubscribeTopics(vertx, this.id, topics) { _, _ -> }
     }
 
     abstract fun writeExecutor()

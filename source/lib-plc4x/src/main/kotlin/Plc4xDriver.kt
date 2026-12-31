@@ -166,15 +166,14 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
         disconnect()
     }
 
-    override fun subscribeTopics(topics: List<Topic>): Future<Boolean> {
-        val results = topics.filter { it.topicType === Topic.TopicType.Node }.map(::subscribeTopic)
-        return Future.join(results).map(true).otherwise(false).map { ok -> ok && results.all { it.result() } }
-    }
+    override fun subscribeTopics(topics: List<Topic>): Map<Topic, Future<List<MonitoredItem>>> =
+        topics.associateWith(::subscribeTopic)
 
-    private fun subscribeTopic(topic: Topic): Future<Boolean> {
+    private fun subscribeTopic(topic: Topic): Future<List<MonitoredItem>> {
         logger.fine { "Subscribe topic [$topic]" }
         val current = plc
         val problem = when {
+            topic.topicType != Topic.TopicType.Node -> "only node topics are supported"
             current == null -> "not connected"
             pollingTime <= 0 && isS7 -> "PLC4X has no subscriptions for S7 tags, please set Polling.Time"
             pollingTime <= 0 && current.metadata?.isSubscribeSupported != true -> "the connection has no subscriptions, please set Polling.Time"
@@ -182,30 +181,25 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
             pollingTime > 0 -> poller.unsupported(topic.topicNode)
             else -> null
         }
-        if (problem != null) {
-            logger.severe("Can't subscribe to [${topic.topicNode}]: $problem")
-            return Future.succeededFuture(false)
-        }
+        if (problem != null) return Future.failedFuture(problem)
         // Take the connection together with adding the tag, a reconnect subscribes all tags which exist at that time
         val (connection, tag) = synchronized(tags) {
-            tags[topic.topicName]?.let { return Future.succeededFuture(true) }
-            Pair(plc ?: return Future.succeededFuture(false), Plc4xTag(topic).also { tags[topic.topicName] = it })
+            tags[topic.topicName]?.let { return Future.succeededFuture(listOf(it)) }
+            Pair(plc ?: return Future.failedFuture("not connected"), Plc4xTag(topic).also { tags[topic.topicName] = it })
         }
-        registry.addMonitoredItem(tag, topic)
         if (pollingTime > 0) {
             poller.add(tag)
-            return Future.succeededFuture(true)
+            return Future.succeededFuture(listOf(tag))
         }
 
-        // The registry isn't thread safe, so return to the thread of the request
-        val context = vertx.getOrCreateContext()
-        val ret = Promise.promise<Boolean>()
-        subscribeTag(connection, tag).whenComplete { ok, _ ->
-            context.runOnContext {
-                // Without a connection the topic is kept and subscribed after the reconnect
-                val keep = ok == true || !connection.isConnected
-                if (!keep && synchronized(tags) { tags.remove(tag.name, tag) }) registry.delTopic(topic)
-                ret.complete(keep)
+        val ret = Promise.promise<List<MonitoredItem>>()
+        subscribeTag(connection, tag, first = true).whenComplete { failure, error ->
+            // Without a connection the topic is kept and subscribed after the reconnect
+            if ((failure == null && error == null) || !connection.isConnected) {
+                ret.complete(listOf(tag))
+            } else {
+                synchronized(tags) { tags.remove(tag.name, tag) }
+                ret.fail(failure ?: error.toString())
             }
         }
         return ret.future()
@@ -220,11 +214,14 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
 
     // ---- Subscriptions by PLC4X (Polling.Time = 0) ----
 
-    /** One request per tag, because PLC4X ends all subscriptions of a request with the first unsubscribe. */
-    private fun subscribeTag(connection: PlcConnection, tag: Plc4xTag): CompletableFuture<Boolean> {
+    /**
+     * Returns the problem, or null. The first problem of a new tag is only logged by the client that gets it.
+     * One request per tag, because PLC4X ends all subscriptions of a request with the first unsubscribe.
+     */
+    private fun subscribeTag(connection: PlcConnection, tag: Plc4xTag, first: Boolean = false): CompletableFuture<String?> {
         synchronized(tags) {
-            if (tags[tag.name] !== tag || plc !== connection) return CompletableFuture.completedFuture(false)
-            if (tag.subscribedOn === connection) return CompletableFuture.completedFuture(true)
+            if (tags[tag.name] !== tag || plc !== connection) return CompletableFuture.completedFuture("the connection was replaced")
+            if (tag.subscribedOn === connection) return CompletableFuture.completedFuture(null)
             tag.subscribedOn = connection
             tag.handle = null
         }
@@ -252,16 +249,18 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
             } catch (e: Exception) {
                 e.toString()
             }
-            if (problem != null) subscribeFailed(connection, tag, problem)
-            problem == null
+            if (problem != null) subscribeFailed(connection, tag, problem, first)
+            problem
         }
     }
 
-    private fun subscribeFailed(connection: PlcConnection, tag: Plc4xTag, problem: String) {
+    private fun subscribeFailed(connection: PlcConnection, tag: Plc4xTag, problem: String, first: Boolean) {
         synchronized(tags) {
             if (tag.subscribedOn === connection) tag.subscribedOn = null
-            if (tag.error != problem) logger.severe("Subscribing to [${tag.address}] failed [$problem]")
-            tag.error = problem
+            if (!first) {
+                if (tag.error != problem) logger.severe("Subscribing to [${tag.address}] failed [$problem]")
+                tag.error = problem
+            }
         }
         // Does nothing if the topic was removed or if there is a new connection
         vertx.setTimer(retryWaitTime) { if (connection.isConnected) subscribeTag(connection, tag) }

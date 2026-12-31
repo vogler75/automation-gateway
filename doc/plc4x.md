@@ -39,7 +39,7 @@ Change the simulator register and compare the reported value. The gateway passes
 `Polling.Time` selects how the driver gets values.
 
 - **Greater than 0:** The gateway reads the subscribed tags at this interval in milliseconds. This works with every protocol and is required for S7.
-- **0 or not set:** The gateway uses change-of-state subscriptions of PLC4X. S7 tags do not support them, so the driver refuses the subscription and logs a message. For Modbus, PLC4X reads the registers itself every second and ignores `unit-id` and `byte-order`. Set `Polling.Time` if a tag uses one of them. The driver does not notice a connection that is silent but still open in this mode.
+- **0 or not set:** The gateway uses change-of-state subscriptions of PLC4X. S7 tags do not support them, so the driver refuses the subscription and the log shows the reason. For Modbus, PLC4X reads the registers itself every second and ignores `unit-id` and `byte-order`. Set `Polling.Time` if a tag uses one of them. The driver does not notice a connection that is silent but still open in this mode.
 
 A configured connection alone does not select tags. Add a client, logger, server topic or `SubscribeOnStartup: ["node/holding-register:1:INT"]`.
 

@@ -6,6 +6,7 @@ import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.service.Component
 import at.rocworks.gateway.core.service.ComponentLogger
 import at.rocworks.gateway.core.service.ServiceHandler
+import at.rocworks.gateway.core.service.SubscribeRetry
 
 import io.vertx.core.*
 import io.vertx.core.eventbus.MessageConsumer
@@ -38,7 +39,12 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
 
     private var messageHandlers: List<MessageConsumer<*>> = ArrayList()
 
-    protected val registry = Registry()
+    private val registry = Registry()
+    private var attempts = 0
+    @Volatile protected var stopped = false
+        private set
+
+    internal var subscribeRetry = SubscribeRetry()
 
     protected abstract fun connect(): Future<Boolean>
     protected abstract fun disconnect(): Future<Boolean>
@@ -68,20 +74,21 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     override fun start(startPromise: Promise<Void>) {
         logger.fine { "Driver start [$id]" }
         super.start()
+        stopped = false
         vertx.executeBlocking(Callable {
             try {
-                connect().onSuccess {
-                    logger.fine { "Connect complete" }
-                    connectHandlers()
-                    registerService()
-                    subscribeOnStartup.forEach {
-                        val topic = Topic.parseTopic("${getUri()}/$it")
-                        logger.fine{ "Subscribe to topic [$topic]" }
-                        if (topic.isValid()) subscribeTopic(id, topic)
+                connect().onComplete { result ->
+                    context.runOnContext {
+                        if (result.succeeded()) {
+                            logger.fine { "Connect complete" }
+                            connectHandlers()
+                            registerService()
+                            subscribeOnStartup()
+                            startPromise.complete()
+                        } else {
+                            startPromise.fail(result.cause().message)
+                        }
                     }
-                    startPromise.complete()
-                }.onFailure { result: Throwable ->
-                    startPromise.fail(result.message)
                 }
             } catch (e: Exception) {
                 startPromise.fail(e)
@@ -92,6 +99,8 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     override fun stop(stopPromise: Promise<Void>) {
         logger.info("Driver stop [$id]")
         super.stop()
+        stopped = true
+        // Not ordered, a driver can still be busy with subscriptions
         vertx.executeBlocking(Callable {
             try {
                 disconnectHandlers()
@@ -101,7 +110,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
             } catch (e: Exception) {
                 stopPromise.fail(e)
             }
-        })
+        }, false)
     }
 
     private fun registerService() {
@@ -142,9 +151,10 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         val request = message.body()
         val clientId = request.getString("ClientId")
         val tagTopic = Topic.decodeFromJson(request.getJsonObject("Topic"))
-        subscribeTopic(clientId, tagTopic).onComplete { result: AsyncResult<Boolean> ->
-            if (result.cause() != null) result.cause().printStackTrace()
-            message.reply(JsonObject().put("Ok", result.succeeded() && result.result()))
+        subscribeTopic(clientId, tagTopic).onComplete { result ->
+            val reply = JsonObject().put("Ok", result.succeeded())
+            if (result.failed()) reply.put("Error", result.cause().message)
+            message.reply(reply)
         }
     }
 
@@ -189,65 +199,131 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         }
     }
 
-    private fun subscribeTopic(clientId: String, topic: Topic): Future<Boolean> {
-        val ret = Promise.promise<Boolean>()
-        try {
-            val (count, added) = registry.addClient(clientId, topic)
-            logger.finest { "Subscribe [${count}] [${topic}]" }
-            if (!added) {
-                logger.warning("Client [${clientId}] already subscribed to [${topic}]")
-                ret.complete(true)
-            } else if (count == 1) {
-                subscribeTopics(listOf(topic)).onComplete {
-                    if (it.succeeded()) {
-                        ret.complete(it.result())
-                    } else {
-                        ret.fail(it.cause())
-                    }
-                }
-            } else {
-                ret.complete(true)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            ret.fail(e)
-        }
-        return ret.future()
+    // ---- Subscriptions, everything here runs on the context of the driver ----
+
+    private fun subscribeOnStartup() {
+        val subscriptions = subscribeOnStartup
+            .map { Topic.parseTopic("${getUri()}/$it") }
+            .filter { it.isValid() }
+            .map { registry.getOrAdd(it) }
+            .onEach { it.clients.add(getUri()) } // can't be the same as the ID of another component
+            .distinct()
+        requestSubscriptions(subscriptions.filter { it.state == Registry.State.Idle }, subscribeRetry.first)
     }
 
-    fun resubscribe() {
-        val topics = registry.getTopics()
-        if (topics.isNotEmpty()) {
-            logger.info("Resubscribe [${topics.size}] topics")
-            topics.forEach(registry::delTopic)
-            subscribeTopics(topics.map { it.topicName }.toSet().map { Topic.parseTopic(it) })
+    /** Fails if the topic can't be subscribed, then the client is not registered. */
+    private fun subscribeTopic(clientId: String, topic: Topic): Future<Void> {
+        val subscription = registry.getOrAdd(topic)
+        logger.finest { "Subscribe [${clientId}] [${topic}] [${subscription.state}]" }
+        if (subscription.state == Registry.State.Active) {
+            if (!subscription.clients.add(clientId)) logger.fine { "Client [${clientId}] already subscribed to [${topic}]" }
+            return Future.succeededFuture()
+        }
+        val answer = subscription.waiting.getOrPut(clientId) { Promise.promise() }.future()
+        if (subscription.state == Registry.State.Idle) requestSubscriptions(listOf(subscription), subscribeRetry.first)
+        return answer
+    }
+
+    /** To be called by the driver on its context when there is a new connection, everything on the old one is gone. */
+    protected fun resubscribe() {
+        if (stopped) return
+        val (unused, subscriptions) = registry.getAll().partition { it.isUnused() }
+        unused.forEach(registry::remove)
+        if (subscriptions.isNotEmpty()) {
+            logger.info("Resubscribe [${subscriptions.size}] topics")
+            requestSubscriptions(subscriptions, subscribeRetry.first)
+        }
+    }
+
+    private fun requestSubscriptions(subscriptions: List<Registry.Subscription>, retryDelay: Long) {
+        if (subscriptions.isEmpty()) return
+        val attempt = ++attempts
+        subscriptions.forEach {
+            it.state = Registry.State.Pending
+            it.attempt = attempt
+            it.items = emptyList()
+        }
+        val results = try {
+            subscribeTopics(subscriptions.map { it.topic })
+        } catch (e: Exception) {
+            subscriptions.associate { it.topic to Future.failedFuture(e) }
+        }
+        val futures = subscriptions.map { subscription ->
+            val future = results[subscription.topic] ?: Future.failedFuture("no result")
+            future.onComplete { context.runOnContext { subscriptionCompleted(subscription, attempt, future) } }
+        }
+        Future.join(futures).onComplete {
+            context.runOnContext { subscriptionsCompleted(subscriptions.filter { it.attempt == attempt }, attempt, retryDelay) }
+        }
+    }
+
+    private fun subscriptionCompleted(subscription: Registry.Subscription, attempt: Int, result: Future<List<MonitoredItem>>) {
+        if (subscription.attempt != attempt) return
+        val waiting = subscription.waiting.toMap()
+        subscription.waiting.clear()
+        if (result.succeeded()) {
+            subscription.state = Registry.State.Active
+            subscription.items = result.result()
+            subscription.clients.addAll(waiting.keys)
+            waiting.values.forEach { it.complete() }
+        } else {
+            subscription.state = Registry.State.Idle
+            subscription.error = result.cause().message ?: result.cause().toString()
+            subscription.clients.removeAll(waiting.keys)
+            waiting.values.forEach { it.fail(subscription.error) }
+        }
+        if (subscription.isUnused()) { // failed, or the clients are gone in the meantime
+            registry.remove(subscription)
+            if (subscription.items.isNotEmpty()) unsubscribeTopics(listOf(subscription.topic), subscription.items)
+        }
+    }
+
+    private fun subscriptionsCompleted(subscriptions: List<Registry.Subscription>, attempt: Int, retryDelay: Long) {
+        if (stopped) return
+        val (failed, others) = subscriptions.filter(registry::contains).partition { it.state == Registry.State.Idle }
+        val recovered = others.filter { it.failed }
+        recovered.forEach { it.failed = false }
+        SubscribeRetry.logRecovered(logger, recovered.map { it.topic })
+
+        SubscribeRetry.logFailed(logger, failed.filter { !it.failed }.map { Pair(it.topic, it.error) })
+        failed.forEach { it.failed = true }
+        if (failed.isNotEmpty()) vertx.setTimer(retryDelay) {
+            // The others were removed, or subscribed again by a new client or connection
+            val retries = failed.filter { !stopped && it.attempt == attempt && registry.contains(it) }
+            requestSubscriptions(retries, subscribeRetry.next(retryDelay))
         }
     }
 
     private fun unsubscribeTopics(clientId: String, topics: List<Topic>): Future<Boolean> {
-        val ret = Promise.promise<Boolean>()
-        val items = ArrayList<MonitoredItem>()
+        val unused = ArrayList<Registry.Subscription>()
         topics.forEach { topic ->
-            val (count, removed) = registry.delClient(clientId, topic)
-            logger.fine { "Unsubscribe [${count}] [${topic}]" }
-            if (!removed) {
-                logger.warning("Client [${clientId}] was not subscribed to [${topic}]")
-            } else if (count == 0) {
+            val subscription = registry.get(topic)
+            val waiting = subscription?.waiting?.remove(clientId)
+            val removed = subscription?.clients?.remove(clientId) == true || waiting != null
+            waiting?.fail("Unsubscribed")
+            if (subscription == null || !removed) {
+                logger.fine { "Client [${clientId}] was not subscribed to [${topic}]" }
+            } else if (subscription.isUnused()) {
                 logger.info("Client [${clientId}] was last client of [${topic}]")
-                items.addAll(registry.delTopic(topic))
+                // The result of a pending attempt cleans up
+                if (subscription.state != Registry.State.Pending) {
+                    registry.remove(subscription)
+                    if (subscription.items.isNotEmpty()) unused.add(subscription)
+                }
             }
         }
-        if (items.size > 0) {
-            unsubscribeTopics(topics, items).onComplete(ret)
-        } else {
-            ret.complete(true)
-        }
-        return ret.future()
+        return if (unused.isEmpty()) Future.succeededFuture(true)
+        else unsubscribeTopics(unused.map { it.topic }, unused.flatMap { it.items })
     }
 
-    // MQTT
-    protected abstract fun subscribeTopics(topics: List<Topic>): Future<Boolean>
+    /**
+     * Returns a result for each topic. It fails with the reason if nothing of the topic could be subscribed.
+     * Called on the context of the driver, which logs the failures and tries again as long as there are clients.
+     */
+    protected abstract fun subscribeTopics(topics: List<Topic>): Map<Topic, Future<List<MonitoredItem>>>
     protected abstract fun unsubscribeTopics(topics: List<Topic>, items: List<MonitoredItem>): Future<Boolean>
+
+    // MQTT
     protected abstract fun publishTopic(topic: Topic, value: Buffer): Future<Boolean>
     protected abstract fun publishTopic(topic: Topic, value: TopicValue): Future<Boolean>
 

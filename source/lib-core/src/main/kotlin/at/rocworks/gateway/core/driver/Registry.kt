@@ -1,46 +1,42 @@
 package at.rocworks.gateway.core.driver
 
 import at.rocworks.gateway.core.data.Topic
-import java.util.ArrayList
-import java.util.HashMap
+import io.vertx.core.Promise
 
+/** The subscribed topics of a driver with their clients. Not thread safe, use it only on the context of the driver. */
 class Registry {
-    private val topics = HashSet<Topic>()
-    private val topicClients = HashMap<String, HashSet<String>>()
-    private val topicMonitoredItems = HashMap<String, ArrayList<MonitoredItem>>()
-
-    fun addClient(clientId: String, topic: Topic) : Pair<Int, Boolean> {
-        val clients = topicClients.getOrDefault(topic.topicName, HashSet())
-        if (clients.size == 0) topicClients[topic.topicName] = clients
-        val added = clients.add(clientId)
-        return Pair(clients.size, added)
+    enum class State {
+        Idle, // not subscribed, because the last attempt failed
+        Pending,
+        Active
     }
 
-    fun delClient(clientId: String, topic: Topic) : Pair<Int, Boolean> {
-        val clients = topicClients.getOrDefault(topic.topicName, HashSet())
-        val removed = clients.remove(clientId)
-        if (clients.size==0) topicClients.remove(topic.topicName)
-        return Pair(clients.size, removed)
+    class Subscription(val topic: Topic) {
+        var state = State.Idle
+        var attempt = 0 // results and retries of older attempts are ignored
+        var failed = false // was logged
+        var error = ""
+
+        /** Clients that keep the topic, also while it doesn't work after a reconnect. */
+        val clients = HashSet<String>()
+
+        /** Clients that wait for the result of the pending attempt. */
+        val waiting = LinkedHashMap<String, Promise<Void>>()
+
+        var items: List<MonitoredItem> = emptyList()
+
+        fun isUnused() = clients.isEmpty() && waiting.isEmpty()
     }
 
-    fun addMonitoredItem(item: MonitoredItem, topic: Topic) {
-        topics.add(topic)
-        val items = topicMonitoredItems.getOrDefault(topic.topicName, ArrayList<MonitoredItem>())
-        if (items.size == 0) topicMonitoredItems[topic.topicName] = items
-        items.add(item)
-    }
+    private val subscriptions = LinkedHashMap<String, Subscription>() // by topic name
 
-    fun delMonitoredItems(topic: Topic) {
-        topicMonitoredItems.remove(topic.topicName)
-    }
+    fun getOrAdd(topic: Topic): Subscription = subscriptions.getOrPut(topic.topicName) { Subscription(topic) }
 
-    fun getTopics(): List<Topic> {
-        return topics.toList()
-    }
+    fun get(topic: Topic): Subscription? = subscriptions[topic.topicName]
 
-    fun delTopic(topic: Topic) : List<MonitoredItem> {
-        topics.remove(topic)
-        val result = topicMonitoredItems.remove(topic.topicName)
-        return result ?: ArrayList<MonitoredItem>()
-    }
+    fun getAll(): List<Subscription> = subscriptions.values.toList()
+
+    fun contains(subscription: Subscription) = subscriptions[subscription.topic.topicName] === subscription
+
+    fun remove(subscription: Subscription) = subscriptions.remove(subscription.topic.topicName, subscription)
 }

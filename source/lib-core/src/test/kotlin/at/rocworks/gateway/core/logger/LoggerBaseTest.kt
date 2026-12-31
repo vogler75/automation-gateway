@@ -5,6 +5,7 @@ import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.service.ServiceHandler
+import at.rocworks.gateway.core.service.SubscribeRetry
 import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
@@ -29,6 +30,7 @@ class LoggerBaseTest {
     private val vertx = Vertx.vertx().also { it.eventBus().registerDefaultCodec(DataPoint::class.java, CodecDataPoint()) }
     private val topic = Topic.parseTopic("opc/demo/node/i=1")
     @Volatile private var subscriptions = 0
+    @Volatile private var refused = false
 
     /** Stands for a database */
     private class Target {
@@ -67,7 +69,7 @@ class LoggerBaseTest {
 
     @BeforeEach
     fun driver() {
-        vertx.eventBus().consumer<JsonObject>("Opc/demo/Subscribe") { subscriptions++; it.reply(JsonObject().put("Ok", true)) }
+        vertx.eventBus().consumer<JsonObject>("Opc/demo/Subscribe") { subscriptions++; it.reply(JsonObject().put("Ok", !refused)) }
         vertx.eventBus().consumer<JsonObject>("Opc/demo/Unsubscribe") { it.reply(JsonObject().put("Ok", true)) }
         ServiceHandler(vertx, Logger.getAnonymousLogger()).registerService("Opc", "demo", "Opc/demo").get()
     }
@@ -197,5 +199,21 @@ class LoggerBaseTest {
         waitForStoredValues(10)
         vertx.undeploy(id).get()
         assertEquals((1..10).toList(), storedValues())
+    }
+
+    @Test
+    fun subscribesAgainUntilTheDriverAcceptsTheTopic() {
+        refused = true
+        val target = Target()
+        val logger = logger(target).also { it.subscribeRetry = SubscribeRetry(20, 40) }
+        start(logger)
+        waitFor("retries") { subscriptions >= 4 }
+        refused = false
+        val count = subscriptions
+        waitFor("subscription") { subscriptions > count }
+        Thread.sleep(150)
+        publish(1..10)
+        waitFor("values") { target.values.size >= 10 }
+        assertEquals((1..10).toList(), target.values)
     }
 }

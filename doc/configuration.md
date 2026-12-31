@@ -55,6 +55,17 @@ Subscribe to `mqtt/plant/path/sensors/temperature` on port 1884 to request `sens
 - `LogLevel` selects component logging, normally `INFO`. Use `FINE` temporarily with a compatible handler level.
 - `SubscribeOnStartup` on a driver takes relative strings such as `["path/sensors/temperature"]` for MQTT or `["node/i=2258"]` for OPC UA. The driver supplies the protocol and ID.
 
+### Subscriptions that fail
+
+A subscription can fail, for example because a node does not exist yet or a broker refuses the filter. Each topic has its own result.
+
+- **Loggers, the OPC UA and BACnet servers and `SubscribeOnStartup`:** The topic is tried again after 5 seconds, then after longer times up to 60 seconds, until it works.
+- **MQTT and GraphQL clients:** They get the error and can subscribe again. MQTT clients see the failure code in the acknowledgement. A GraphQL subscription ends with an error if none of its nodes works.
+- **After a reconnect:** The driver subscribes all topics again that still have clients. It repeats the ones that fail in the same way.
+- **OPC UA paths with wildcards:** The subscription works if at least one node works. The log names the nodes that failed, they are not tried again until the next connection. Nodes that are added later are not found either.
+
+The log shows a topic once when it fails and once when it works again. If more than 10 topics fail together, the message contains the first 10 and the number of the others. `LogLevel: FINE` shows all of them.
+
 ## Validate configuration in an editor
 
 Associate the repository's `doc/yaml-json-schema.json` with YAML files. For the VS Code YAML extension, open the repository root and add this setting.

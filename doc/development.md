@@ -31,7 +31,7 @@ The shared factory in `Component` and each application's `App.kt` determine what
 | `test` | Runnable demonstrations under `src/main` and native integration tests under `src/test` |
 | `buildSrc`, `gradle/libs.versions.toml` | Shared build conventions and dependency versions |
 
-A consumer requests a subscription through the event bus. `DriverBase` and `Registry` track clients and monitored items. The driver publishes a `DataPoint` containing a `Topic` and `TopicValue`. Servers translate the update into client protocol messages. `LoggerBase` queues selected points for a destination writer. Shared subscriptions reduce duplicate upstream work. Use identical topic strings when sharing a subscription.
+A consumer requests a subscription through the event bus. `DriverBase` and `Registry` track clients and monitored items. They use only the Vert.x context of the driver, so a driver has to call `resubscribe` there after a new connection. `subscribeTopics` returns a result for each topic. Components with configured topics use `TopicSubscriber`, which tries failed topics again. The driver publishes a `DataPoint` containing a `Topic` and `TopicValue`. Servers translate the update into client protocol messages. `LoggerBase` queues selected points for a destination writer. Shared subscriptions reduce duplicate upstream work. Use identical topic strings when sharing a subscription.
 
 ## Compile, test and package
 

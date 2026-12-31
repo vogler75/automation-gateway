@@ -82,7 +82,7 @@ class MqttLoggerTest {
                 maxPending = maxOf(maxPending, pending.incrementAndGet())
                 when (message.qosLevel()) {
                     MqttQoS.AT_LEAST_ONCE -> { messages.add(payload); answer(endpoint) { it.publishAcknowledge(id) } }
-                    MqttQoS.EXACTLY_ONCE -> { session.putIfAbsent(id, payload); answer(endpoint) { it.publishReceived(id) } }
+                    MqttQoS.EXACTLY_ONCE -> { session.putIfAbsent(id, payload); answer(endpoint, done = false) { it.publishReceived(id) } }
                     else -> messages.add(payload)
                 }
                 if (messages.size + session.size >= failAt) {
@@ -99,11 +99,11 @@ class MqttLoggerTest {
             endpoint.accept(false)
         }
 
-        private fun answer(endpoint: MqttEndpoint, send: (MqttEndpoint) -> Unit) {
+        private fun answer(endpoint: MqttEndpoint, done: Boolean = true, send: (MqttEndpoint) -> Unit) {
             fun now() {
                 if (!acknowledges || endpoint !in endpoints) return
                 if (endpoint.isConnected) {
-                    pending.decrementAndGet()
+                    if (done) pending.decrementAndGet()
                     send(endpoint)
                 }
             }

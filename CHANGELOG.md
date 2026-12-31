@@ -82,3 +82,17 @@ With `Ssl: true` the MQTT driver never connected. The MQTT logger could not conn
 - **Failed TLS connections:** The log now also shows the reason, for example an unknown certificate or a wrong host name.
 
 See [TLS connections to a broker](doc/mqtt.md#tls-connections-to-a-broker) for details and for using your own trust store.
+
+### Failed subscriptions are tried again
+
+A topic that could not be subscribed at the first attempt or after a reconnect never delivered values. Clients that subscribed to it later were told that it worked. See [issue 18](https://github.com/vogler75/automation-gateway/issues/18).
+
+- **Automatic retries:** Loggers, the OPC UA and BACnet servers, `SubscribeOnStartup` and the drivers after a reconnect try again after 5 seconds, later every 60 seconds.
+- **MQTT and GraphQL clients:** They now always get the real result. A GraphQL subscription ends with an error if none of its nodes works. Before, it stayed open without values.
+- **MQTT driver:** It now waits for the answer of the broker, so a refused filter is an error. A topic that is requested while the broker is not connected is accepted and subscribed after the reconnect.
+- **One result for each topic:** An invalid OPC UA node ID no longer fails other topics.
+- **OPC UA paths:** An unsubscribed path no longer comes back after a reconnect. A path without nodes is browsed again at the next attempt.
+- **Unsubscribing several topics at once:** With the MQTT driver other clients of these topics no longer lose their values.
+- **Log:** A topic is logged once when it fails and once when it works again.
+
+See [Subscriptions that fail](doc/configuration.md#subscriptions-that-fail) for details.

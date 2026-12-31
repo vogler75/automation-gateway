@@ -5,17 +5,15 @@ import at.rocworks.gateway.core.data.EventBus
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.service.Component
 import at.rocworks.gateway.core.service.ComponentLogger
-import at.rocworks.gateway.core.service.ServiceHandler
+import at.rocworks.gateway.core.service.SubscribeRetry
+import at.rocworks.gateway.core.service.TopicSubscriber
 
 import com.serotonin.bacnet4j.LocalDevice
 import com.serotonin.bacnet4j.npdu.ip.IpNetworkBuilder
 import com.serotonin.bacnet4j.transport.DefaultTransport
 
 import io.vertx.core.Promise
-import io.vertx.core.eventbus.Message
-import io.vertx.core.eventbus.MessageConsumer
 import io.vertx.core.json.JsonObject
-import io.vertx.servicediscovery.Status
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,7 +26,6 @@ class BacNetServer(config: JsonObject) : Component(config) {
     private val eventBus = EventBus(logger)
 
     private val topics: List<Pair<Topic, Int?>>  // Topic + optional explicit ObjectId
-    private val services: List<Pair<Topic.SystemType, String>>
 
     private val deviceId: Int = config.getInteger("DeviceId", 1234)
     private val port: Int = config.getInteger("Port", 47808)
@@ -40,7 +37,8 @@ class BacNetServer(config: JsonObject) : Component(config) {
     private var localDevice: LocalDevice? = null
     private var gatewayObjects: BacNetGatewayObjects? = null
 
-    private val messageConsumers = mutableListOf<MessageConsumer<DataPoint>>()
+    @Volatile private var topicSubscriber: TopicSubscriber? = null
+    internal var subscribeRetry = SubscribeRetry()
 
     private val writeValueQueueSize = 100
     private var writeValueQueueFull = false
@@ -88,8 +86,6 @@ class BacNetServer(config: JsonObject) : Component(config) {
             ?.toList()
             ?: listOf()
 
-        services = topics.map { Pair(it.first.systemType, it.first.systemName) }.distinct()
-
         logger.level = Level.parse(config.getString("LogLevel", "INFO"))
         logger.info("BACnet device [$deviceId] on port [$port]")
     }
@@ -133,7 +129,8 @@ class BacNetServer(config: JsonObject) : Component(config) {
 
                 writeValueThread = writerThread()
 
-                subscribeTopics()
+                logger.info("Subscribing to [${topics.size}] topics")
+                topicSubscriber = TopicSubscriber(vertx, logger, id, topics.map { it.first }, subscribeRetry, ::valueConsumerDataPoint).also { it.start() }
 
                 device.sendLocalBroadcast(device.getIAm())
                 logger.info("BACnet server started on port [$port] with device ID [$deviceId], sent I-Am broadcast")
@@ -155,7 +152,7 @@ class BacNetServer(config: JsonObject) : Component(config) {
 
     override fun stop(stopPromise: Promise<Void>) {
         super.stop()
-        unsubscribeTopics()
+        topicSubscriber?.stop()
         writeValueStop.set(true)
         try {
             localDevice?.terminate()
@@ -163,43 +160,6 @@ class BacNetServer(config: JsonObject) : Component(config) {
             logger.warning("Error terminating BACnet device: ${e.message}")
         }
         stopPromise.complete()
-    }
-
-    private fun subscribeTopics() {
-        logger.info("Subscribing to [${topics.size}] topics on [${services.size}] services: ${services.map { "${it.first.name}/${it.second}" }}")
-        val handler = ServiceHandler(vertx, logger)
-        fun onComplete(ok: Boolean, consumer: MessageConsumer<DataPoint>) {
-            logger.fine("Subscription complete: ok=$ok")
-            if (ok) messageConsumers.add(consumer)
-        }
-        fun onMessage(@Suppress("UNUSED_PARAMETER") topic: Topic, message: Message<DataPoint>) {
-            valueConsumerDataPoint(message.body())
-        }
-        val subscribedServices = mutableSetOf<String>()
-        services.forEach { it ->
-            handler.observeService(it.first.name, it.second) { service ->
-                logger.info("Service [${service.name}] type=[${service.type}] changed status [${service.status}]")
-                if (service.status == Status.UP) {
-                    val serviceTopics = topics
-                        .filter { it.first.systemType.name == service.type && it.first.systemName == service.name }
-                        .map { it.first }
-                    // Unsubscribe first only on reconnect to avoid duplicate subscriptions
-                    if (subscribedServices.contains(service.name)) {
-                        eventBus.requestUnsubscribeTopics(vertx, this.id, serviceTopics) { _, _ -> }
-                    }
-                    subscribedServices.add(service.name)
-                    serviceTopics.forEach { topic ->
-                        logger.fine("Subscribing to topic [$topic]")
-                        eventBus.requestSubscribeTopic(vertx, this.id, topic, ::onComplete, ::onMessage)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun unsubscribeTopics() {
-        messageConsumers.forEach { it.unregister() }
-        eventBus.requestUnsubscribeTopics(vertx, this.id, topics.map { it.first }) { _, _ -> }
     }
 
     private fun valueConsumerDataPoint(data: DataPoint) {

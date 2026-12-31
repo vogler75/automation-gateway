@@ -6,13 +6,11 @@ import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.service.Component
 import at.rocworks.gateway.core.service.ComponentLogger
 import at.rocworks.gateway.core.opcua.server.OpcUaServerInstance
-import at.rocworks.gateway.core.service.ServiceHandler
+import at.rocworks.gateway.core.service.SubscribeRetry
+import at.rocworks.gateway.core.service.TopicSubscriber
 
 import io.vertx.core.Promise
-import io.vertx.core.eventbus.Message
-import io.vertx.core.eventbus.MessageConsumer
 import io.vertx.core.json.JsonObject
-import io.vertx.servicediscovery.Status
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,7 +23,6 @@ class OpcUaServer(config: JsonObject): Component(config) {
     private val eventBus = EventBus(logger)
 
     private val topics : List<Topic>
-    private val services : List<Pair<Topic.SystemType, String>>
 
     val bindPort: Int = config.getInteger("Port", 4840)
     val bindPath: String = config.getString("Path", "server")
@@ -43,7 +40,8 @@ class OpcUaServer(config: JsonObject): Component(config) {
 
     private var serverInstance : OpcUaServerInstance? = null
 
-    private val messageConsumers = mutableListOf<MessageConsumer<DataPoint>>()
+    @Volatile private var topicSubscriber: TopicSubscriber? = null
+    internal var subscribeRetry = SubscribeRetry()
 
     private val writeValueQueueSize = 100
     private var writeValueQueueFull = false
@@ -90,8 +88,6 @@ class OpcUaServer(config: JsonObject): Component(config) {
         bindAddresses = config.getJsonArray("BindAddresses")?.filterIsInstance<String>()
             ?: listOf("0.0.0.0")
 
-        services = topics.map { Pair(it.systemType, it.systemName) }.distinct()
-
         logger.level = Level.parse(config.getString("LogLevel", "INFO"))
         logger.info("BindAddresses: ${bindAddresses.joinToString(", ")}")
     }
@@ -122,7 +118,7 @@ class OpcUaServer(config: JsonObject): Component(config) {
             // start the server instance
             serverInstance = OpcUaServerInstance(this).also {
                 it.startup()
-                subscribeTopics()
+                topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, ::valueConsumerDataPoint).also { it.start() }
                 startPromise.complete()
             }
         }
@@ -130,35 +126,10 @@ class OpcUaServer(config: JsonObject): Component(config) {
 
     override fun stop(stopPromise: Promise<Void>) {
         super.stop()
-        unsubscribeTopics()
+        topicSubscriber?.stop()
         writeValueStop.set(true)
         serverInstance?.shutdown()
         stopPromise.complete()
-    }
-
-    private fun subscribeTopics() { // TODO: same in LoggerBase.kt
-        val handler = ServiceHandler(vertx, logger)
-        fun onComplete(ok: Boolean, consumer: MessageConsumer<DataPoint>) {
-            if (ok) messageConsumers.add(consumer)
-        }
-        fun onMessage(@Suppress("UNUSED_PARAMETER") topic: Topic, message: Message<DataPoint>) {
-            valueConsumerDataPoint(message.body())
-        }
-        services.forEach { it ->
-            handler.observeService(it.first.name, it.second) { service ->
-                logger.info("Service [${service.name}] changed status [${service.status}]")
-                if (service.status == Status.UP) {
-                    topics
-                        .filter { it.systemType.name == service.type && it.systemName == service.name }
-                        .forEach { topic -> eventBus.requestSubscribeTopic(vertx, this.id, topic, ::onComplete,::onMessage) }
-                }
-            }
-        }
-    }
-
-    private fun unsubscribeTopics() {
-        messageConsumers.forEach { it.unregister() }
-        eventBus.requestUnsubscribeTopics(vertx, this.id, topics) { _, _ -> }
     }
 
     private fun valueConsumerDataPoint(data: DataPoint) {

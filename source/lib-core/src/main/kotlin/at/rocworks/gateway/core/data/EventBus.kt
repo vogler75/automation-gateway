@@ -1,9 +1,8 @@
 package at.rocworks.gateway.core.data
 
+import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
-import io.vertx.core.eventbus.Message
-import io.vertx.core.eventbus.MessageConsumer
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import java.util.logging.Logger
@@ -49,29 +48,21 @@ class EventBus(val logger: Logger) {
         }
     }
 
+    /** Fails with the reason if the driver refuses the topic, then the client is not registered there. */
     fun requestSubscribeTopic(
         vertx: Vertx,
         clientId: String,
-        topic: Topic,
-        onComplete: (Boolean, MessageConsumer<DataPoint>)->Unit,
-        onMessage: (Topic, Message<DataPoint>)->Unit
-    )
-    {
-        val consumer = vertx.eventBus().consumer<DataPoint>(topic.topicName) {
-            onMessage(topic, it)
-        }
+        topic: Topic
+    ): Future<Void> {
         val address = "${topic.systemType}/${topic.systemName}/Subscribe"
         val request = JsonObject()
             .put("ClientId", clientId)
             .put("Topic", topic.encodeToJson())
-        vertx.eventBus().request<JsonObject>(address, request).onComplete {
+        return vertx.eventBus().request<JsonObject>(address, request).onComplete {
             logger.fine { "Subscribe response [${it.succeeded()}] [${it.result()?.body()}]" }
-            if (it.succeeded() && it.result().body().getBoolean("Ok")) {
-                onComplete(true, consumer)
-            } else {
-                consumer.unregister()
-                onComplete(false, consumer)
-            }
+        }.compose {
+            if (it.body().getBoolean("Ok")) Future.succeededFuture()
+            else Future.failedFuture(it.body().getString("Error", "Refused by the driver"))
         }
     }
 

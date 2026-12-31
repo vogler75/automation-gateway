@@ -58,7 +58,7 @@ Archives are under each module's `build/distributions`. Keep `bin` and `lib` tog
 
 ## Run a JVM distribution in Docker
 
-The repository's `docker/Dockerfile` installs OpenJDK 17. The current build targets Java 21. Use a Java 21 runtime for these artifacts. The following Bash example runs the installed distribution from the host without changing the repository Dockerfile. Run from `source/` after `:app:installDist`, with `ADMIN_PASSWORD` and `JWT_SECRET` exported.
+The repository's `docker/Dockerfile` uses Debian 13 with the Java 21 runtime. PLC4X 1.0 requires Java 21, so older runtimes do not work. After `assemble`, run `./build.sh` from `docker/` to build the images for both applications. The following Bash example runs the installed distribution from the host without building an image. Run from `source/` after `:app:installDist`, with `ADMIN_PASSWORD` and `JWT_SECRET` exported.
 
 ```bash
 docker run --rm --name automation-gateway \

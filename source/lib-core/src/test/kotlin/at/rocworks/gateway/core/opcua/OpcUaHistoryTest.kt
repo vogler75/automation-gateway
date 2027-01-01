@@ -393,6 +393,44 @@ class OpcUaHistoryTest {
     }
 
     @Test
+    fun `structures of a gap are read again if the connection is lost while their type is read`() {
+        val names = listOf("s1", "s2", "s3") // their conversions wait for each other
+        fun startServer(vararg values: Int, gate: CountDownLatch = CountDownLatch(0)) = startServer {
+            addStructure("Point", StructureField("X", LocalizedText.NULL_VALUE, NodeIds.Int32, -1, null, uint(0), false))
+            typeGate = gate
+            names.forEach { name ->
+                addTyped(name, NodeId(2, "Point"), access = HISTORY)
+                values.forEach { record(name, encode(structure("Point", "X" to it)), at(it)) }
+            }
+        }
+        server.close()
+        server = startServer(1)
+        startDriver()
+        val logger = startLogger(*names.map { "node/ns=2;s=$it" }.toTypedArray())
+        waitFor("first values") { logger.points.size == names.size }
+        loseConnection()
+        val gate = CountDownLatch(1)
+        server = startServer(2, 3, 4, 5, gate = gate)
+        waitFor("history") { history.requests.toSet() == names.toSet() && "Point" in server.definitionsRead }
+        Thread.sleep(200) // the values of the history wait for the type too
+
+        val closing = Thread { server.close() }.also { it.start() }
+        waitFor("connection loss") { !driver.connectionStatus.isConnected }
+        gate.countDown()
+        closing.join()
+        server = startServer(6, 7)
+        fun texts(name: String) = logger.values(name).map { it.toString() }
+        fun point(value: Int) = """{"X":$value}"""
+        waitFor("values") { names.all { name -> texts(name).size >= 7 } }
+        names.forEach { name ->
+            // Only the live value that was waiting can't be read again
+            val (undecoded, decoded) = texts(name).partition { "EncodingId" in it }
+            assertEquals(listOf(1, 2, 3, 4, 6, 7).map(::point), decoded.sorted())
+            assertEquals(1, undecoded.size)
+        }
+    }
+
+    @Test
     fun `filling waits for a logger whose queue is rather full`() {
         startDriver(parameters = JsonObject().put("PageSize", 1000))
         server.record("a", 0, at(0))

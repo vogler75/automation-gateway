@@ -128,7 +128,7 @@ This happens if the server doesn't describe the type, if the value is shorter or
 
 - **First value:** The driver reads a type when its first value arrives, not when it connects. Until then the values of this node wait and keep their order. Structures of other types that were not read yet can wait too. All other values are not delayed.
 - **Changed types:** After each new session, for example after a download to the PLC with a restart of its server, the types are read again. If a server changes a type without closing the session, the driver notices it only if the length of the values doesn't fit anymore. Otherwise the fields can have wrong values, so restart the gateway.
-- **Connection loss:** If the connection is lost while a type is read, and the server opens a new session, the waiting values are delivered with `EncodingId` and `Body`. The type can be another one in the new session.
+- **Connection loss:** If the connection is lost while a type is read, and the server opens a new session, the waiting values are delivered with `EncodingId` and `Body`. The type can be another one in the new session. Missed values for the [loggers](#fill-gaps-in-the-loggers) are read from the history again instead.
 
 ## Events and alarms
 

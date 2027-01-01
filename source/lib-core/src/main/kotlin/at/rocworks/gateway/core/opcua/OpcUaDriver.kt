@@ -681,7 +681,13 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         override val isStopped get() = stopped
         override fun getLoggers(topic: Topic) = this@OpcUaDriver.getLoggers(topic)
         override fun send(logger: String, values: List<DataPoint>) = eventBus.requestAddMissedValues(vertx, logger, values)
-        override fun convert(values: List<DataValue>) = fromDataValues(values)
+        override fun convert(values: List<DataValue>): CompletableFuture<List<TopicValue>> {
+            val session = structures.session
+            return fromDataValues(values).thenApply {
+                if (structures.session !== session) throw OpcUaStructures.ConnectionLostException(null) // can be read again in the new one
+                it
+            }
+        }
         override fun readServerTime(): CompletableFuture<DateTime> =
             client!!.readValuesAsync(0.0, TimestampsToReturn.Neither, listOf(NodeIds.Server_ServerStatus_CurrentTime))
                 .orTimeout(requestTimeout + 1000L, TimeUnit.MILLISECONDS)

@@ -16,6 +16,7 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.Variant
 import java.util.ArrayDeque
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 
 /**
@@ -239,6 +240,8 @@ class OpcUaGapFiller(
     @Volatile private var connectedAt = System.nanoTime()
     private var timer: Long? = null
     private var isFilling = false
+    private val interruptions = AtomicInteger() // what was waiting for unchanged nodes has to start again
+    private var hasUnchangedGaps = false
 
     private fun isAfterConnect() = System.nanoTime() - connectedAt < AFTER_CONNECT_NANOS
 
@@ -253,18 +256,26 @@ class OpcUaGapFiller(
      * The connection is lost. If the server keeps the subscription, it delivers the values of its queue later. But not all
      * servers tell if the queue was too small, so the history has to show that nothing is missing. Can be called on any thread.
      */
-    fun disconnected() = nodes.values.forEach { it.openGap() }
+    fun disconnected() {
+        interruptions.incrementAndGet()
+        nodes.values.forEach { it.openGap() }
+    }
 
     /** There is a session again, gaps that were interrupted can be continued. Can be called on any thread. */
     fun connected() {
         connectedAt = System.nanoTime()
-        context.runOnContext { schedule(startDelay) }
+        interruptions.incrementAndGet()
+        context.runOnContext {
+            schedule(startDelay)
+            if (hasUnchangedGaps) closeUnchangedGaps()
+        }
     }
 
     /** The subscription is a new one. To be called before the topics are subscribed again. */
     fun subscriptionLost() {
         nodes.keys.removeIf { connection.getLoggers(it).isEmpty() }
         disconnected()
+        hasUnchangedGaps = false // all nodes get a value again
     }
 
     /**
@@ -276,12 +287,22 @@ class OpcUaGapFiller(
         if (!isAfterConnect()) return
         context.runOnContext {
             disconnected() // can be open already, or closed by a value that came after the lost ones
-            context.owner().setTimer(lossDelay) {
-                Future.fromCompletionStage(connection.readServerTime(), context).onSuccess { time ->
-                    nodes.values.forEach { it.closeUnchangedGap(time.utcTime - lossDelay * TICKS_PER_MS) }
-                    schedule(0)
-                }.onFailure { logger.fine { "Can't read the time of the server: $it" } } // the next value or connection closes the gap
-            }
+            closeUnchangedGaps()
+        }
+    }
+
+    /** If the connection is lost in the meantime, the values of the next one can still belong to the gaps. */
+    private fun closeUnchangedGaps() {
+        hasUnchangedGaps = true
+        val current = interruptions.get()
+        context.owner().setTimer(lossDelay) {
+            if (interruptions.get() != current) return@setTimer
+            Future.fromCompletionStage(connection.readServerTime(), context).onSuccess { time ->
+                if (interruptions.get() != current) return@onSuccess
+                hasUnchangedGaps = false
+                nodes.values.forEach { it.closeUnchangedGap(time.utcTime - lossDelay * TICKS_PER_MS) }
+                schedule(0)
+            }.onFailure { logger.fine { "Can't read the time of the server: $it" } } // the next value or connection closes the gap
         }
     }
 

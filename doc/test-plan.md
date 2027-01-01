@@ -1,18 +1,76 @@
-# Automation Gateway build and integration test plan
+# Tests and test plan
 
-Use this plan when changing component registration, PLC4X, outbound loggers or native builds. Run Gradle from `source/` with JDK 21. On Windows substitute `.\gradlew.bat` for `./gradlew`.
+This page describes what the automated tests cover, how to run them, how to write new ones, and what has to be checked by hand before a release.
 
-## JVM build and startup
+| Kind of test | Command in `source/` | What it uses | Duration |
+| --- | --- | --- | --- |
+| [Regular tests](#regular-tests), 497 in version 1.39 | `./gradlew test` or `build` | Simulated devices, servers and brokers in the test process | About 7 minutes for the full build |
+| [Native tests](#native-integration-suite), 9 | `./gradlew :test:nativeTest` | The finished native executables with local services | About 1 minute, plus the native builds |
+| [Checks by hand](#checks-with-real-servers) | See below | Real databases, brokers and devices | Depends on the destination |
+
+No automated test needs a PLC, Docker, an external service or a password. Gradle only downloads its libraries. Run Gradle from `source/` with JDK 21. On Windows substitute `.\gradlew.bat` for `./gradlew`.
+
+There is no build server yet. Run the regular tests before every push.
+
+## Regular tests
 
 ```sh
-./gradlew test build :app-plc4x:installDist
+./gradlew build                                      # all modules with their tests
+./gradlew :lib-core:test                             # one module
+./gradlew :lib-core:test --tests "*OpcUaEventTest"   # one class
+./gradlew :lib-core:test --tests "*MqttLoggerTest" --rerun   # again, even without changes
 ```
 
-Check for a successful build and both application distributions under the respective `build/distributions` directories. Follow the [quickstart](getting-started.md) to check HTTP health, login and an authenticated GraphQL query. The regular Gradle test task excludes the JUnit tag `native`.
+The report is in `source/<module>/build/reports/tests/test/index.html`. Gradle skips tests whose code has not changed, `--rerun` runs them anyway. The task excludes the JUnit tag `native`.
+
+### What they cover
+
+| Area | Test classes | Main questions |
+| --- | --- | --- |
+| OPC UA driver | `OpcUaDriverTest`, `OpcUaDriverWriteTest`, `OpcUaValueConverterTest` | Do wildcards deliver the right nodes? Do subscriptions come back after a connection loss? Is every value written with the type of its node, or refused with the reason? |
+| OPC UA arrays, structures, events | `OpcUaArrayTest`, `OpcUaStructureTest`, `OpcUaEventTest` | Do they reach MQTT, GraphQL and the loggers as JSON, completely and in order? Can alarms be acknowledged? |
+| OPC UA history | `OpcUaHistoryTest`, `OpcUaGapFillerTest` | Is a time range read completely? Do loggers get the values of a connection loss once, and other clients not at all? |
+| PLC4X driver | `Plc4xDriverTest`, `Plc4xRequestTest` | Do S7 and Modbus values arrive and follow changes? Does one unreadable address or dead device leave the others alone? |
+| MQTT driver and server | `MqttDriverTest`, `MqttTlsTest`, `MqttServerQosTest`, `MqttServerSubscribeTest` | Are messages acknowledged and delivered with the requested QoS? Does TLS check the certificate? |
+| GraphQL and monitoring | `GraphQLFailureTest`, `GraphQLSubscriptionTest`, `MonitoringTest`, `ConnectionStatusTest` | Does every query get an answer, also when the device is gone? Do `/ready` and `/metrics` follow the connections? Do error texts hide passwords? |
+| Subscriptions and last values | `DriverBaseTest`, `TopicSubscriberTest`, `LastValueTest`, `OpcUaLastValueTest`, `TopicTest` | Are failed topics tried again? Does a new client get the current value once, and never an old one after a newer one? |
+| Logger queues | `LoggerQueueDiskTest`, `LoggerQueueCodecTest`, `LoggerBaseTest`, `LoggerPublisherTest`, `UniqueEventTimesTest` | Do values survive a restart? What happens when the queue is full or damaged? Are files of version 1.38.1 converted? |
+| Loggers | `JdbcLoggerTest`, `InfluxDBLoggerTest`, `IoTDBLoggerTest`, `Neo4jLoggerTest`, `OpenSearchLoggerTest`, `MqttLoggerTest`, `KafkaLoggerTest` | Are values kept while the destination is down? Does one rejected value leave the others alone? |
+| BACnet server | `BacNetServerTest`, `BacNetGatewayObjectsTest` | Are refused topics tried again? How are arrays, structures and events shown? |
+| Start and stop | `GatewayShutdownTest`, `ComponentLoggerTest` | Does SIGTERM stop a real gateway process in order and in time, without losing queued values? |
+
+Imply has no test of its own in this suite, only in the native one. Neo4j and IoTDB are tested without a server, so their [check by hand](#checks-with-real-servers) matters more.
+
+### Simulated devices and servers
+
+Use these in new tests instead of a mock where possible. They speak the real protocol, and the tests can make them fail.
+
+| Helper | What it simulates |
+| --- | --- |
+| `TestOpcUaServer` (lib-core) | An OPC UA server based on Milo with own variables, limits and failures |
+| `TestHistory` (lib-core) | The history of that server in memory, with continuation points |
+| `FakeModbus`, `FakeS7` (lib-plc4x) | Devices that can be switched off, on again and muted, with single units or data blocks missing |
+| `LoggerTestEndpoints`, `KafkaTestBroker` (test) | Recording destinations for the native tests |
+
+`JdbcLoggerTest` uses the in-memory database HSQLDB. The InfluxDB and OpenSearch tests use small HTTP servers.
+
+### Writing a test
+
+- Put it under `src/test/kotlin` of the module. Name it after the behavior, for example `` `a dead unit doesn't spoil the values of the others` ``.
+- For a bug fix, check that the test fails without the fix. Otherwise it proves nothing.
+- Let servers choose their port with port 0 and ask for the result. A port that was free a moment ago can be taken.
+- Wait for a condition with a time limit, not for a fixed time. A busy computer can be many times slower.
+- Run a new test several times with `--rerun`, if it depends on time or connections also while the computer is busy. If it fails now and then, look for the reason before you change the test. It can be a real race in the gateway.
+- Use temporary directories, and close servers, clients and Vert.x at the end.
+- For a driver, test a connection loss and a restart. For a logger, test an unreachable destination, a rejected value and a full queue.
+
+Limit the memory with `-Xmx` when you start many gateway or test processes yourself. Without a limit, each Java process can take a quarter of the memory of the computer.
 
 ## Native integration suite
 
 Build both executables from the revision under test using the [native build instructions](development.md). The tests launch existing binaries in `native/`. Rebuild them after changes, since Gradle does not check their freshness.
+
+Use GraalVM 21. On Linux `app` was built with a compiler heap of 14 GB. `app-plc4x` ran out of memory with 14 GB and was built with 22 GB, for example with `NATIVE_IMAGE_OPTS="-J-Xmx22g" ./build-native.sh -plc4x`. A build with GraalVM 25 ran out of memory with 17 GB.
 
 If GraalVM CE 21.0.2 spends most of its time in garbage collection during the Windows PLC4X build, try the following settings from an x64 Visual Studio Native Tools prompt in `native/`. This example allows a 19 GiB compiler heap, so check available memory first. The `-J` options affect the compiler JVM only.
 
@@ -59,8 +117,45 @@ signed INT = 42                            +---> Imply events API (TLS)
 
 The test uses the real gateway drivers and logger clients. The receivers simulate the destination APIs. No physical PLC, external broker, cloud account or production credential is required.
 
+## Checks with real servers
+
+Simulated servers only behave as we expect them to. A real server can answer differently, so check at least the destinations that a change affects. Start it in a container that is bound to `127.0.0.1`, and use a test password. Then check these points:
+
+1. Values arrive completely: compare the number of rows or messages with the number of values sent.
+2. Stop the server while values arrive and start it again. Nothing that fits into the queue may be missing.
+3. End the gateway with `SIGTERM` and with `kill -9` while values are waiting in a disk queue. They must be written after the next start.
+4. Send a value that the destination refuses, for example a text that is too long. The others must arrive.
+5. Send arrays, structures and several events with the same time.
+
+### Results for version 1.39
+
+These checks were made by hand during the development. They were not all repeated after the last corrections. All 497 regular and 9 native tests passed with the final code, the native ones three times in a row on Linux.
+
+| Real server | What was checked |
+| --- | --- |
+| PostgreSQL 17.11 | Rejected rows, outages, disk queue after `kill -9` and `SIGTERM`, arrays, events, gap filling |
+| QuestDB | Rejected rows, outage under load, full disk, events |
+| MySQL 8.4, MariaDB 11.8, CrateDB, SQL Server 2022 | Writing and rejected rows |
+| InfluxDB 1.8.10 and 2.7.12 | Outages without lost values, arrays, gap filling (2.7) |
+| IoTDB | Connection state, arrays, events and gap filling. Values older than the TTL only with a simulated server |
+| Neo4j 5 | Value types, connection state |
+| OpenSearch 2 | Arrays, connection state. Requests that are too large only with a simulated server |
+| Kafka 3.9.1 | Connection state, values on their way at the end of the process |
+| Mosquitto 2 | 50,000 values with each of QoS 0, 1 and 2, TLS, `mosquitto` clients with the MQTT server |
+| Microsoft OPC PLC simulation | Structures, alarms and events, acknowledge |
+| Python `asyncua` server | History, gap filling after two connection losses |
+| Container with a Java 21 runtime | `docker stop` ends the gateway in order. The image itself was not built for this check |
+
+Not tested: a real PLC, OPC UA servers of PLC manufacturers, older servers with type dictionaries, a BACnet client, RisingWave, TimescaleDB, InfluxDB Cloud and 3, a real Imply service, a power failure, runs of many hours, and the native executables of this version on Windows.
+
+Seen once and not explained: a native test failed because the gateway closed an MQTT WebSocket connection while it was set up. It did not happen again in the later runs. If you see it, keep the log of the gateway.
+
 ## Additional release checks
 
+- Run `./gradlew build :app-plc4x:installDist` and check that both application distributions are under the respective `build/distributions` directories.
+- Follow the [quickstart](getting-started.md) to check HTTP health, login and an authenticated GraphQL query.
+- Start the gateway with a configuration of the previous version. It must behave as before, except for the changes in the [release notes](../CHANGELOG.md).
+- Test with a real PLC if the PLC4X or OPC UA driver has changed.
 - For MQTT input, configure [custom JSON](mqtt.md) with value path `reading` and timestamp path `time`. Subscribe both loggers to `mqtt/plant/path/room/one`. Publish `{"reading":21.5,"time":1767225600000}` to `room/one` after subscription. Check that OpenSearch receives `valueAsNumber` and `sourceTime`, and Imply receives `value` and `time` with the same pair of numbers.
 - For a staging deployment, configure isolated [OpenSearch and Imply destinations](databases.md). Query the monthly index and the Imply table for the source address and timestamp. A captured request alone cannot establish that the service accepted, stored and indexed the data.
 - Record the Git revision, distribution, runtime, commands, results and any skipped checks. If delivery fails, inspect component startup, subscription status, TLS errors and logger queue warnings before retrying.

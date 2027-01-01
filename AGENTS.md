@@ -25,7 +25,7 @@ Use Kotlin for new gateway code unless extending an existing Java class. Keep pa
 
 ## Testing Guidelines
 
-Tests use JUnit Jupiter via Gradle. Place unit tests in each module under `src/test/kotlin` when adding new coverage; the current `source/test` module is a runnable test/demo application rather than the only place for tests. Prefer focused tests for parsing, topic mapping, component lifecycle behavior, and logger/driver edge cases. Run `./gradlew test` before submitting changes.
+Tests use JUnit Jupiter via Gradle. Place tests in the module they belong to under `src/test/kotlin`; the `source/test` module contains the tests of the native executables and a demo application. `doc/test-plan.md` describes what the tests cover, the simulated devices, and how to write new ones. Prefer focused tests for parsing, topic mapping, component lifecycle behavior, and logger/driver edge cases. Run `./gradlew test` before submitting changes.
 
 ## Commit & Pull Request Guidelines
 

@@ -37,7 +37,7 @@ The arrows follow live measurements. Clients can also send writes back to suppor
 
 - [Deployment precautions, diagnostics and migration](operations.md)
 - [Architecture, development, Docker and native builds](development.md)
-- [Test plan for JVM builds, native executables and PLC4X logger delivery](test-plan.md)
+- [Tests: what they cover, how to run and write them, and checks before a release](test-plan.md)
 
 ## Example data flow
 

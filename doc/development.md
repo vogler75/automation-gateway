@@ -46,7 +46,7 @@ Use JDK 21. Run the wrapper from `source/`. Substitute `.\gradlew.bat` on Window
 ./gradlew :app:distTar :app-plc4x:distTar
 ```
 
-`assemble` packages without running tests. `build` includes checks. `NO-SOURCE` means a test task found no tests. The native integration suite runs separately with `:test:nativeTest`. See the [test plan](test-plan.md) for prerequisites and expected results. Add JUnit Jupiter tests under the relevant module's `src/test/kotlin` directory.
+`assemble` packages without running tests. `build` includes checks. `NO-SOURCE` means a test task found no tests. The native integration suite runs separately with `:test:nativeTest`. See [Tests and test plan](test-plan.md) for what the tests cover, the simulated devices, and how to write new ones. Add JUnit Jupiter tests under the relevant module's `src/test/kotlin` directory.
 
 The installed standard distribution includes `app/build/install/app/bin/app` and its `lib` directory. With the quickstart environment variables set, launch from `source/` using the following command.
 

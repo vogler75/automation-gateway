@@ -12,6 +12,7 @@ import io.vertx.core.Promise
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
+import io.vertx.mqtt.MqttServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -21,7 +22,9 @@ import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,6 +45,10 @@ object GatewayProcess {
 }
 
 class GatewayShutdownTest {
+    private companion object {
+        const val PROCESS_START_TIME = 60L // seconds, a busy computer needs much longer than usual
+    }
+
     @TempDir
     lateinit var directory: File
 
@@ -79,11 +86,11 @@ class GatewayShutdownTest {
     }
 
     /** Needs some time for each value */
-    private inner class TestLogger(config: JsonObject, private val reachable: Boolean, private val answers: Boolean) : LoggerBase(config) {
+    private inner class TestLogger(config: JsonObject, private val connection: Future<Unit>, private val answers: Boolean) : LoggerBase(config) {
         val values = CopyOnWriteArrayList<Any?>()
         @Volatile var isWaiting = false
 
-        override fun open(): Future<Unit> = if (reachable) Future.succeededFuture() else Future.failedFuture("not reachable")
+        override fun open() = connection
         override fun close(): Future<Unit> {
             val closed = Promise.promise<Unit>()
             vertx.setTimer(100) {
@@ -93,7 +100,7 @@ class GatewayShutdownTest {
             return closed.future()
         }
 
-        override fun isEnabled() = reachable
+        override fun isEnabled() = connection.succeeded()
 
         override fun writeExecutor() {
             val block = mutableListOf<Any?>()
@@ -116,8 +123,8 @@ class GatewayShutdownTest {
         vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS)
     }
 
-    private fun waitFor(what: String, condition: () -> Boolean) {
-        val end = System.nanoTime() + 10_000_000_000
+    private fun waitFor(what: String, seconds: Long = 10, condition: () -> Boolean) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
         while (!condition()) {
             assertTrue(System.nanoTime() < end) { "Timeout: $what" }
             Thread.sleep(5)
@@ -151,12 +158,12 @@ class GatewayShutdownTest {
         events.clear()
     }
 
-    private fun startLogger(reachable: Boolean = true, answers: Boolean = true, queueType: String = "MEMORY"): TestLogger {
+    private fun startLogger(connection: Future<Unit> = Future.succeededFuture(), answers: Boolean = true, queueType: String = "MEMORY"): TestLogger {
         val subscribed = AtomicBoolean()
         vertx.eventBus().consumer<JsonObject>("Opc/shutdown/Subscribe") { it.reply(JsonObject().put("Ok", true)); subscribed.set(true) }
         ServiceHandler(vertx, Logger.getAnonymousLogger()).registerService("Opc", "shutdown", "Opc/shutdown")
         var logger: TestLogger? = null
-        start(queueType = queueType) { type, config -> if (type == Component.ComponentType.MqttLogger) TestLogger(config, reachable, answers).also { logger = it } else null }
+        start(queueType = queueType) { type, config -> if (type == Component.ComponentType.MqttLogger) TestLogger(config, connection, answers).also { logger = it } else null }
         waitFor("subscription") { subscribed.get() }
         return logger!!
     }
@@ -245,7 +252,7 @@ class GatewayShutdownTest {
 
     @Test
     fun `the values of a memory queue are counted as lost without a connection`() {
-        val logger = startLogger(reachable = false)
+        val logger = startLogger(connection = Future.failedFuture("not reachable"))
         logger.writerDrainTime = 200
         publish(30)
         val time = shutdown()
@@ -265,6 +272,16 @@ class GatewayShutdownTest {
 
     @Test
     fun `a logger that is still connecting is not waited for`() {
+        val logger = startLogger(connection = Promise.promise<Unit>().future())
+        waitFor("connection attempt") { logger.isConnecting }
+        val time = shutdown()
+        assertTrue(time < 2000) { "$time ms" }
+        assertEquals(listOf("closed"), events)
+        assertFalse(closed.get()) // would break the connection attempt
+    }
+
+    @Test
+    fun `a logger ends the connection to a broker that does not answer`() {
         ServerSocket(0).use { silent -> // accepts the connection, but never answers
             start { type, config ->
                 if (type == Component.ComponentType.MqttLogger) MqttLogger(config.put("Host", "127.0.0.1").put("Port", silent.localPort)) else null
@@ -273,7 +290,9 @@ class GatewayShutdownTest {
             silent.accept().use {
                 val time = shutdown()
                 assertTrue(time < 2000) { "$time ms" }
-                assertFalse(closed.get()) // would break the connection attempt
+                // Whether Vert.x is closed depends on which is first, the end of the attempt or the end of the shutdown
+                it.soTimeout = 5000
+                it.getInputStream().readAllBytes() // fails if the connection stays open
             }
         }
     }
@@ -292,33 +311,45 @@ class GatewayShutdownTest {
     @Test
     @DisabledOnOs(OS.WINDOWS, disabledReason = "There is no SIGTERM")
     fun `SIGTERM stops the process in order`() {
-        val (free, closed) = List(2) { ServerSocket(0) }.onEach { it.close() }.map { it.localPort }
+        val subscribed = AtomicBoolean()
+        val broker = MqttServer.create(vertx).endpointHandler { endpoint ->
+            endpoint.subscribeHandler {
+                endpoint.subscribeAcknowledge(it.messageId(), it.topicSubscriptions().map { topic -> topic.qualityOfService() })
+                subscribed.set(true)
+            }.accept(false)
+        }.listen(0, "127.0.0.1").toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS)
+        val closed = Socket().also { it.bind(InetSocketAddress("127.0.0.1", 0)) } // refuses connections, and no one else gets the port
         File(directory, "config.yaml").writeText("""
             Servers:
               Mqtt:
-                - {Id: server, Host: 127.0.0.1, Port: $free}
+                - {Id: server, Host: 127.0.0.1, Port: 0}
             Drivers:
               Mqtt:
-                - {Id: connected, Host: 127.0.0.1, Port: $free}
-                - {Id: connecting, Host: 127.0.0.1, Port: $closed}
+                - {Id: connected, Host: 127.0.0.1, Port: ${broker.actualPort()}}
+                - {Id: connecting, Host: 127.0.0.1, Port: ${closed.localPort}, ReconnectInterval: 60000}
             Loggers:
               Mqtt:
                 - Id: logger
                   Host: 127.0.0.1
-                  Port: $closed
+                  Port: ${closed.localPort}
+                  ReconnectInterval: 60000
                   WriteParameters: {QueueType: DISK}
                   Logging:
                     - Topic: mqtt/connected/path/a
         """.trimIndent())
         val (process, output) = startProcess("config.yaml")
         try {
-            waitFor("start of the gateway") {
-                listOf("MqttServer/server", "MqttDriver/connected", "MqttLogger/logger").all { "Component $it started successfully" in output.readText() }
+            // Connections and subscriptions that are still on the way could log errors with a stack trace
+            waitFor("start of the gateway", PROCESS_START_TIME) {
+                val messages = output.readText()
+                subscribed.get() && messages.split("Mqtt client connect [false]").size > 2 && // the driver and the logger
+                    listOf("MqttServer/server", "MqttDriver/connected", "MqttLogger/logger").all { "Component $it started successfully" in messages }
             }
             process.toHandle().destroy()
             assertTrue(process.waitFor(9, TimeUnit.SECONDS)) { output.readText() }
         } finally {
             process.destroyForcibly()
+            closed.close()
         }
         assertEquals(143, process.exitValue())
         val messages = output.readText().substringAfter("Stopping the gateway...", "")
@@ -332,7 +363,7 @@ class GatewayShutdownTest {
     fun `closed gateways leave nothing behind for the end of the process`() {
         val (process, output) = startProcess("closed")
         try {
-            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            assertTrue(process.waitFor(PROCESS_START_TIME, TimeUnit.SECONDS)) { output.readText() }
         } finally {
             process.destroyForcibly()
         }

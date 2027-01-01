@@ -1,8 +1,8 @@
 package at.rocworks.gateway.core.service
 
-import io.vertx.core.AbstractVerticle
 import io.vertx.core.Future
 import io.vertx.core.Vertx
+import io.vertx.core.internal.VertxInternal
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.logging.LogManager
@@ -37,9 +37,11 @@ class GatewayShutdown(
     fun register() {
         Runtime.getRuntime().addShutdownHook(hook)
         GatewayLogManager.keepHandlers()
-        vertx.deployVerticle(object : AbstractVerticle() {
-            override fun stop() = unregister()
-        }).onFailure { unregister() } // closed before the start
+        // A verticle would not always be informed when Vert.x is closed while it is still starting
+        (vertx as VertxInternal).addCloseHook {
+            unregister()
+            it.succeed()
+        }
     }
 
     private fun unregister() {

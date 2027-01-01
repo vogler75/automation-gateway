@@ -6,7 +6,10 @@ import at.rocworks.gateway.core.auth.JWTAuthHandler
 import at.rocworks.gateway.core.data.*
 import at.rocworks.gateway.core.service.Common
 import at.rocworks.gateway.core.service.Component
+import at.rocworks.gateway.core.service.ComponentHandler
 import at.rocworks.gateway.core.service.ComponentLogger
+import at.rocworks.gateway.core.service.ConnectionStatus
+import at.rocworks.gateway.core.service.PrometheusMetrics
 import at.rocworks.gateway.core.service.ServiceHandler
 
 import graphql.GraphQL
@@ -32,6 +35,7 @@ import io.vertx.ext.web.handler.graphql.GraphQLHandler
 import java.io.File
 import java.time.Instant
 import java.util.*
+import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import kotlin.collections.HashMap
 
@@ -274,6 +278,9 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             |   QueryHistory(Log: ID, System: String, NodeId: ID!, From: String, To: String, LastSeconds: Int): [Value]
             |   ExecuteLogSQL(Log: ID, SQL: String): [[String]]
             |   
+            |   "Connection state of the drivers and loggers. The type is for example OpcUaDriver."
+            |   Connections(Type: String, Id: ID): [ComponentConnection]
+            |   
             |   ${if (withSystems) "Systems: Systems" else ""}
             | }
             | 
@@ -319,6 +326,23 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             |   CurrentTime: String
             |   ServerStatus: String
             | }
+            | 
+            | enum ConnectionState {
+            |   Connected
+            |   Disconnected
+            |   Stopped
+            | }
+            | 
+            | type ComponentConnection {
+            |   Type: String
+            |   Id: ID
+            |   State: ConnectionState
+            |   "Time of the last change of the state."
+            |   Since: String
+            |   "Stays after a reconnect."
+            |   LastError: String
+            |   LastErrorTime: String
+            | }
             |
             |
             """.trimMargin()
@@ -333,6 +357,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     .dataFetcher("FindNodes", getFindNodes())
                     .dataFetcher("QueryHistory", getValueHistory())
                     .dataFetcher("ExecuteLogSQL", getExecuteLogSQL())
+                    .dataFetcher("Connections", getConnections())
             )
             .type(
                 TypeRuntimeWiring.newTypeWiring("Mutation")
@@ -387,9 +412,25 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         }
 
         router.get("/ready").handler { ctx ->
+            val components = ComponentHandler.getNotReadyComponents()
+            val result = JsonObject()
+                .put("status", if (components.isEmpty()) "READY" else "NOT_READY")
+                .put("timestamp", Instant.now().toString())
+            if (components.isNotEmpty()) result.put("components", JsonArray(components.map {
+                JsonObject().put("type", it.type.name).put("id", it.id).put("state", ConnectionStatus.State.Disconnected.name)
+            }))
             ctx.response()
+                .setStatusCode(if (components.isEmpty()) 200 else 503)
                 .putHeader("Content-Type", "application/json")
-                .end("""{"status":"READY","timestamp":"${Instant.now()}"}""")
+                .end(result.encode())
+        }
+
+        if (config.getBoolean("MetricsEnabled", true)) {
+            router.get("/metrics").handler { ctx ->
+                vertx.executeBlocking(Callable { PrometheusMetrics.format(ComponentHandler.getAllComponents()) }, false).onSuccess {
+                    ctx.response().putHeader("Content-Type", PrometheusMetrics.CONTENT_TYPE).end(it)
+                }.onFailure(ctx::fail)
+            }
         }
 
         // GraphQL endpoints with authentication
@@ -441,6 +482,25 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             }
             promise
         }
+    }
+
+    private fun getConnections(): DataFetcher<List<Map<String, Any?>>> = DataFetcher { env ->
+        val type = env.getArgument<String>("Type")
+        val id = env.getArgument<String>("Id")
+        ComponentHandler.getAllComponents()
+            .filter { (type == null || it.type.name == type) && (id == null || it.id == id) }
+            .mapNotNull { component ->
+                component.getConnection()?.let {
+                    mapOf(
+                        "Type" to component.type.name,
+                        "Id" to component.id,
+                        "State" to it.state.name,
+                        "Since" to it.since.toString(),
+                        "LastError" to it.lastError,
+                        "LastErrorTime" to it.lastErrorTime?.toString()
+                    )
+                }
+            }
     }
 
     private fun getEnvArgument(env: DataFetchingEnvironment, name: String): String? {

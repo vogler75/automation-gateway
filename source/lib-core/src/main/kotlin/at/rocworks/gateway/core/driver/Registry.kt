@@ -2,8 +2,9 @@ package at.rocworks.gateway.core.driver
 
 import at.rocworks.gateway.core.data.Topic
 import io.vertx.core.Promise
+import java.util.concurrent.atomic.AtomicInteger
 
-/** The subscribed topics of a driver with their clients. Not thread safe, use it only on the context of the driver. */
+/** The subscribed topics of a driver with their clients. Not thread safe except [activeCount], use it only on the context of the driver. */
 class Registry {
     enum class State {
         Idle, // not subscribed, because the last attempt failed
@@ -11,8 +12,12 @@ class Registry {
         Active
     }
 
-    class Subscription(val topic: Topic) {
+    inner class Subscription(val topic: Topic) {
         var state = State.Idle
+            set(value) {
+                if (contains(this)) activeCount.addAndGet(countOf(value) - countOf(field))
+                field = value
+            }
         var attempt = 0 // results and retries of older attempts are ignored
         var failed = false // was logged
         var error = ""
@@ -30,6 +35,11 @@ class Registry {
 
     private val subscriptions = LinkedHashMap<String, Subscription>() // by topic name
 
+    /** The number of topics that are subscribed */
+    val activeCount = AtomicInteger()
+
+    private fun countOf(state: State) = if (state == State.Active) 1 else 0
+
     fun getOrAdd(topic: Topic): Subscription = subscriptions.getOrPut(topic.topicName) { Subscription(topic) }
 
     fun get(topic: Topic): Subscription? = subscriptions[topic.topicName]
@@ -38,5 +48,7 @@ class Registry {
 
     fun contains(subscription: Subscription) = subscriptions[subscription.topic.topicName] === subscription
 
-    fun remove(subscription: Subscription) = subscriptions.remove(subscription.topic.topicName, subscription)
+    fun remove(subscription: Subscription) {
+        if (subscriptions.remove(subscription.topic.topicName, subscription)) activeCount.addAndGet(-countOf(subscription.state))
+    }
 }

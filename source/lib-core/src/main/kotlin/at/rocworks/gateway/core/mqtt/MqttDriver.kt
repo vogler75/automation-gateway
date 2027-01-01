@@ -107,21 +107,24 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
         options.setMaxMessageSize(maxMessageSizeKb)
         //options.reconnectInterval=reconnectInterval // ms
 
-        client = MqttClient.create(vertx, options)
+        val current = MqttClient.create(vertx, options)
+        client = current
 
-        client?.exceptionHandler { e: Throwable ->
+        current.exceptionHandler { e: Throwable ->
             logger.warning("Exception: $e")
         }
 
-        client?.closeHandler {
+        current.closeHandler {
+            if (client !== current) return@closeHandler
             logger.severe("Connection closed!")
+            if (connectionStatus.isConnected) connectionStatus.disconnected("Connection closed")
             pendingSubscriptions.toList().forEach { it.tryFail("Connection closed") }
-            connectMqttClient(Promise.promise<Boolean>())
+            connectMqttClient(current, Promise.promise<Boolean>())
         }
 
-        client?.publishHandler(::valueConsumer)
+        current.publishHandler(::valueConsumer)
 
-        client?.subscribeCompletionHandler { message ->
+        current.subscribeCompletionHandler { message ->
             pendingAcknowledges[message.messageId()]?.let { pending ->
                 if (message.grantedQoSLevels().all { it in 0..2 }) pending.tryComplete()
                 else pending.tryFail("Refused by the broker")
@@ -129,20 +132,28 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
         }
 
         // The client uses the context for its events, there they can't overlap with the subscriptions
-        context.runOnContext { connectMqttClient(promise) }
+        context.runOnContext { connectMqttClient(current, promise) }
 
         return promise.future()
     }
 
-    private fun connectMqttClient(promise: Promise<Boolean>) {
-        client?.connect(port, host)?.onComplete {
+    /** The driver can be stopped or started again in the meantime, then it does not need this client anymore. */
+    private fun isObsolete(current: MqttClient) = stopped || client !== current
+
+    private fun connectMqttClient(current: MqttClient, promise: Promise<Boolean>) {
+        if (isObsolete(current)) return
+        current.connect(port, host).onComplete {
             logger.info("Mqtt client connect [${it.succeeded()}] [${connectErrorText(it.cause())}]")
-            if (it.succeeded()) {
+            if (isObsolete(current)) {
+                if (it.succeeded()) current.disconnect()
+            } else if (it.succeeded()) {
+                connectionStatus.connected()
                 promise.complete(true)
                 resubscribe()
             } else {
+                connectionStatus.disconnected(connectErrorText(it.cause()))
                 vertx.setTimer(reconnectInterval) {
-                    connectMqttClient(promise)
+                    connectMqttClient(current, promise)
                 }
             }
         }
@@ -321,7 +332,7 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
                     val dataPoints = decodeMessage(topic, receivedTopic, receivedPayload)
                     dataPoints.forEach { dataPoint ->
                         logger.fine { "Produce Internal: ${dataPoint.topic}"}
-                        eventBus.publishDataPoint(vertx, dataPoint)
+                        publishDataPoint(dataPoint)
                     }
                 } catch (e: Exception) {
                     logger.warning("Exception on publish [$topic] value [${e.message}]")
@@ -344,6 +355,7 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
         val promise = Promise.promise<Boolean>()
         val (path, message) = encodeMessage(topic.getBrowsePathOrNode(), TopicValue(value.toString()))
         client?.publish(path.toString(), message, MqttQoS.valueOf(qos), false, retained)?.onComplete {
+            countWrite(it.succeeded())
             promise.complete(true)
         }
 
@@ -355,6 +367,7 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
         val promise = Promise.promise<Boolean>()
         val (path, message) = encodeMessage(topic.getBrowsePathOrNode(), value)
         client?.publish(path.toString(), message, MqttQoS.valueOf(qos), false, retained)?.onComplete {
+            countWrite(it.succeeded())
             promise.complete(true)
         }
         return promise.future()

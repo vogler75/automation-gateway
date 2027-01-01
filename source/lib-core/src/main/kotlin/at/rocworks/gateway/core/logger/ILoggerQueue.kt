@@ -13,6 +13,9 @@ interface ILoggerQueue {
     fun getSize(): Int
     fun getCapacity(): Int
 
+    /** The size and the capacity are numbers of bytes, otherwise of values */
+    val isSizeInBytes: Boolean
+
     fun add(dp: DataPoint)
 
     fun pollBlock(handler: (DataPoint)->Unit): Int

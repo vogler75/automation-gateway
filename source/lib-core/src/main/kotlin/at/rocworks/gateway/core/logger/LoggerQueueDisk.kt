@@ -19,7 +19,8 @@ class LoggerQueueDisk(
     private val queueSize: Int,
     private val blockSize: Int,
     private val pollTimeout: Long,
-    diskPath: String
+    diskPath: String,
+    private val onLost: (Int) -> Unit = {}
 ) : ILoggerQueue {
     private val bufferFile = File(diskPath, "$id.buf")
     private val temporaryFile = File(diskPath, "$id.buf.tmp")
@@ -184,6 +185,8 @@ class LoggerQueueDisk(
     private fun unreadableFile(): File =
         generateSequence(1) { it + 1 }.map { File("$bufferFile.unreadable-$it") }.first { !it.exists() }
 
+    override val isSizeInBytes get() = true
+
     override fun isQueueFull(): Boolean = lock.withLock { rejectedSize > 0 }
 
     override fun getCapacity(): Int = lock.withLock { ring?.fileSize?.toInt() ?: queueSize }
@@ -195,14 +198,17 @@ class LoggerQueueDisk(
         val data = try {
             LoggerQueueCodec.encode(dp)
         } catch (e: Exception) {
+            onLost(1)
             lock.withLock { warn("encode") { "Value of [${dp.topic.topicName}] with type [${dp.value.dataTypeName()}] can't be stored in the disk queue [$e]" } }
             return
         }
         lock.withLock {
             val ring = this.ring
             if (ring == null) {
+                onLost(1)
                 warn("closed") { "Disk queue is not open, value of [${dp.topic.topicName}] discarded" }
             } else if (!ring.fits(data)) {
+                onLost(1)
                 warn("size") { "Value of [${dp.topic.topicName}] with [${data.size}] bytes is larger than the disk queue, value discarded" }
             } else try {
                 if (ring.append(data)) {
@@ -211,8 +217,10 @@ class LoggerQueueDisk(
                     if (rejectedSize == 0L) logger.warning("Logger write queue is full! [${ring.used}]")
                     rejectedSize = (data.size + LoggerQueueRing.RECORD_HEADER_SIZE).toLong()
                     rejectedCount++
+                    onLost(1)
                 }
             } catch (e: IOException) {
+                onLost(1)
                 warn("write") { "Error writing to the disk queue, value of [${dp.topic.topicName}] discarded [${e.message}]" }
             }
         }
@@ -231,7 +239,7 @@ class LoggerQueueDisk(
                 if (point.value.sourceTime.epochSecond > 0) {
                     outputBlock.add(point)
                     handler(point)
-                }
+                } else onLost(1)
                 point = if (outputBlock.size < blockSize) pollNoWait() else null
             }
             // The logger only commits blocks with values, but skipped values need space too
@@ -248,7 +256,7 @@ class LoggerQueueDisk(
                 outputBlock.add(point)
                 handler(point)
                 count++
-            }
+            } else onLost(1)
         }
         return count
     }
@@ -269,6 +277,7 @@ class LoggerQueueDisk(
                 try {
                     return LoggerQueueCodec.decode(data)
                 } catch (e: Exception) {
+                    onLost(1)
                     warn("decode") { "Skipped a value of the disk queue which is not readable [$e]" }
                 }
             }

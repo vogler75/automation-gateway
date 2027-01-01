@@ -3,6 +3,7 @@ package at.rocworks.gateway.core.service
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
+import java.time.Instant
 import java.util.*
 import java.util.logging.Logger
 
@@ -15,8 +16,26 @@ class ComponentHandler(
         val id: String,
         val type: Component.ComponentType,
         val config: JsonObject,
-        var component: Component?
+        @Volatile var component: Component?
     ) {
+        /** False when the component is disabled, also when this was done while the gateway is running */
+        @Volatile var isActive = isEnabled()
+            internal set
+
+        internal var deploymentId: String? = null // null if it is not running
+        internal var isDeploymentPending = false // the start or stop has not ended
+
+        private val created = Instant.now()
+
+        val isReadinessCheck get() = config.getValue("ReadinessCheck") != false
+
+        /** Null for servers. A driver or logger that could not be started is not connected. */
+        fun getConnection(): ConnectionStatus.Snapshot? {
+            if (group != Component.ComponentGroup.Driver && group != Component.ComponentGroup.Logger) return null
+            val status = component?.connectionStatus?.current ?: ConnectionStatus.Snapshot(ConnectionStatus.State.Stopped, created)
+            return if (isActive && status.state == ConnectionStatus.State.Stopped) status.copy(state = ConnectionStatus.State.Disconnected) else status
+        }
+
         fun isEnabled(): Boolean = config.getBoolean("Enabled", false)
         val group: Component.ComponentGroup
             get() = when (type) {
@@ -42,7 +61,15 @@ class ComponentHandler(
 
     companion object {
         private val logger = Logger.getLogger(ComponentHandler::class.java.simpleName)
-        private val components = mutableMapOf<String, ComponentRecord>()
+        private val components = Collections.synchronizedMap(LinkedHashMap<String, ComponentRecord>())
+
+        /** All components of the gateway, also those that are not started yet */
+        fun getAllComponents(): List<ComponentRecord> = synchronized(components) { components.values.toList() }
+
+        /** The components because of which the gateway is not ready */
+        fun getNotReadyComponents(): List<ComponentRecord> = getAllComponents().filter {
+            it.isActive && it.isReadinessCheck && it.getConnection()?.state == ConnectionStatus.State.Disconnected
+        }
 
         fun componentStarted(component: Component) {
             logger.info("Component ${component.getComponentName()} started.")
@@ -54,6 +81,8 @@ class ComponentHandler(
     }
     
     init {
+        // All are known before the first one is started, so that the gateway is not ready too early
+        val records = ArrayList<ComponentRecord>()
         listOf("Drivers", "Servers", "Loggers").forEach { group ->
             config.getJsonObject(group)
                 ?.filter { it.value is JsonArray }
@@ -68,9 +97,16 @@ class ComponentHandler(
                                 logger.severe("Unknown component type [$name]!")
                                 Component.ComponentType.None
                             }
-                            createComponent(componentType, config)
+                            createRecord(componentType, config)?.let {
+                                records.add(it)
+                                addRecord(it)
+                            }
                         }
                 }
+        }
+        records.forEach {
+            if (it.isEnabled()) it.component = factory(it.type, it.config)
+            deployRecord(it)
         }
     }
 
@@ -87,7 +123,7 @@ class ComponentHandler(
                 group.put(key, JsonArray().add(component.config))
         }
 
-        components.forEach { (_, component) ->
+        getAllComponents().forEach { component ->
             when (component.group) {
                 Component.ComponentGroup.Server -> add(servers, component)
                 Component.ComponentGroup.Driver -> add(drivers, component)
@@ -102,11 +138,9 @@ class ComponentHandler(
             .put("Loggers", loggers)
     }
 
-    fun getComponents(): List<ComponentRecord> {
-        return components.map { it.value }
-    }
+    fun getComponents(): List<ComponentRecord> = getAllComponents()
 
-    fun createComponent(type: Component.ComponentType, config: JsonObject) {
+    private fun createRecord(type: Component.ComponentType, config: JsonObject): ComponentRecord? {
         val enabled = config.getBoolean("Enabled", true)
         config.put("Enabled", enabled)
 
@@ -114,13 +148,18 @@ class ComponentHandler(
         val componentId = config.getString("Id", UUID.randomUUID().toString())
         config.put("Id", componentId)
 
-        // Add component
-        if (type != Component.ComponentType.None) {
-            val component = if (enabled) { factory(type, config) } else null
-            val record = ComponentRecord(componentId, type, config, component)
-            components["$type/$componentId"] = record
-            if (enabled) deployComponent(type, componentId)
-        }
+        return if (type != Component.ComponentType.None) ComponentRecord(componentId, type, config, null) else null
+    }
+
+    private fun addRecord(record: ComponentRecord) {
+        components["${record.type}/${record.id}"] = record
+    }
+
+    fun createComponent(type: Component.ComponentType, config: JsonObject) {
+        val record = createRecord(type, config) ?: return
+        if (record.isEnabled()) record.component = factory(type, config)
+        addRecord(record)
+        deployRecord(record)
     }
 
     fun deleteComponent(type: Component.ComponentType, id: String) {
@@ -133,29 +172,59 @@ class ComponentHandler(
     }
 
     fun deployComponent(type: Component.ComponentType, id: String) {
-        var record = components["$type/$id"]
-        if (record != null && record.component != null) {
-            val component = record.component!!
+        components["$type/$id"]?.let(::deployRecord)
+    }
+
+    private fun deployRecord(record: ComponentRecord) {
+        if (record.component != null) {
+            record.isActive = true
+            adjustDeployment(record)
+        }
+    }
+
+    fun undeployComponent(type: Component.ComponentType, id: String) {
+        components["$type/$id"]?.let {
+            it.isActive = false
+            adjustDeployment(it)
+        }
+    }
+
+    /**
+     * Starts or stops the component if it is not in the requested state. Vert.x can't stop a component that is still
+     * starting, for example a driver that waits for its first connection, so this is done when the start has ended.
+     */
+    private fun adjustDeployment(record: ComponentRecord) {
+        val component = record.component ?: return
+        val deploymentId = synchronized(record) {
+            if (record.isDeploymentPending || record.isActive == (record.deploymentId != null)) return
+            record.isDeploymentPending = true
+            record.deploymentId
+        }
+        if (deploymentId == null) {
             vertx.deployVerticle(component).onComplete { result ->
                 if (result.succeeded()) {
                     logger.info("Component ${component.getComponentName()} started successfully")
                 } else {
                     logger.severe("Failed to start component: " + result.cause())
                 }
+                deploymentChanged(record, result.result())
+                if (result.succeeded()) adjustDeployment(record)
             }
-        }
-    }
-
-    fun undeployComponent(type: Component.ComponentType, id: String) {
-        val record = components["$type/$id"]
-        if (record != null && record.component != null) {
-            vertx.undeploy(record.component!!.deploymentID()).onComplete { result ->
+        } else {
+            vertx.undeploy(deploymentId).onComplete { result ->
                 if (result.succeeded()) {
                     logger.info("Component stopped successfully")
                 } else {
                     logger.severe("Failed to stop component: " + result.cause())
                 }
+                deploymentChanged(record, null)
+                adjustDeployment(record)
             }
         }
+    }
+
+    private fun deploymentChanged(record: ComponentRecord, deploymentId: String?) = synchronized(record) {
+        record.deploymentId = deploymentId
+        record.isDeploymentPending = false
     }
 }

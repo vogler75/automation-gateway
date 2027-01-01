@@ -38,10 +38,10 @@ In a second terminal run the following requests. On Windows use `curl.exe`.
 
 ```sh
 curl -fsS http://127.0.0.1:4000/healthz
-curl -fsS http://127.0.0.1:4000/ready
+curl -sS http://127.0.0.1:4000/ready
 ```
 
-Expect `UP` and `READY` with timestamps. These responses check the HTTP service. Use the [authenticated query](graphql.md) to check data access. For a Bash background run, append `&` to the Gradle command and run the login example in the same shell. Bring the gateway back to the foreground with `fg` before stopping it.
+Expect `UP` and `READY` with timestamps. The first one checks the HTTP service. The second one is `NOT_READY` while a driver or logger is not connected and names it, see [readiness](operations.md#readiness). Use the [authenticated query](graphql.md) to check data access. For a Bash background run, append `&` to the Gradle command and run the login example in the same shell. Bring the gateway back to the foreground with `fg` before stopping it.
 
 Stop a foreground run with Ctrl+C. The gateway creates a `security` directory at startup even when no OPC UA driver is configured.
 

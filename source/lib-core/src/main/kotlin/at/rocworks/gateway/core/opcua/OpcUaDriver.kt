@@ -212,13 +212,28 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun connect(): Future<Boolean> =
-        createClientAsync().compose { connectClientAsync() }.compose {
+        createClientAsync().compose {
+            client!!.addSessionActivityListener(sessionListener(client!!))
+            connectClientAsync()
+        }.compose {
             client!!.addFaultListener { fault -> logger.warning("Service Fault: $fault") }
-            client!!.addSessionActivityListener(object : SessionActivityListener {
-                override fun onSessionActive(session: UaSession) = variableTypes.clear() // the server can have other types now
-            })
             createSubscription()
         }
+
+    private fun sessionListener(current: OpcUaClient) = object : SessionActivityListener {
+        override fun onSessionActive(session: UaSession) {
+            variableTypes.clear() // the server can have other types now
+            if (client === current) connectionStatus.connected()
+        }
+
+        override fun onSessionInactive(session: UaSession) {
+            if (client === current) connectionStatus.disconnected("Session is not active anymore")
+        }
+
+        override fun onSessionAttemptFailed(step: SessionActivityListener.AttemptStep, error: Throwable) {
+            if (client === current) connectionStatus.disconnected(error)
+        }
+    }
 
     private fun browseSchema(nodeId: String): JsonArray {
         logger.fine { "Start object browsing [${nodeId}]..." }
@@ -257,6 +272,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             if (stopped || subscription !== lost) return@runOnContext
             createSubscription().onFailure {
                 logger.severe("Cannot restore subscription, try again: $it")
+                connectionStatus.error(it)
                 vertx.setTimer(delay) { restoreSubscription(lost, subscribeRetry.next(delay)) }
             }
         }
@@ -296,6 +312,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                 promise.complete(true)
             } catch (e: UaException) {
                 logger.severe("OpcUaClient create failed! Wait and retry... " + e.message)
+                connectionStatus.disconnected(e)
                 vertx.setTimer(defaultRetryWaitTime.toLong()) { createClientThread(promise) }
             } catch (e: Exception) {
                 promise.fail(e)
@@ -319,6 +336,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                     promise.complete(true)
                 } else {
                     logger.info("OpcUaClient connect failed! Wait and retry... " + e.message)
+                    connectionStatus.disconnected(e)
                     vertx.setTimer(defaultRetryWaitTime.toLong()) { connectClient(promise) }
                 }
             }
@@ -405,6 +423,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private fun createWriteRequest(node: String?, value: Any?, status: StatusCode = StatusCode.GOOD): WriteRequest {
         val nodeId = node?.let(NodeId::parseOrNull)
         val request = WriteRequest(nodeId ?: NodeId.NULL_VALUE, value, status, writeGetTime(), Promise.promise())
+        request.promise.future().onComplete { countWrite(it.succeeded()) }
         if (nodeId == null) writeFailed(request, "Write to [$node] failed: Invalid node id")
         return request
     }
@@ -680,7 +699,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                 return
 
             try {
-                eventBus.publishDataPoint(vertx, DataPoint(topic, value))
+                publishDataPoint(DataPoint(topic, value))
             } catch (e: Exception) {
                 val type = if (value.value != null) value.value::class.qualifiedName else "?"
                 logger.severe("Exception at topic: ${topic.topicPath}, datatype: $type, value ${value.value}, exception: ${e.message} ")

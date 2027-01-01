@@ -1,5 +1,6 @@
 package at.rocworks.gateway.core.opcua
 
+import at.rocworks.gateway.core.service.ConnectionStatus.State
 import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
@@ -58,15 +59,19 @@ class OpcUaDriverTest {
         }
     }
 
-    private fun start(vararg startup: String, browseProperties: Boolean? = null): String {
-        val driver = OpcUaDriver(
+    private lateinit var driver: OpcUaDriver
+
+    private fun start(vararg startup: String, browseProperties: Boolean? = null): String = deploy(*startup, browseProperties = browseProperties).get()
+
+    private fun deploy(vararg startup: String, browseProperties: Boolean? = null): Future<String> {
+        driver = OpcUaDriver(
             JsonObject().put("Id", id).put("EndpointUrl", "opc.tcp://127.0.0.1:$port")
                 .put("RequestTimeout", 2000).put("SubscriptionSamplingInterval", 50.0)
                 .put("SubscribeOnStartup", JsonArray(startup.toList()))
                 .also { config -> browseProperties?.let { config.put("BrowseProperties", it) } }
         )
         driver.subscribeRetry = SubscribeRetry(100, 200)
-        return vertx.deployVerticle(driver).get()
+        return vertx.deployVerticle(driver)
     }
 
     private fun send(operation: String, address: String, client: String): JsonObject {
@@ -417,4 +422,39 @@ class OpcUaDriverTest {
         assertEquals(listOf(listOf("x", null)), names(browse(false)))
         assertTrue(browse(true).encode().contains("Objects"))
     }
+
+    @Test
+    fun `the connection state follows the server`() {
+        server.add("a", 1)
+        server.close()
+        val deployment = deploy()
+        waitFor("error") { driver.connectionStatus.current.lastError != null }
+        assertEquals(State.Disconnected, driver.connectionStatus.current.state)
+        server = TestOpcUaServer(port)
+        server.add("a", 1)
+        server.start()
+        deployment.get()
+        assertTrue(driver.connectionStatus.isConnected)
+        assertTrue(subscribe("node/ns=2;s=a"))
+        assertEquals(1, driver.metrics.subscribedTopics!!())
+        waitFor("value") { driver.metrics.valuesIn.get() == 1L }
+        repeat(2) {
+            val before = driver.connectionStatus.current.since
+            val received = driver.metrics.valuesIn.get()
+            server.close()
+            waitFor("connection loss") { driver.connectionStatus.current.state == State.Disconnected }
+            assertTrue(driver.connectionStatus.current.lastErrorTime!! > before)
+            restartServer { server.add("a", 1) }
+            waitFor("connection") { driver.connectionStatus.isConnected }
+            waitFor("subscription") { driver.metrics.valuesIn.get() > received }
+        }
+        val failures = driver.metrics.subscriptionFailures.get() // attempts during a restart can fail too
+        assertFalse(subscribe("node/ns=2;s=missing"))
+        assertEquals(failures + 1, driver.metrics.subscriptionFailures.get())
+        assertTrue(unsubscribe("node/ns=2;s=a"))
+        assertEquals(0, driver.metrics.subscribedTopics!!())
+        vertx.undeploy(driver.deploymentID()).get()
+        assertEquals(State.Stopped, driver.connectionStatus.current.state)
+    }
+
 }

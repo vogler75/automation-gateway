@@ -8,6 +8,8 @@ import io.vertx.core.Promise
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
+import org.apache.iotdb.rpc.IoTDBConnectionException
+import org.apache.iotdb.rpc.StatementExecutionException
 import org.apache.iotdb.session.Session
 import org.apache.tsfile.enums.TSDataType
 import java.sql.SQLException
@@ -143,13 +145,29 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
             try {
                 writeSession.insertRecords(deviceIds, times, measurementList, typesList, valuesList)
                 commitDatapointBlock()
-                valueCounterOutput += deviceIds.size
+                valuesWritten(deviceIds.size)
+                valuesLost(size - deviceIds.size)
+                connectionStatus.connected()
             } catch (e: Exception) {
                 logger.severe("Error writing batch [${e.message}]")
+                writeFailed()
+                if (e is IoTDBConnectionException) connectionStatus.disconnected(e) else connectionStatus.error(e)
             }
         } else if (size > 0) {
+            valuesLost(size)
             commitDatapointBlock() // nothing in this block can be written, don't repeat it forever
         }
+    }
+
+    override fun checkConnection(): Boolean {
+        try {
+            writeSession.executeQueryStatement("SHOW VERSION").close()
+        } catch (e: StatementExecutionException) {
+            logger.fine { "The server has refused the check of the connection [${e.message}]" }
+        } catch (e: NullPointerException) {
+            throw IoTDBConnectionException("Connection lost") // the client fails like this when it can not connect again
+        }
+        return true
     }
 
     override fun queryExecutor(

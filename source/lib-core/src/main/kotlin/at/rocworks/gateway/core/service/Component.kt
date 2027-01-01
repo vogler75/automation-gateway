@@ -42,6 +42,10 @@ abstract class Component(val config: JsonObject) : AbstractVerticle() {
 
     open fun getComponentStatus(): ComponentStatus = ComponentStatus.None
 
+    /** Only drivers and loggers have a connection and metrics. */
+    open val connectionStatus: ConnectionStatus? get() = null
+    open val metrics: ComponentMetrics? get() = null
+
     override fun start() {
         super.start()
         ComponentHandler.componentStarted(this) // TODO: do this via message bus?

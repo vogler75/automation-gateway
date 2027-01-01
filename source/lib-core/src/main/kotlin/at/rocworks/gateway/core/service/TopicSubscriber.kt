@@ -21,6 +21,7 @@ class TopicSubscriber(
     private val clientId: String,
     topics: List<Topic>,
     private val retry: SubscribeRetry,
+    private val onFailed: (Int) -> Unit = {},
     private val onMessage: (DataPoint) -> Unit
 ) {
     private class Subscription(val topic: Topic) {
@@ -79,6 +80,7 @@ class TopicSubscriber(
         val recovered = succeeded.map { it.first }.filter { it.failed }
         recovered.forEach { it.failed = false }
         SubscribeRetry.logRecovered(logger, recovered.map { it.topic })
+        if (failed.isNotEmpty()) onFailed(failed.size)
 
         // Without an answer in time the driver can still be working on the request, the next one then waits for its result
         failed.forEach { (subscription, result) -> subscription.requested = failureType(result) == ReplyFailure.TIMEOUT }

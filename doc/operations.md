@@ -33,7 +33,89 @@ Leave both optional management listeners disabled on untrusted networks. They ar
 
 The gateway looks for `logging.properties` in the working directory before the bundled Java logging configuration. Check individual component startup messages and connection errors. Increase `LogLevel` only for the component under investigation. Redact logs before sharing.
 
-`GET /healthz` and `GET /ready` are available on a configured GraphQL data listener. Both return static service states with timestamps. To detect a stale connection monitor a changing reference point and the newest record in the destination. Compare expected update frequency with observed source times. Test reconnects and queue behavior in staging.
+A configured [GraphQL data listener](graphql.md) also offers `GET /healthz`, `GET /ready` and `GET /metrics`. They need no login, so restrict the network access if the IDs of the components are confidential.
+
+A connection does not prove that values arrive. Also monitor a changing reference point and the newest record in the destination. Compare expected update frequency with observed source times. Test reconnects and queue behavior in staging.
+
+### Connection state
+
+Each driver and logger is `Connected`, `Disconnected` or `Stopped`. The query [`Connections`](graphql.md#show-the-connection-state) shows it together with the last error. A component that could not be started is `Disconnected`. A driver that is disabled before its first connection stops only after it could connect once, until then it stays `Disconnected`. It does not count for `/ready`.
+
+- **Drivers and the MQTT logger:** The state follows the connection. A broken network without a closed connection is noticed after the timeouts of the protocol.
+- **JDBC, IoTDB and Neo4j loggers:** The state changes with the result of a write. Without values the connection is checked every 10 seconds.
+- **InfluxDB, Kafka, OpenSearch and Imply loggers:** The result of the last write counts. An idle logger keeps its state, so it does not notice an outage before the next value.
+
+### Readiness
+
+`GET /ready` returns 200 and `READY` when all enabled drivers and loggers are connected. Otherwise it returns 503 and names the ones that are not connected:
+
+```json
+{"status":"NOT_READY","timestamp":"2026-01-31T12:00:00Z","components":[{"type":"JdbcLogger","id":"history","state":"Disconnected"}]}
+```
+
+Set `ReadinessCheck: false` on each component that should not count:
+
+```yaml
+Loggers:
+  Jdbc:
+    - Id: history
+      ReadinessCheck: false
+```
+
+`GET /healthz` does not depend on the connections. It returns `UP` as long as the HTTP service works.
+
+For Kubernetes use `/healthz` to restart the gateway and `/ready` to see whether it works completely:
+
+```yaml
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: 4000
+  initialDelaySeconds: 30
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: 4000
+  periodSeconds: 10
+```
+
+Do not use `/ready` as a liveness probe, a restart does not repair an unreachable database. A Kubernetes service does not forward connections to a pod that is not ready. If clients use the MQTT, OPC UA or GraphQL server of the gateway through such a service, exclude the components they can work without.
+
+### Metrics for Prometheus
+
+`GET /metrics` returns the metrics in the text format of Prometheus. `MetricsEnabled: false` on the GraphQL server removes this route.
+
+```yaml
+scrape_configs:
+  - job_name: automation-gateway
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["gateway.example.org:4000"]
+```
+
+The metrics of the components have the labels `type`, for example `OpcUaDriver`, and `id`. Topics, values and error texts are not included. Counters start at 0 when the gateway starts.
+
+| Metric | Components | Meaning |
+| --- | --- | --- |
+| `gateway_component_connected` | all | 1 if connected, otherwise 0. Disabled components are missing. |
+| `gateway_component_values_in_total` | all | Values that a driver received from its device, or a logger from the drivers. |
+| `gateway_component_values_out_total` | all | Values that were written to the device or destination. |
+| `gateway_component_values_lost_total` | loggers | Values that are never written: the queue was full, the destination rejected them or they can not be stored. A second value with the same key does not count, and neither do values without content, for example of a node with a bad status. They are only included in `values_in_total`. |
+| `gateway_component_write_failures_total` | all | Values that a driver could not write, or failed attempts of a logger to write a block. Most loggers repeat the block. |
+| `gateway_component_subscription_failures_total` | all | Failed attempts to subscribe to a topic. Attempts are repeated, so it can increase for the same topic. |
+| `gateway_component_subscribed_topics` | drivers | Topics that are subscribed now. A topic with wildcards counts once. |
+| `gateway_component_queue_values`, `gateway_component_queue_capacity_values` | loggers | Used and maximum number of values with `QueueType: MEMORY`. The block that is being written is not included. |
+| `gateway_component_queue_bytes`, `gateway_component_queue_capacity_bytes` | loggers | The same in bytes with `QueueType: DISK`. |
+
+The usual metrics of the Java runtime are included as well: `jvm_memory_*`, `jvm_buffer_pool_used_bytes`, `jvm_gc_collection_seconds`, `jvm_threads_*`, `jvm_classes_currently_loaded`, `process_cpu_seconds_total`, `process_start_time_seconds`, `process_open_fds` and `process_max_fds`. Some are missing on Windows and in the native executable.
+
+Useful expressions for alerts:
+
+```text
+gateway_component_connected == 0
+increase(gateway_component_values_lost_total[15m]) > 0
+gateway_component_queue_values / gateway_component_queue_capacity_values > 0.8
+```
 
 ## Diagnose common failures
 
@@ -47,6 +129,7 @@ The gateway looks for `logging.properties` in the working directory before the b
 | MQTT receives unexpected JSON | Inspect the [envelope](topics.md). Check driver decoding, subscription suffix and publisher format separately. |
 | BACnet device missing | Verify UDP port, network adapter, broadcast address, device instance and firewall. Send Who-Is on the correct subnet. |
 | Logger write queue is full | Inspect destination availability and write errors. Compare incoming and outgoing rates. Check [queue units](logging.md) before resizing. A full buffer can lose samples. |
+| `/ready` returns 503 | The response names the components without a connection. Query [`Connections`](graphql.md#show-the-connection-state) for the error. |
 | Empty history | Check the logger ID, actual stored node identifier, time range and destination data. Verify that the logger implements history queries. |
 
 ## Migrate older configurations

@@ -22,7 +22,7 @@ import java.util.logging.Logger
  */
 class JWTAuthHandler(
     private val authService: AuthService,
-    private val exemptPaths: Set<String> = setOf("/auth/login", "/healthz", "/ready")
+    private val exemptPaths: Set<String> = setOf("/auth/login", "/healthz", "/ready", "/metrics")
 ) : Handler<RoutingContext> {
 
     private val logger = Logger.getLogger(javaClass.name)

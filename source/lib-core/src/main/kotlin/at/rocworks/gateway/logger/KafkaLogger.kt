@@ -9,9 +9,18 @@ import io.vertx.core.json.JsonObject
 
 import io.vertx.kafka.client.producer.KafkaProducer
 import io.vertx.kafka.client.producer.KafkaProducerRecord
+import org.apache.kafka.common.KafkaException
+import org.apache.kafka.common.errors.AuthenticationException
+import org.apache.kafka.common.errors.AuthorizationException
+import org.apache.kafka.common.errors.RetriableException
+import java.util.concurrent.Callable
 import java.util.logging.Level
 
 class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
+    companion object {
+        private const val CHECK_TIMEOUT = "10000" // milliseconds
+    }
+
     private val servers = config.getString("Servers", "localhost:9092")
     private val configs = config.getJsonObject("Configs")
     private val topicName = config.getString("TopicName", "Gateway")
@@ -20,19 +29,40 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
     @Volatile
     private var producer: KafkaProducer<String, String>? = null
 
+    // The producer connects in the background, and an open one does not show if the brokers are reachable
+    override val isConnectedWhenOpen get() = topicName == null
+    private var check: Check? = null
+
+    internal var connectRetryPause = 5000L // ms
+    override val connectRetryTime get() = connectRetryPause
+
+    private class Check {
+        var client: KafkaProducer<String, String>? = null
+    }
+
+    private fun producerConfig(): MutableMap<String, String> {
+        val config: MutableMap<String, String> = HashMap()
+        config["bootstrap.servers"] = servers
+
+        config["key.serializer"] = "org.apache.kafka.common.serialization.StringSerializer"
+        config["value.serializer"] = "org.apache.kafka.common.serialization.StringSerializer"
+
+        configs?.forEach {
+            config[it.key] = it.value.toString()
+        }
+        return config
+    }
+
+    private fun createProducer(config: Map<String, String>): KafkaProducer<String, String> = try {
+        KafkaProducer.create(vertx, config)
+    } catch (e: KafkaException) {
+        throw e.cause ?: e // only the cause contains the reason
+    }
+
     override fun open(): Future<Unit> {
         return try {
-            val config: MutableMap<String, String> = HashMap()
-            config["bootstrap.servers"] = servers
-
-            config["key.serializer"] = "org.apache.kafka.common.serialization.StringSerializer"
-            config["value.serializer"] = "org.apache.kafka.common.serialization.StringSerializer"
-
-            configs?.forEach {
-                config[it.key] = it.value.toString()
-            }
-
-            producer = KafkaProducer.create(vertx, config)
+            producer = createProducer(producerConfig())
+            startCheck()
             logger.info("Kafka producer created for topic [$topicName]")
             Future.succeededFuture(Unit)
         } catch (e: LinkageError) {
@@ -49,8 +79,53 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
         val promise = Promise.promise<Unit>()
         producer?.close()
         producer = null
+        synchronized(this) {
+            check?.client?.close()
+            check = null
+        }
         promise.complete()
         return promise.future()
+    }
+
+    /**
+     * Asks for the topic until a broker answers. Without this an idle logger would not notice that they are reachable
+     * again. It needs its own producer, because the other one would answer from its cache.
+     */
+    @Synchronized
+    private fun startCheck() {
+        if (check != null || topicName == null || producer == null) return
+        checkTopic(Check().also { check = it })
+    }
+
+    private fun checkTopic(current: Check) {
+        // To create a producer can take a while, and it fails if the names of the brokers are unknown
+        vertx.executeBlocking(Callable { openCheck(current) }, false).compose { it!!.partitionsFor(topicName) }.onComplete { result ->
+            synchronized(this) {
+                if (check !== current) return@onComplete
+                if (result.succeeded()) {
+                    check = null
+                    current.client?.close()
+                    connectionStatus.connected()
+                } else {
+                    connectionStatus.disconnected(result.cause())
+                    vertx.setTimer(connectRetryTime) { checkTopic(current) }
+                }
+            }
+        }
+    }
+
+    private fun openCheck(current: Check): KafkaProducer<String, String> {
+        current.client?.let { return it }
+        val config = producerConfig()
+        config["max.block.ms"] = CHECK_TIMEOUT
+        config.computeIfPresent("client.id") { _, id -> "$id-check" }
+        config.remove("transactional.id")
+        val client = createProducer(config)
+        synchronized(this) {
+            if (check === current) return client.also { current.client = it }
+        }
+        client.close()
+        throw IllegalStateException("Kafka producer is closed")
     }
 
     override fun isEnabled(): Boolean {
@@ -72,12 +147,21 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
     private fun send(record: KafkaProducerRecord<String, String>, count: Int) {
         val client = checkNotNull(producer) { "Kafka producer is closed" }
         client.send(record).onSuccess { metadata ->
-            valueCounterOutput += count
+            valuesWritten(count)
+            connectionStatus.connected()
             logger.fine {
                 "Kafka send completed: topic=${metadata.topic} partition=${metadata.partition} offset=${metadata.offset} values=$count"
             }
         }.onFailure { error ->
             logger.log(Level.SEVERE, "Kafka send failed for topic [${record.topic()}]", error)
+            writeFailed()
+            valuesLost(count) // the block is not repeated
+            if (error is RetriableException || error is AuthenticationException || error is AuthorizationException) {
+                connectionStatus.disconnected(error)
+                if (producer === client) startCheck()
+            } else {
+                connectionStatus.error(error)
+            }
         }
     }
 }

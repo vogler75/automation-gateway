@@ -26,7 +26,9 @@ The response should be `{"data":{"__typename":"Query"}}`. Send other operations 
 | `POST /auth/logout` | Client must discard the token. Logout does not revoke a signed token. |
 | `POST /auth/users` | Admin creates a user with `username`, `password`, an array of `roles` and optional `email`. |
 | `DELETE /auth/users/{username}` | Admin removes an account. |
-| `GET /healthz`, `GET /ready` | Public status checks for the HTTP service. |
+| `GET /healthz` | Public. Shows that the HTTP service works. |
+| `GET /ready` | Public. Returns 503 while a driver or logger is not connected, see [monitoring](operations.md#monitor-an-installation). |
+| `GET /metrics` | Public. Metrics for Prometheus. `MetricsEnabled: false` removes this route. |
 
 Users are in memory. Restarting recreates the initial admin account. User administration checks the admin role. Do not rely on a viewer label to restrict GraphQL writes or SQL. See [access precautions](operations.md).
 
@@ -86,6 +88,20 @@ query RecentValues {
 ```
 
 For a fixed range supply `From` and `To` with ISO date-times including a UTC offset. Omit `LastSeconds` when supplying a fixed start. `ExecuteLogSQL(Log: ..., SQL: ...)` forwards SQL to a supporting logger. Restrict database permissions and API access accordingly.
+
+## Show the connection state
+
+`Connections` lists the drivers and loggers of the gateway. Both arguments are optional. `Type` is for example `OpcUaDriver` or `JdbcLogger`.
+
+```graphql
+query Problems {
+  Connections(Type: "OpcUaDriver", Id: "line1") {
+    Type Id State Since LastError LastErrorTime
+  }
+}
+```
+
+`State` is `Connected`, `Disconnected` or `Stopped`. `Since` is the time of the last change. `LastError` stays after a reconnect, compare `LastErrorTime` with `Since`. Passwords and tokens from the configuration are replaced with `***` in this text. The [configuration service](operations.md#configuration-administration) has the same information in the field `connection` of a component.
 
 ## Generate a typed OPC UA schema
 

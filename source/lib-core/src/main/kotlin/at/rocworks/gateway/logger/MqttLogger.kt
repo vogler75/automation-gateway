@@ -143,7 +143,7 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
                 promise.complete()
             } else {
                 if (it.succeeded()) client.disconnect()
-                promise.tryFail("Connect failed!")
+                promise.tryFail(if (it.failed()) connectErrorText(it.cause()) else "Connect failed!")
             }
         }
 
@@ -189,6 +189,8 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
         val wait = lock.withLock {
             if (connection !== client) return
             connection = null
+            connectionStatus.disconnected(reason)
+            if (inflight.isNotEmpty()) writeFailed()
             val now = System.nanoTime()
             val lost = inflight.values.toList()
             inflight.clear()
@@ -296,7 +298,7 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
             changed.signalAll()
             message
         }
-        valueCounterOutput += message.values
+        valuesWritten(message.values)
     }
 
     // A large message can need more time than the acknowledgement
@@ -321,6 +323,7 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
 
     private fun skipped(topic: String, values: Int, reason: String) = lock.withLock {
         skippedValues += values
+        valuesLost(values)
         val now = System.nanoTime()
         if (lastSkipWarning?.let { now - it < SKIP_WARNING_NANOS } != true) {
             logger.severe("Message for topic [${topic.take(200)}] can't be sent and is skipped: $reason. Skipped values: [$skippedValues]")

@@ -53,6 +53,7 @@ Subscribe to `mqtt/plant/path/sensors/temperature` on port 1884 to request `sens
 - Set `Id` explicitly. A missing ID becomes a random UUID. Records are keyed by component type and ID. Use distinct IDs, especially across loggers that share storage.
 - For driver IDs use ASCII letters, digits and underscores. Start with a letter for GraphQL field names. Match case in every topic.
 - `LogLevel` selects component logging, normally `INFO`. Use `FINE` temporarily with a compatible handler level.
+- `ReadinessCheck: false` on a driver or logger excludes it from [`/ready`](operations.md#readiness). The default is true.
 - `SubscribeOnStartup` on a driver takes relative strings such as `["path/sensors/temperature"]` for MQTT or `["node/i=2258"]` for OPC UA. The driver supplies the protocol and ID.
 
 ### Subscriptions that fail

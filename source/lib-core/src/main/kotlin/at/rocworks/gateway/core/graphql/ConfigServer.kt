@@ -192,6 +192,21 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     data class GqlMessage(val time: String, val level: String, val name: String, val message: String)
 
     private val componentsSchema = """
+    | enum ConnectionState {
+    |   Connected
+    |   Disconnected
+    |   Stopped
+    | }
+    | 
+    | type Connection {
+    |   state: ConnectionState
+    |   "Time of the last change of the state."
+    |   since: String
+    |   "Last error, it stays after a reconnect."
+    |   lastError: String
+    |   lastErrorTime: String
+    | }
+    | 
     | interface Component {
     |   id: ID
     |   type: ComponentType
@@ -201,6 +216,8 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   config: String
     |   "Log messages of the component."
     |   messages(last: Int): [Message]
+    |   "Connection of a driver or logger, null for servers."
+    |   connection: Connection
     | }
     |  
     | type ServerComponent implements Component {
@@ -209,6 +226,7 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   status: ComponentStatus
     |   config: String
     |   messages(last: Int): [Message]
+    |   connection: Connection
     | }
     | 
     | type DriverComponent implements Component {
@@ -217,6 +235,7 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   status: ComponentStatus
     |   config: String
     |   messages(last: Int): [Message]
+    |   connection: Connection
     | }
     |           
     | type LoggerComponent implements Component {
@@ -225,6 +244,7 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   status: ComponentStatus
     |   config: String
     |   messages(last: Int): [Message]
+    |   connection: Connection
     | }
     | 
     """
@@ -234,7 +254,8 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
         val group: Component.ComponentGroup,
         val type: Component.ComponentType,
         val status: Component.ComponentStatus,
-        val config: String
+        val config: String,
+        val connection: Map<String, String?>?
     )
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -274,7 +295,15 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
                 it.group,
                 it.type,
                 if (it.isEnabled()) Component.ComponentStatus.Enabled else Component.ComponentStatus.Disabled,
-                it.config.toString()
+                it.config.toString(),
+                it.getConnection()?.let { connection ->
+                    mapOf(
+                        "state" to connection.state.name,
+                        "since" to connection.since.toString(),
+                        "lastError" to connection.lastError,
+                        "lastErrorTime" to connection.lastErrorTime?.toString()
+                    )
+                }
             )
         }
     }

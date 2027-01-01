@@ -1,5 +1,6 @@
 package at.rocworks.gateway.core.mqtt
 
+import at.rocworks.gateway.core.service.ConnectionStatus.State
 import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
@@ -64,9 +65,11 @@ class MqttDriverTest {
         connection = endpoint
     }.exceptionHandler { }.listen(port, "127.0.0.1").get()
 
+    private lateinit var driver: MqttDriver
+
     private fun start(timeout: Long = 5000): MqttServer {
         val broker = startBroker()
-        val driver = MqttDriver(
+        driver = MqttDriver(
             JsonObject().put("Id", id).put("Host", "127.0.0.1").put("Port", broker.actualPort())
                 .put("Format", "Raw").put("ReconnectInterval", 50)
         )
@@ -186,5 +189,40 @@ class MqttDriverTest {
         assertEquals(setOf("a"), active)
         assertTrue(send("Unsubscribe", "a", "client", ":value").getBoolean("Ok"))
         waitFor("unsubscribe") { active.isEmpty() }
+    }
+
+    @Test
+    fun `the connection state follows the broker`() {
+        var broker = start()
+        assertEquals(State.Connected, driver.connectionStatus.current.state)
+        assertTrue(subscribe("a"))
+        publish("a", "1")
+        waitFor("value") { driver.metrics.valuesIn.get() == 1L }
+        repeat(2) {
+            val port = broker.actualPort()
+            broker.close().get() // closes the connections too
+            waitFor("connection loss") { driver.connectionStatus.current.state == State.Disconnected }
+            waitFor("failed attempt") { driver.connectionStatus.current.lastError!!.contains("refused") }
+            broker = startBroker(port)
+            waitFor("connection") { driver.connectionStatus.isConnected }
+        }
+        waitFor("subscription") { "a" in active }
+        assertEquals(1, driver.metrics.subscribedTopics!!())
+        vertx.undeploy(driver.deploymentID()).get()
+        Thread.sleep(200)
+        assertEquals(State.Stopped, driver.connectionStatus.current.state)
+    }
+
+    @Test
+    fun `the end of an older connection does not disturb the new one`() {
+        start()
+        val old = connection!!
+        vertx.deployVerticle(driver).get()
+        waitFor("new connection") { connection !== old }
+        val current = connection
+        old.close() // as a broker does when the same client connects again
+        Thread.sleep(300)
+        assertEquals(State.Connected, driver.connectionStatus.current.state)
+        assertTrue(connection === current)
     }
 }

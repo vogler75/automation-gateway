@@ -1,5 +1,6 @@
 package at.rocworks.gateway.logger
 
+import at.rocworks.gateway.core.service.ConnectionStatus.State
 import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
@@ -66,6 +67,7 @@ class JdbcLoggerTest {
         val prefix = "jdbc:fault:$id"
         val opened = CountDownLatch(1)
         val connections = AtomicInteger()
+        @Volatile var isReachable = true
         @Volatile var productName: String? = null
         /** A batch leaves this text out and only reports it in the result, like the driver of CrateDB */
         @Volatile var rejectedInBatch: String? = null
@@ -84,10 +86,12 @@ class JdbcLoggerTest {
         override fun connect(url: String, info: Properties): Connection? {
             if (!acceptsURL(url)) return null
             assertTrue(opened.await(10, TimeUnit.SECONDS))
+            if (!isReachable) throw SQLException("unreachable with secret-1", "08001")
             connections.incrementAndGet()
             val connection = DriverManager.getConnection(databaseUrl)
             return proxy(connection) { name, _, result ->
                 when {
+                    name == "isValid" -> isReachable
                     name == "prepareStatement" -> statement(connection, result() as PreparedStatement)
                     name == "getMetaData" && productName != null -> proxy(result() as DatabaseMetaData) { method, _, value ->
                         if (method == "getDatabaseProductName") productName else value()
@@ -186,6 +190,7 @@ class JdbcLoggerTest {
                 .mergeIn(config)
         )
         logger.maxRetryPause = 0
+        jdbcLogger = logger
         change(logger)
         vertx.deployVerticle(logger).get()
         waitFor("subscription") { subscriptions.get() > 0 }
@@ -197,6 +202,8 @@ class JdbcLoggerTest {
         Thread.sleep(50)
         driver.opened.countDown()
     }
+
+    private lateinit var jdbcLogger: JdbcLogger
 
     private fun names(numbers: Iterable<Int>) = numbers.map { "v$it" }
 
@@ -427,4 +434,37 @@ class JdbcLoggerTest {
         assertEquals(listOf("Infinity", "-Infinity", "NaN", "1e999", null), texts())
         assertEquals(listOf(null, null, null, null, 1.5), query("SELECT numericvalue FROM history ORDER BY sourcetime").map { it?.toDouble() })
     }
+
+    @Test
+    fun countsWrittenAndRejectedValues() {
+        createTable(30)
+        start((0 until 20).map { point(it, status = if (it == 7) "x".repeat(31) else "Good") })
+        waitFor("values") { texts().size == 19 }
+        waitFor("counters") { jdbcLogger.metrics.valuesLost.get() == 1L && jdbcLogger.metrics.valuesOut.get() == 19L }
+        assertEquals(20, jdbcLogger.metrics.valuesIn.get())
+        assertTrue(jdbcLogger.metrics.writeFailures.get() > 0)
+        assertEquals(State.Connected, jdbcLogger.connectionStatus.current.state)
+    }
+
+    @Test
+    fun noticesALostConnectionWithoutValues() {
+        createTable(30)
+        start(listOf(point(1)), JsonObject().put("Password", "secret-1").put("Username", "SA")) {
+            it.idleCheckTime = 20
+            it.connectRetryPause = 50
+        }
+        waitFor("connection") { jdbcLogger.connectionStatus.isConnected }
+        Thread.sleep(200)
+        assertTrue(jdbcLogger.connectionStatus.isConnected) // an idle logger stays connected
+        repeat(2) {
+            driver.isReachable = false
+            waitFor("connection loss") { jdbcLogger.connectionStatus.current.let { it.state == State.Disconnected && it.lastError!!.contains("unreachable") } }
+            assertTrue(!jdbcLogger.connectionStatus.current.lastError!!.contains("secret-1"))
+            driver.isReachable = true
+            waitFor("connection") { jdbcLogger.connectionStatus.isConnected }
+        }
+        publish(listOf(point(2)))
+        waitFor("value") { texts() == names(1..2) }
+    }
+
 }

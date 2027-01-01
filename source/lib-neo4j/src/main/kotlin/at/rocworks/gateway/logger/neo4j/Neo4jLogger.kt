@@ -23,6 +23,7 @@ import kotlin.Unit
 import org.neo4j.driver.*
 import org.neo4j.driver.Values.parameters
 import org.neo4j.driver.exceptions.ClientException
+import org.neo4j.driver.exceptions.SecurityException
 
 import java.time.Duration
 import java.time.Instant
@@ -263,16 +264,14 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
     override fun writeExecutor() {
         val opcNodes = mutableListOf<DataPoint>()
         val mqttNodes = mutableListOf<DataPoint>()
-        pollDatapointBlock { point ->
+        val size = pollDatapointBlock { point ->
             logger.finest { "Write topic ${point.topic}" }
             when (val systemType = point.topic.systemType) {
                 Topic.SystemType.Opc -> {
                     opcNodes.add(point)
-                    valueCounterOutput ++
                 }
                 Topic.SystemType.Mqtt -> {
                     mqttNodes.add(point)
-                    valueCounterOutput ++
                 }
                 else -> {
                     logger.warning("$systemType not supported!")
@@ -283,9 +282,21 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
             if (opcNodes.isNotEmpty()) writeOpcNodes(opcNodes)
             if (mqttNodes.isNotEmpty()) writeMqttNodes(mqttNodes)
             commitDatapointBlock()
+            val written = opcNodes.size + mqttNodes.size
+            valuesWritten(written)
+            valuesLost(size - written)
+            if (written > 0) connectionStatus.connected()
         } catch (e: Exception) {
             logger.severe("Error writing batch [${e.message}]")
+            writeFailed()
+            // The server has refused the values, but not the user
+            if (e is ClientException && e !is SecurityException) connectionStatus.error(e) else connectionStatus.disconnected(e)
         }
+    }
+
+    override fun checkConnection(): Boolean {
+        driver.verifyConnectivity()
+        return true
     }
 
     private fun writeOpcNodes(dataPoints: List<DataPoint>) {

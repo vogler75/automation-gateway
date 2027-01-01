@@ -10,6 +10,8 @@ import org.apache.hc.core5.http.HttpHost
 import org.apache.hc.client5.http.auth.AuthScope
 import org.apache.hc.client5.http.auth.UsernamePasswordCredentials
 import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider
+import org.opensearch.client.Request
+import org.opensearch.client.ResponseException
 import org.opensearch.client.RestClient
 import org.opensearch.client.json.jackson.JacksonJsonpMapper
 import org.opensearch.client.opensearch.OpenSearchClient
@@ -79,13 +81,25 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
                 AuthScope(httpHost),
                 UsernamePasswordCredentials(username, password.toCharArray())
             )
+            try {
+                restClient.performRequest(Request("HEAD", "/"))
+            } catch (e: ResponseException) {
+                val status = e.response.statusLine.statusCode
+                if (status == 401 || status >= 500) {
+                    restClient.close()
+                    throw e
+                }
+                logger.fine { "OpenSearch answers with [${e.message}]" } // the user can be allowed to write only
+            } catch (e: Exception) {
+                restClient.close()
+                throw e
+            }
             client = OpenSearchClient(transport)
             logger.info("OpenSearch connected.")
             result.complete()
         } catch (e: Exception) {
             logger.severe("OpenSearch connect failed! [${e.message}]")
             client = null
-            e.printStackTrace()
             result.fail(e)
         }
         return result.future()
@@ -139,10 +153,15 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
                         }
                     }
                     commitDatapointBlock()
-                    valueCounterOutput += bulkOperations.size
+                    val rejected = result.items().count { it.error() != null }
+                    valuesWritten(bulkOperations.size - rejected)
+                    valuesLost(rejected)
+                    connectionStatus.connected()
                 }
             } catch (e: Exception) {
                 logger.severe("Error writing batch [${e.message}]")
+                writeFailed()
+                connectionStatus.disconnected(e)
             }
         }
 

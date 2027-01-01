@@ -168,6 +168,8 @@ class ImplyLogger(config: JsonObject) : LoggerBase(config) {
             if (result) commitDatapointBlock()
         } catch (e: Exception) {
             logger.warning("Failed to write data to Druid. [${e.message}]")
+            writeFailed()
+            connectionStatus.disconnected(e)
         }
     }
 
@@ -178,7 +180,10 @@ class ImplyLogger(config: JsonObject) : LoggerBase(config) {
             batch.add(record)
         }
         return if (batch.isNotEmpty()) {
-            writeToDruid(batch)
+            writeToDruid(batch).onSuccess {
+                valuesWritten(batch.size)
+                connectionStatus.connected()
+            }
         } else {
             Future.succeededFuture(false)
         }
@@ -202,7 +207,7 @@ class ImplyLogger(config: JsonObject) : LoggerBase(config) {
                             promise.fail("Failed to send data to Apache Druid. HTTP error code: $statusCode body: ${ar.result().bodyAsString()}")
                         }
                     } else {
-                        promise.fail("Failed to send data to Apache Druid.")
+                        promise.fail("Failed to send data to Apache Druid. ${ar.cause().message}")
                     }
                 }
         } catch (e: Exception) {

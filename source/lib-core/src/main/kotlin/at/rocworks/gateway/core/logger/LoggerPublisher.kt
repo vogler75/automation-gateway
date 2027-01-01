@@ -75,6 +75,8 @@ abstract class LoggerPublisher(config: JsonObject) : LoggerBase(config) {
             if (flush()) commitDatapointBlock()
         } catch (e: Exception) {
             logger.severe("Error writing batch [${e.message}]")
+            writeFailed()
+            connectionStatus.error(e)
         }
     }
 
@@ -87,6 +89,8 @@ abstract class LoggerPublisher(config: JsonObject) : LoggerBase(config) {
                 if (flush()) commitDatapointBlock()
             } catch (e: Exception) {
                 logger.severe("Error writing batch [${e.message}]")
+                writeFailed()
+                connectionStatus.error(e)
             }
         }
     }

@@ -57,7 +57,7 @@ A skipped bulk message contains all values of the block. With `Qos` 0 the logger
 
 ### Metrics of a logger
 
-Every logger publishes its throughput once per second on the topic `logger/<id>/metrics` of the [integrated MQTT server](mqtt.md#integrated-mqtt-server), for example `{"Input v/s":120,"Output v/s":120,"Queue Size":0}`.
+Every logger publishes its throughput once per second on the topic `logger/<id>/metrics` of the [integrated MQTT server](mqtt.md#integrated-mqtt-server), for example `{"Input v/s":120,"Output v/s":120,"Queue Size":0}`. The [metrics for Prometheus](operations.md#metrics-for-prometheus) also contain the lost values, the failed writes and the connection.
 
 ## Publish to Apache Kafka
 
@@ -76,7 +76,7 @@ Loggers:
 
 `Servers` defaults to `localhost:9092` and `TopicName` to `Gateway`. `Configs` supplies Kafka producer properties. Single records use the resolved browse path or node as key unless overridden by `KeyName`. Bulk records omit that key. The producer converts buffers to strings. Use JSON for interoperability. Binary Sparkplug payloads can be corrupted by string conversion.
 
-To verify delivery, set the Kafka logger's `LogLevel` to `FINE` and check for `Kafka send completed` with the expected topic, partition and offset. A nonnegative offset confirms the broker assigned the record an offset. With `acks=0` the producer cannot confirm delivery. The earlier `Got value` message only shows that the logger received input. Producer creation alone does not confirm broker connectivity.
+To verify delivery, set the Kafka logger's `LogLevel` to `FINE` and check for `Kafka send completed` with the expected topic, partition and offset. A nonnegative offset confirms the broker assigned the record an offset. With `acks=0` the producer cannot confirm delivery. The earlier `Got value` message only shows that the logger received input. Producer creation alone does not confirm broker connectivity. The logger asks for the topic at startup and after a failed delivery until a broker answers, and shows the result as its [connection state](operations.md#connection-state). With `Topic` authorization the user needs the permission to describe the topic.
 
 ## MQTT and Kafka payload formats
 

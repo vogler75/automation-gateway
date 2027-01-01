@@ -7,6 +7,8 @@ import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.service.Common
 import at.rocworks.gateway.core.service.Component
 import at.rocworks.gateway.core.service.ComponentLogger
+import at.rocworks.gateway.core.service.ComponentMetrics
+import at.rocworks.gateway.core.service.ConnectionStatus
 import at.rocworks.gateway.core.service.SubscribeRetry
 import at.rocworks.gateway.core.service.TopicSubscriber
 import io.vertx.core.Future
@@ -28,6 +30,13 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     protected val id: String = config.getString("Id", "")
     protected val logger: Logger = ComponentLogger.getLogger(this::class.java.simpleName, id)
     protected val eventBus = EventBus(logger)
+
+    /** The logger has to report here when it loses its connection, or if a write works or not when it has no permanent one. */
+    final override val connectionStatus = ConnectionStatus(config)
+    final override val metrics = ComponentMetrics()
+
+    /** False if [open] does not show whether the destination is reachable. Then the logger has to report it. */
+    protected open val isConnectedWhenOpen = true
 
     protected val topicsWithConfig : List<Pair<Topic, JsonObject>>
     private val topics : List<Topic>
@@ -65,16 +74,18 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
         when (writeParameterQueueType) {
             "MEMORY" -> {
-                writeQueue = LoggerQueueMemory(logger, writeParameterQueueSize, writeParameterBlockSize, writeQueuePollTimeout)
+                writeQueue = LoggerQueueMemory(logger, writeParameterQueueSize, writeParameterBlockSize, writeQueuePollTimeout, ::valuesLost)
             }
             "DISK" -> {
-                writeQueue = LoggerQueueDisk(id, logger, writeParameterQueueSize, writeParameterBlockSize, writeQueuePollTimeout, writeParameterDiskPath)
+                writeQueue = LoggerQueueDisk(id, logger, writeParameterQueueSize, writeParameterBlockSize, writeQueuePollTimeout, writeParameterDiskPath, ::valuesLost)
             }
             else -> {
-                writeQueue = LoggerQueueMemory(logger, writeParameterQueueSize, writeParameterBlockSize, writeQueuePollTimeout)
+                writeQueue = LoggerQueueMemory(logger, writeParameterQueueSize, writeParameterBlockSize, writeQueuePollTimeout, ::valuesLost)
                 logger.severe("Unknown queue type [$writeParameterQueueType]! will use memory queue type!")
             }
         }
+
+        metrics.queue = writeQueue
 
         topicsWithConfig = config
             .getJsonArray("Logging", JsonArray())
@@ -119,14 +130,17 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
                         if (result.succeeded()) closeConnection()
                         connectPromise.fail("Logger is stopped")
                     } else if (result.succeeded()) {
+                        if (isConnectedWhenOpen) connectionStatus.connected()
                         connectPromise.complete()
                     } else {
+                        connectionStatus.disconnected(result.cause())
                         logger.warning("Connect failed!")
                         vertx.setTimer(connectRetryTime) { connect(connectPromise, run) }
                     }
                 }
             } catch (e: Exception) {
                 logger.warning("Error in connect [${e.message}]")
+                if (run?.stopped != true) connectionStatus.disconnected(e)
                 connectPromise.fail(e)
             }
         })
@@ -175,13 +189,35 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         try {
             while (!run.stopped && !isEnabled()) Thread.sleep(1000)
             if (!run.stopped) logger.info("Writer thread started with queue size [${writeQueue.getCapacity()}]")
+            lastActivity = System.nanoTime()
             while (!run.stopped) {
                 writeExecutor()
+                checkIdleConnection(run)
             }
         } finally {
             run.writerEnded.complete()
         }
     }
+
+    /** Milliseconds without values until the connection is checked */
+    internal var idleCheckTime = 10_000L
+    private var lastActivity = 0L // belongs to the writer thread
+
+    private fun checkIdleConnection(run: Run) {
+        if (System.nanoTime() - lastActivity < idleCheckTime * 1_000_000) return
+        try {
+            if (isEnabled() && checkConnection()) connectionStatus.connected()
+        } catch (e: Exception) {
+            if (!run.stopped) connectionStatus.disconnected(e)
+        }
+        lastActivity = System.nanoTime()
+    }
+
+    /**
+     * Called by the writer thread when there was nothing to write for a while. For loggers with a permanent connection,
+     * which would not notice its loss without values. Returns false if nothing was checked, and fails if it is lost.
+     */
+    protected open fun checkConnection(): Boolean = false
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
@@ -194,6 +230,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     override fun stop(stopPromise: Promise<Void>) {
         super.stop()
         stopRun(currentRun).onComplete(stopPromise)
+        connectionStatus.stopped()
     }
 
     private fun openQueue(run: Run, startPromise: Promise<Void>) {
@@ -202,6 +239,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
             run.ended.tryComplete()
             return
         }
+        connectionStatus.started()
         vertx.executeBlocking(Callable { writeQueue.open() }, false).onComplete { result ->
             if (result.succeeded()) {
                 if (run.stopped) closeQueue(run) else startRun(run)
@@ -209,6 +247,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
                 val error = result.cause().toString()
                 if (error != run.lastQueueError) logger.severe("Can't open the queue, try again until it works [$error]")
                 run.lastQueueError = error
+                connectionStatus.disconnected(result.cause())
                 vertx.setTimer(queueRetryWaitTime) { openQueue(run, startPromise) }
             }
             // Don't wait for the queue or the connection, because Vert.x can only stop components that are started
@@ -234,7 +273,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
         periodicMetricCalculator = vertx.setPeriodic(1000, ::metricCalculator)
         writerThread(run)
-        topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, ::valueConsumerDataPoint).also { it.start() }
+        topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, ::subscriptionsFailed, ::valueConsumerDataPoint).also { it.start() }
     }
 
     /** The returned future completes when the writer thread has ended and the queue is closed. */
@@ -278,13 +317,29 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     abstract fun writeExecutor()
 
-    private var valueCounterInput : Int = 0
-    @Volatile var valueCounterOutput : Int = 0
+    /** Only values that the destination has got */
+    protected fun valuesWritten(count: Int) {
+        metrics.valuesOut.addAndGet(count.toLong())
+    }
+
+    /** Values that are never written */
+    protected fun valuesLost(count: Int) {
+        metrics.valuesLost.addAndGet(count.toLong())
+    }
+
+    /** An attempt to write has failed, no matter if it is repeated. */
+    protected fun writeFailed() {
+        metrics.writeFailures.incrementAndGet()
+    }
+
+    private fun subscriptionsFailed(count: Int) {
+        metrics.subscriptionFailures.addAndGet(count.toLong())
+    }
 
     private fun valueConsumerDataPoint(data: DataPoint) {
         logger.fine("Consume Internal: ${data.topic}")
 
-        valueCounterInput++
+        metrics.valuesIn.incrementAndGet()
 
         try {
             val topic = data.topic
@@ -298,7 +353,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     }
 
     private fun valueConsumerJsonObject(data: JsonObject) {
-        valueCounterInput++
+        metrics.valuesIn.incrementAndGet()
         try {
             val topic = Topic.decodeFromJson(data.getJsonObject("Topic"))
             val value = TopicValue.decodeFromJson(data.getJsonObject("Value"))
@@ -311,21 +366,27 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         }
     }
 
-    protected fun pollDatapointBlock(execute: (DataPoint)->Unit): Int = writeQueue.pollBlock(execute)
+    protected fun pollDatapointBlock(execute: (DataPoint)->Unit): Int = writeQueue.pollBlock(execute).also {
+        if (it > 0) lastActivity = System.nanoTime()
+    }
 
     protected fun extendDatapointBlock(maxCount: Int, execute: (DataPoint)->Unit): Int = writeQueue.extendBlock(maxCount, execute)
 
     protected fun commitDatapointBlock() = writeQueue.pollCommit()
 
     private var t1: Instant = Instant.now()
+    private var lastInput = 0L
+    private var lastOutput = 0L
     @Suppress("UNUSED_PARAMETER")
     private fun metricCalculator(jobId: Long) {
         val t2 = Instant.now()
         val d = Duration.between(t1, t2).toMillis() / 1000.0
+        val input = metrics.valuesIn.get()
+        val output = metrics.valuesOut.get()
         if (d>0) {
             val topic = "logger/${this.id}/metrics"
-            val vsInput = (valueCounterInput / d).roundToInt()
-            val vsOutput = (valueCounterOutput / d).roundToInt()
+            val vsInput = ((input - lastInput) / d).roundToInt()
+            val vsOutput = ((output - lastOutput) / d).roundToInt()
             val result = JsonObject()
             result.put("Input v/s", vsInput)
             result.put("Output v/s", vsOutput)
@@ -336,8 +397,8 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
             eventBus.publishJsonValue(vertx, topic, result)
         }
         t1 = t2
-        valueCounterInput = 0
-        valueCounterOutput = 0
+        lastInput = input
+        lastOutput = output
     }
 
     open fun getAdditionalMetrics(): JsonObject {

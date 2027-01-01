@@ -140,3 +140,19 @@ Clients that published with QoS 1 or 2 stopped after a few messages, and clients
 - **Own extensions:** Code that uses the event bus of the gateway finds topics without a driver now under `Raw/<topic>`.
 
 See [Delivery to and from clients](doc/mqtt.md#delivery-to-and-from-clients) for details.
+
+### `/ready` now returns 503 when a driver or logger is not connected
+
+**Check this before upgrading if Kubernetes, a load balancer or a monitoring tool uses `/ready`.** Before, it always returned 200. Now all enabled drivers and loggers must be connected. See [issue 24](https://github.com/vogler75/automation-gateway/issues/24).
+
+- **Previous behavior:** Set `ReadinessCheck: false` on each driver and logger that should not count, or use `/healthz`. It is unchanged and does not depend on the connections.
+- **Response:** The status is `NOT_READY` and the body names the components that are not connected.
+- **Connection state:** The new GraphQL query `Connections` shows for each driver and logger whether it is connected, since when, and the last error. The configuration service has the new field `connection`.
+- **Prometheus:** `/metrics` on the GraphQL server offers metrics of the drivers and loggers, for example the connection, received, written and lost values and the size of the queue. It needs no login. `MetricsEnabled: false` on the GraphQL server turns it off.
+- **Lost connections:** The JDBC, IoTDB and Neo4j loggers now check the connection every 10 seconds when there are no values.
+- **Enable and disable at runtime:** A driver that is disabled before its first connection now stops as soon as it could connect. Before, it kept running. Enabling a component that is already running has no effect anymore.
+- **OpenSearch logger:** It checks the server and the login when it connects and tries again until they work.
+- **Kafka logger:** It asks for its topic at startup and after a failed delivery, to find out whether the brokers are reachable.
+- **`Output v/s`:** The Imply logger now reports it. The Neo4j and OpenSearch loggers only count values that were written.
+
+See [Monitor an installation](doc/operations.md#monitor-an-installation) for details.

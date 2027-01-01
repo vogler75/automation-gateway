@@ -72,10 +72,13 @@ class OpcUaDriverWriteTest {
         }
     }
 
+    private lateinit var driver: OpcUaDriver
+
     private fun start(withTime: Boolean = false) {
         val config = JsonObject().put("Id", id).put("EndpointUrl", "opc.tcp://127.0.0.1:$port").put("RequestTimeout", 2000)
             .put("WriteParameters", JsonObject().put("WithTime", withTime))
-        vertx.deployVerticle(OpcUaDriver(config)).get()
+        driver = OpcUaDriver(config)
+        vertx.deployVerticle(driver).get()
     }
 
     private fun request(operation: String, request: JsonObject) = vertx.eventBus().request<JsonObject>("Opc/$id/$operation", request).get().body()
@@ -370,4 +373,15 @@ class OpcUaDriverWriteTest {
             client.disconnect()
         }
     }
+
+    @Test
+    fun `writes are counted`() {
+        server.addTyped("a", NodeIds.Int32, 0)
+        start()
+        write(listOf("a", "missing"), listOf(1, 2))
+        publishText("a", "3")
+        publishText("missing", "4")
+        waitFor("results") { driver.metrics.valuesOut.get() == 2L && driver.metrics.writeFailures.get() == 2L }
+    }
+
 }

@@ -132,6 +132,7 @@
             "additionalProperties": false,
             "properties": {
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
@@ -161,6 +162,7 @@
             "additionalProperties": false,
             "properties": {  
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
@@ -179,6 +181,7 @@
             "additionalProperties": false,
             "properties": {
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
@@ -205,6 +208,7 @@
             "additionalProperties": false,
             "properties": {  
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
@@ -226,6 +230,7 @@
             "additionalProperties": false,
             "properties": {  
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
@@ -243,6 +248,7 @@
             "additionalProperties": false,
             "properties": {  
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
@@ -261,6 +267,7 @@
             "additionalProperties": false,
             "properties": {  
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
@@ -278,6 +285,7 @@
             "additionalProperties": false,
             "properties": {  
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
@@ -379,6 +387,7 @@
                 "LogLevel": {
                     "$ref": "#/definitions/LogLevel"
                 },
+                "MetricsEnabled": { "type": "boolean", "default": true, "description": "Offer metrics for Prometheus on /metrics" },
                 "AuthEnabled": { "type": "boolean", "default": true },
                 "JWTSecret": { "type": "string" },
                 "WriteSchemaToFile": {
@@ -537,6 +546,7 @@
             "properties": {
                 "SubscribeOnStartup": { "type": "array", "items": { "type": "string" } },
                 "Id": { "type": "string" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "Host": { "type": "string" },
@@ -586,6 +596,7 @@
                 "Id": {
                     "type": "string"
                 },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": {
                     "type": "boolean"
                 },
@@ -733,6 +744,7 @@
                 "Id": {
                     "type": "string"
                 },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
                 "Enabled": {
                     "type": "boolean"
                 },

@@ -187,6 +187,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
     private var writeConnection: Connection? = null
     @Volatile
     private var readConnection: Connection? = null
+    private var canCheckConnection = false // not every driver supports it
     private var databaseProductName = ""
 
     override fun open(): Future<Unit> {
@@ -239,6 +240,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
                 }.forEach { sql -> createTable(connection, sql) }
             }
 
+            canCheckConnection = isValid(connection)
             this.readConnection = getConnection()
             // The writer thread uses the connection as soon as it is set
             this.writeConnection = connection
@@ -339,6 +341,8 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
 
     /** Upper limit of the milliseconds between two attempts, in addition to the pause of the queue */
     internal var maxRetryPause = 10_000L
+    internal var connectRetryPause = 5_000L
+    override val connectRetryTime get() = connectRetryPause
 
     // All of this belongs to the writer thread
     private var block: List<DataPoint> = listOf()
@@ -352,6 +356,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
     override fun writeExecutor() {
         val connection = this.writeConnection
         if (connection == null || connection.isClosed) {
+            if (connectionStatus.isConnected) connectionStatus.disconnected("Connection is closed")
             if (!isStopping()) reconnect()
             Thread.sleep(100)
             return
@@ -395,6 +400,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
                 failedRows = 0
                 continue
             }
+            writeFailed()
             val failure = rollback(connection, error)
             val connectionLost = failure == Failure.CONNECTION || failure == Failure.READ_ONLY
             if (failure == Failure.CONNECTION) part.connectionFailures++
@@ -421,15 +427,27 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
                     addRowsForProof()
                 }
             }
-            if (connectionLost) {
-                closeConnections()
-                if (!isStopping()) reconnect()
-            }
+            if (connectionLost) connectionLost(messageOf(error)) else connectionStatus.error(messageOf(error))
             if (pending.isEmpty()) return true
             logger.severe("Error writing batch, repeat it later [${messageOf(error)}]")
             return false
         }
         return true
+    }
+
+    private fun connectionLost(reason: String) {
+        connectionStatus.disconnected(reason)
+        closeConnections()
+        if (!isStopping()) reconnect()
+    }
+
+    override fun checkConnection(): Boolean {
+        val connection = this.writeConnection
+        if (connection == null || !canCheckConnection) return false
+        if (isValid(connection)) return true
+        logger.warning("The connection is lost, connect again")
+        connectionLost("Connection lost")
+        return false
     }
 
     private fun split(part: Part) {
@@ -462,7 +480,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
             connection.commit()
             val before = written
             val rejected = part.rows.filterIndexed { index, _ -> results.getOrNull(index) == Statement.EXECUTE_FAILED }
-            valueCounterOutput += part.rows.size - rejected.size
+            valuesWritten(part.rows.size - rejected.size)
             // An ignored duplicate has the result 0, and doesn't show that the database can write
             written += results.count { it != 0 && it != Statement.EXECUTE_FAILED }
             if (written > before) failedAttempts = 0
@@ -562,6 +580,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
         if (isDuplicateKey(error)) {
             duplicateRows.add { "$value, the table already has a value with the same key" }
         } else {
+            valuesLost(1)
             skippedRows.add {
                 val hint = if (isTextTooLong(error)) ". A column of the table is too short, see \"Column sizes\" in doc/databases.md" else ""
                 "$value, the database rejected it [${messageOf(error)}]$hint"

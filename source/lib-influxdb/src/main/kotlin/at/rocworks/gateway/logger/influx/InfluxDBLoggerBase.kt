@@ -177,8 +177,12 @@ abstract class InfluxDBLoggerBase<T : Any>(config: JsonObject) : LoggerBase(conf
             addPart(block)
         }
 
+        val before = written
         val failure = writePending()
         if (failure != null) {
+            // If others were written, the values can be the reason
+            if (failure.isUnavailable || written == before) connectionStatus.disconnected(failure.message ?: "Write failed")
+            else connectionStatus.error(failure.message ?: "Write failed")
             logFailure(failure)
             pauseAfter(failure)
         } else if (pending.isEmpty()) {
@@ -298,10 +302,12 @@ abstract class InfluxDBLoggerBase<T : Any>(config: JsonObject) : LoggerBase(conf
             val client = session ?: return WriteFailure(0, "Not connected", isSent = false)
             writeLines(client, part.lines.joinToString("\n") { it.text })
         } catch (e: Exception) {
+            writeFailed()
             return generateSequence<Throwable>(e) { it.cause }.filterIsInstance<WriteFailure>().firstOrNull()
                 ?: WriteFailure(0, e.toString(), e)
         }
-        valueCounterOutput += part.lines.size
+        valuesWritten(part.lines.size)
+        connectionStatus.connected()
         written += part.lines.size
         if (part.failures > 0) recoveredAt = written
         failedAttempts = 0
@@ -336,6 +342,7 @@ abstract class InfluxDBLoggerBase<T : Any>(config: JsonObject) : LoggerBase(conf
     }
 
     private fun skip(dp: DataPoint, reason: String?) {
+        valuesLost(1)
         skippedPoints.add {
             "Value of [${dp.topic.topicName}] with source time [${dp.value.sourceTimeAsISO()}] skipped, it can not be written [$reason]"
         }

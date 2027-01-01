@@ -1,3 +1,4 @@
+import at.rocworks.gateway.core.service.ConnectionStatus.State
 import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
@@ -516,4 +517,22 @@ class Plc4xDriverTest {
         Thread.sleep(1200)
         assertEquals(listOf(1, 2), first)
     }
+
+    @Test
+    fun `the connection state follows the device`() {
+        modbus.registers[1] = 1
+        startModbus()
+        assertEquals(State.Connected, driver.connectionStatus.current.state)
+        val values = subscribe("holding-register:1:INT")
+        waitFor("value") { values.lastOrNull() == 1 }
+        assertEquals(1, driver.metrics.valuesIn.get())
+        assertEquals(1, driver.metrics.subscribedTopics!!())
+        modbus.switchOff()
+        waitFor("connection loss") { driver.connectionStatus.current.let { it.state == State.Disconnected && it.lastError != null } }
+        modbus.switchOn()
+        waitFor("connection") { driver.connectionStatus.isConnected }
+        vertx.undeploy(deployment).get()
+        assertEquals(State.Stopped, driver.connectionStatus.current.state)
+    }
+
 }

@@ -1,10 +1,13 @@
 package at.rocworks.gateway.core.driver
 
+import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.EventBus
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.service.Component
 import at.rocworks.gateway.core.service.ComponentLogger
+import at.rocworks.gateway.core.service.ComponentMetrics
+import at.rocworks.gateway.core.service.ConnectionStatus
 import at.rocworks.gateway.core.service.ServiceHandler
 import at.rocworks.gateway.core.service.SubscribeRetry
 
@@ -40,6 +43,11 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     private var messageHandlers: List<MessageConsumer<*>> = ArrayList()
 
     private val registry = Registry()
+
+    /** The driver has to report each change of its connection here. */
+    final override val connectionStatus = ConnectionStatus(config)
+    final override val metrics = ComponentMetrics().also { it.subscribedTopics = registry.activeCount::get }
+
     private var attempts = 0
     @Volatile protected var stopped = false
         private set
@@ -75,6 +83,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         logger.fine { "Driver start [$id]" }
         super.start()
         stopped = false
+        connectionStatus.started()
         vertx.executeBlocking(Callable {
             try {
                 connect().onComplete { result ->
@@ -86,20 +95,28 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
                             subscribeOnStartup()
                             startPromise.complete()
                         } else {
+                            startFailed(result.cause())
                             startPromise.fail(result.cause().message)
                         }
                     }
                 }
             } catch (e: Exception) {
+                startFailed(e)
                 startPromise.fail(e)
             }
         })
+    }
+
+    private fun startFailed(error: Throwable) {
+        connectionStatus.disconnected(error)
+        connectionStatus.stopped()
     }
 
     override fun stop(stopPromise: Promise<Void>) {
         logger.info("Driver stop [$id]")
         super.stop()
         stopped = true
+        connectionStatus.stopped()
         // Not ordered, a driver can still be busy with subscriptions
         vertx.executeBlocking(Callable {
             try {
@@ -111,6 +128,16 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
                 stopPromise.fail(e)
             }
         }, false)
+    }
+
+    /** To be used for all values that the driver receives. */
+    protected fun publishDataPoint(value: DataPoint) {
+        metrics.valuesIn.incrementAndGet()
+        eventBus.publishDataPoint(vertx, value)
+    }
+
+    protected fun countWrite(succeeded: Boolean) {
+        (if (succeeded) metrics.valuesOut else metrics.writeFailures).incrementAndGet()
     }
 
     private fun registerService() {
@@ -270,6 +297,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
             subscription.clients.addAll(waiting.keys)
             waiting.values.forEach { it.complete() }
         } else {
+            metrics.subscriptionFailures.incrementAndGet()
             subscription.state = Registry.State.Idle
             subscription.error = result.cause().message ?: result.cause().toString()
             subscription.clients.removeAll(waiting.keys)

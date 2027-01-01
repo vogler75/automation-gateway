@@ -130,7 +130,7 @@ class BacNetServer(config: JsonObject) : Component(config) {
                 writeValueThread = writerThread()
 
                 logger.info("Subscribing to [${topics.size}] topics")
-                topicSubscriber = TopicSubscriber(vertx, logger, id, topics.map { it.first }, subscribeRetry, ::valueConsumerDataPoint).also { it.start() }
+                topicSubscriber = TopicSubscriber(vertx, logger, id, topics.map { it.first }, subscribeRetry, onMessage = ::valueConsumerDataPoint).also { it.start() }
 
                 device.sendLocalBroadcast(device.getIAm())
                 logger.info("BACnet server started on port [$port] with device ID [$deviceId], sent I-Am broadcast")

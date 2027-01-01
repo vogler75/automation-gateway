@@ -34,7 +34,7 @@ class AuthController(
         router.post("/auth/login").handler(this::handleLogin)
 
         // Protected endpoints (require authentication)
-        val authHandler = JWTAuthHandler(authService, exemptPaths = setOf("/auth/login", "/healthz", "/ready"))
+        val authHandler = JWTAuthHandler(authService, exemptPaths = setOf("/auth/login", "/healthz", "/ready", "/metrics"))
         router.get("/auth/me").handler(authHandler).handler(this::handleGetCurrentUser)
         router.post("/auth/logout").handler(authHandler).handler(this::handleLogout)
 

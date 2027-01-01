@@ -9,7 +9,8 @@ class LoggerQueueMemory(
     private val logger: Logger,
     private val writeParameterQueueSize: Int,
     private val writeParameterBlockSize: Int,
-    private val writeQueuePollTimeout: Long
+    private val writeQueuePollTimeout: Long,
+    private val onLost: (Int) -> Unit = {}
 ) : ILoggerQueue {
     private val writeValueQueue = ArrayBlockingQueue<DataPoint>(writeParameterQueueSize)
     private var writeValueQueueFull = false
@@ -19,6 +20,7 @@ class LoggerQueueMemory(
     override fun isQueueFull(): Boolean = writeValueQueueFull
     override fun getCapacity(): Int = writeParameterQueueSize
     override fun getSize(): Int = writeValueQueue.size
+    override val isSizeInBytes get() = false
 
     override fun add(dp: DataPoint) {
         try {
@@ -28,6 +30,7 @@ class LoggerQueueMemory(
                 logger.warning("Logger write queue not full anymore. [${getSize()}]")
             }
         } catch (e: IllegalStateException) {
+            onLost(1)
             if (!writeValueQueueFull) {
                 writeValueQueueFull = true
                 logger.warning("Logger write queue is full! [${getSize()}]")
@@ -52,7 +55,7 @@ class LoggerQueueMemory(
                 if (point.value.sourceTime.epochSecond > 0) {
                     outputBlock.add(point)
                     handler(point)
-                }
+                } else onLost(1)
                 point = if (outputBlock.size < writeParameterBlockSize) pollNoWait() else null
             }
             return outputBlock.size
@@ -67,7 +70,7 @@ class LoggerQueueMemory(
                 outputBlock.add(point)
                 handler(point)
                 count++
-            }
+            } else onLost(1)
         }
         return count
     }

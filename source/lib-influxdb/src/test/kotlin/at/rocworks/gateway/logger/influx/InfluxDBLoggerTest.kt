@@ -1,5 +1,6 @@
 package at.rocworks.gateway.logger.influx
 
+import at.rocworks.gateway.core.service.ConnectionStatus.State
 import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
@@ -188,11 +189,14 @@ class InfluxDBLoggerTest {
         logger.maxRetryPause = 100
         logger.connectRetryPause = 50
         change(logger)
+        influxLogger = logger
         val before = subscriptions.get()
         val deployment = vertx.deployVerticle(logger).get()
         waitFor("subscription") { subscriptions.get() > before }
         return deployment
     }
+
+    private lateinit var influxLogger: InfluxDBLoggerBase<*>
 
     private fun skipped() = log.filter { it.contains("skipped, it can not be written") }
 
@@ -464,4 +468,24 @@ class InfluxDBLoggerTest {
         start(version, config)
         waitFor("values") { influx.texts() == names(0 until 50) }
     }
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun reportsConnectionAndCounters(version: Int) {
+        start(version)
+        influx.isRejected = { it.contains("\"v3\"") }
+        publish(points(0 until 10))
+        val metrics = influxLogger.metrics
+        waitFor("counters") { metrics.valuesOut.get() == 9L && metrics.valuesLost.get() == 1L }
+        assertEquals(10, metrics.valuesIn.get())
+        assertEquals(State.Connected, influxLogger.connectionStatus.current.state)
+        influx.stop()
+        publish(points(10 until 20))
+        waitFor("connection loss") { influxLogger.connectionStatus.current.state == State.Disconnected }
+        assertTrue(metrics.writeFailures.get() > 0)
+        influx.start()
+        waitFor("connection") { influxLogger.connectionStatus.isConnected }
+        waitFor("values") { metrics.valuesOut.get() == 19L }
+    }
+
 }

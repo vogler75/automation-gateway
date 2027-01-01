@@ -94,6 +94,7 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
             generation
         }
         logger.warning("Connection lost, reconnecting...")
+        connectionStatus.disconnected("Connection lost")
         connectClientAsync(current).onComplete { logger.info("Reconnect complete with result [${it.succeeded()}]") }
     }
 
@@ -110,6 +111,7 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
             if (generation != current) null else {
                 plc = connection
                 connecting = false
+                connectionStatus.connected()
                 poller.reset()
                 tags.values.toList()
             }
@@ -142,6 +144,7 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
                 if (connectPlc4xDriver(current)) ret.complete(true) else ret.fail("Driver was stopped")
             } catch (e: Exception) {
                 logger.info("Plc4x connect failed! Wait and retry... " + e.message)
+                synchronized(tags) { if (generation == current) connectionStatus.disconnected(e) }
                 vertx.setTimer(retryWaitTime) { connectClientThread(current, ret) }
             } catch (e: Throwable) {
                 logger.severe("Plc4x connect failed: $e")
@@ -304,7 +307,7 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
         logger.finest { "Got value [${topic.topicName}] [$data]" }
         try {
             val value = toValue(data)
-            eventBus.publishDataPoint(vertx, DataPoint(topic, value))
+            publishDataPoint(DataPoint(topic, value))
         } catch (e: java.lang.Exception) {
             e.printStackTrace()
         }
@@ -437,6 +440,7 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
 
     private fun writeValueAsync(node: String, value: Any): Future<Boolean> {
         val promise = Promise.promise<Boolean>()
+        promise.future().onComplete { if (it.result() != true) countWrite(false) }
         try {
             if (!isConnected()) {
                 promise.complete(false)
@@ -450,6 +454,7 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
                     if (writeResponse != null) {
                         logger.finest { "Write response [${writeResponse.getResponseCode("value")}]" }
                         promise.complete(true)
+                        countWrite(writeResponse.getResponseCode("value") == PlcResponseCode.OK)
                     } else {
                         logger.severe("Write error [$throwable]")
                         promise.complete(false)

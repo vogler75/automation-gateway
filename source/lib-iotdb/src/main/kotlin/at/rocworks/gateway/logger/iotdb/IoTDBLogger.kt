@@ -36,7 +36,7 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
 
     private var enabled = false
 
-    private val skippedValues = LimitedLog(logger, "values were skipped, because their series have another data type", 10)
+    private val skippedValues = LimitedLog(logger, "values were skipped, because IoTDB can not store them", 10)
 
     private fun getSession() = if (username == null || username == "")
             Session(host, port)
@@ -120,9 +120,12 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
         }
     }
 
-    /** A series keeps the type of its first value, for example a number. A text or an array can't be written to it. */
-    private fun isTypeConflict(e: StatementExecutionException) = when (e.statusCode) {
-        TSStatusCode.DATA_TYPE_MISMATCH.statusCode -> true
+    /**
+     * A series keeps the type of its first value, for example a number. A text or an array can't be written to it.
+     * Values from the history of a server, or from a queue that had to wait, can be older than the TTL of the database.
+     */
+    private fun isRejected(e: StatementExecutionException) = when (e.statusCode) {
+        TSStatusCode.DATA_TYPE_MISMATCH.statusCode, TSStatusCode.OUT_OF_TTL.statusCode -> true
         TSStatusCode.METADATA_ERROR.statusCode -> e.message?.contains("data type", ignoreCase = true) == true
         else -> false
     }
@@ -135,13 +138,13 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
         val typesList = mutableListOf<List<TSDataType>>()
         val valuesList = mutableListOf<List<Any>>()
 
-        /** Returns false if the series of the value has another type. */
+        /** Returns false if only this value can not be stored. */
         fun writeValue(index: Int): Boolean = try {
             writeSession.insertRecord(deviceIds[index], times[index], measurementList[index], typesList[index], valuesList[index])
             true
         } catch (e: StatementExecutionException) {
-            if (!isTypeConflict(e)) throw e
-            skippedValues.add { "Value of [${deviceIds[index]}] with source time [${Instant.ofEpochMilli(times[index])}] skipped, its series has another data type [${e.message}]" }
+            if (!isRejected(e)) throw e
+            skippedValues.add { "Value of [${deviceIds[index]}] with source time [${Instant.ofEpochMilli(times[index])}] skipped, it can not be stored [${e.message}]" }
             false
         }
 

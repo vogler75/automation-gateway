@@ -101,6 +101,14 @@ class IoTDBLoggerTest {
         assertTrue(session.requests <= 20) { "${session.requests} requests" }
     }
 
+    /** A value from the history of an OPC UA server, or from a queue that had to wait, can be too old. */
+    @Test
+    fun skipsOnlyValuesThatAreOlderThanTheTtl() {
+        val session = NumberSession(TSStatusCode.OUT_OF_TTL)
+        assertEquals(0, write(mixed, session))
+        assertEquals(listOf<Any>(1, 1, 2), session.written)
+    }
+
     @Test
     fun repeatsTheBlockAfterOtherErrors() {
         assertTrue(write(mixed, NumberSession(TSStatusCode.SYSTEM_READ_ONLY)) > 0)

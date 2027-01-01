@@ -27,7 +27,7 @@ After a connection loss an OPC UA driver can [fill the gap](opcua.md#fill-gaps-i
 
 - **JDBC tables, InfluxDB and IoTDB** keep one value for each node and source time, so the same value twice makes no difference. HSQLDB logs it as a skipped value. A table of your own without such a key gets a second row.
 - **QuestDB, InfluxDB and IoTDB** have to sort older values into existing data, which needs more resources than new ones.
-- **InfluxDB** refuses values that are older than its retention period, the logger skips them.
+- **InfluxDB and IoTDB** refuse values that are older than the retention period or the TTL, the loggers skip them.
 - **OpenSearch and Imply** store the same value twice. OpenSearch uses the index of the current month, also for values of the month before.
 - **Neo4j** gets no values from the history.
 
@@ -163,6 +163,8 @@ Loggers:
 ```
 
 IoTDB keeps the data type of the first value for each series. A later value with another type, for example an [array](#arrays) after a number, can not be written. The logger skips only such values and logs the first 10 within a minute, and after that the number of the others. Delete the series to start with the new type.
+
+If the database has a TTL, IoTDB also refuses values that are older, for example from the [history](#values-from-the-history) or from a queue that had to wait for a long time. They are skipped and logged in the same way.
 
 IoTDB uses a hierarchical database prefix, default `root.gateway`. Inspect the system subtree for value, server time and status. The history reader uses system and normalized node identifiers. Verify the device path when using browse subscriptions.
 

@@ -244,5 +244,5 @@ The gateway can read the history of an OPC UA server. See [issue 23](https://git
 
 - **GraphQL:** The new query `NodeHistory` reads the values of a node for a time range from the OPC UA server itself. `QueryHistory` still reads from a logger.
 - **Gaps in the loggers:** With `FillGaps: true` in `HistoryParameters` the driver reads the values that were missed during a connection loss and gives them to the loggers, but not to other clients. It is off by default.
-- **Loggers:** With `FillGaps` a logger decides whether it takes such values. MQTT and Kafka loggers don't by default, because the values come after newer ones.
+- **Loggers:** With `FillGaps` a logger decides whether it takes such values. MQTT and Kafka loggers don't by default, because the values come after newer ones. IoTDB refuses values that are older than its TTL, and the logger now skips them.
 - **Values after a connection loss:** When the server had ended the subscription in the meantime but kept the session, no more values arrived. The driver now subscribes again.

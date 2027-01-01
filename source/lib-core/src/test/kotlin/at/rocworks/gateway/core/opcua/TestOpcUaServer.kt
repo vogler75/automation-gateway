@@ -108,6 +108,10 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             variables.getValue(name).value = DataValue(Variant(value))
         }
 
+        fun setBad(name: String, status: Long) {
+            variables.getValue(name).value = DataValue(Variant.NULL_VALUE, StatusCode(status))
+        }
+
         fun get(name: String): DataValue = variables.getValue(name).value
 
         fun setDataType(name: String, dataType: NodeId) {
@@ -172,6 +176,9 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
     fun addReference(parent: String, id: String, reference: NodeId = NodeIds.Organizes) = nodes.addReference(parent, id, reference)
 
     fun set(name: String, value: Any?) = nodes.set(name, value)
+
+    /** Without a value, as servers do when their device fails */
+    fun setBad(name: String, status: Long) = nodes.setBad(name, status)
 
     fun get(name: String) = nodes.get(name)
 

@@ -39,7 +39,9 @@ class BacNetServerTest {
     fun `a refused topic is tried again until it works`() {
         val requests = AtomicInteger()
         val unsubscribed = AtomicInteger()
-        vertx.eventBus().consumer<JsonObject>("Opc/demo/Subscribe") { it.reply(JsonObject().put("Ok", requests.incrementAndGet() >= 5)) }
+        vertx.eventBus().consumer<JsonObject>("Opc/demo/Subscribe") {
+            if (it.body().getBoolean("LastValues")) it.reply(JsonObject().put("Ok", requests.incrementAndGet() >= 5))
+        }
         vertx.eventBus().consumer<JsonObject>("Opc/demo/Unsubscribe") {
             unsubscribed.incrementAndGet()
             it.reply(JsonObject().put("Ok", true))

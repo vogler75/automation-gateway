@@ -4,6 +4,8 @@ import at.rocworks.gateway.core.service.Common
 import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.eventbus.DeliveryOptions
+import io.vertx.core.eventbus.Message
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import java.util.logging.Logger
@@ -49,21 +51,52 @@ class EventBus(val logger: Logger) {
         }
     }
 
-    /** Fails with the reason if the driver refuses the topic, then the client is not registered there. */
+    /**
+     * Fails with the reason if the driver refuses the topic, then the client is not registered there.
+     * With a [filter] the result contains the last values of the topic. The consumer has to be registered before.
+     */
     fun requestSubscribeTopic(
         vertx: Vertx,
         clientId: String,
-        topic: Topic
-    ): Future<Void> {
+        topic: Topic,
+        filter: LastValueFilter? = null
+    ): Future<List<DataPoint>> {
         val address = "${topic.systemType}/${topic.systemName}/Subscribe"
         val request = JsonObject()
             .put("ClientId", clientId)
             .put("Topic", topic.encodeToJson())
-        return vertx.eventBus().request<JsonObject>(address, request).onComplete {
-            logger.fine { "Subscribe response [${it.succeeded()}] [${it.result()?.body()}]" }
-        }.compose {
-            if (it.body().getBoolean("Ok")) Future.succeededFuture()
-            else Future.failedFuture(it.body().getString("Error", "Refused by the driver"))
+            .put("LastValues", filter != null)
+        return requestLastValues(vertx, address, request, filter)
+    }
+
+    /** The last values of a topic that the client has already subscribed. The result is empty if the driver can't answer. */
+    fun requestLastValues(
+        vertx: Vertx,
+        topic: Topic,
+        filter: LastValueFilter
+    ): Future<List<DataPoint>> {
+        val address = "${topic.systemType}/${topic.systemName}/LastValues"
+        val request = JsonObject().put("Topic", topic.encodeToJson())
+        return requestLastValues(vertx, address, request, filter).otherwise(emptyList())
+    }
+
+    private fun requestLastValues(
+        vertx: Vertx,
+        address: String,
+        request: JsonObject,
+        filter: LastValueFilter?
+    ): Future<List<DataPoint>> {
+        filter?.requested()
+        return vertx.eventBus().request<JsonObject>(address, request).transform { response ->
+            val body = response.result()?.body()
+            val values = (body?.getValue("LastValues") as? LastValues)?.values.orEmpty()
+            val missing = filter?.answered(values).orEmpty()
+            logger.fine { "Response of [$address] [${response.succeeded()}] [${body?.getValue("Ok")}] with [${values.size}] values" }
+            when {
+                body == null -> Future.failedFuture(response.cause())
+                body.getBoolean("Ok") -> Future.succeededFuture(missing)
+                else -> Future.failedFuture(body.getString("Error", "Refused by the driver"))
+            }
         }
     }
 
@@ -109,6 +142,14 @@ class EventBus(val logger: Logger) {
         vertx.eventBus().publish(dataPoint.topic.topicName, dataPoint)
     }
 
+    /** For the clients that got this value as uncertain before, all others have to leave it out. */
+    fun publishRestoredDataPoint(
+        vertx: Vertx,
+        dataPoint: DataPoint
+    ) {
+        vertx.eventBus().publish(dataPoint.topic.topicName, dataPoint, DeliveryOptions().addHeader(RESTORED, ""))
+    }
+
     fun publishBufferValue(
         vertx: Vertx,
         topic: String,
@@ -126,6 +167,10 @@ class EventBus(val logger: Logger) {
     }
 
     companion object {
+        private const val RESTORED = "Restored"
+
+        fun isRestored(message: Message<*>) = message.headers().contains(RESTORED)
+
         /**
          * The address of a topic that does not belong to a driver. MQTT clients can choose any name for such a topic,
          * without the prefix they could reach the internal addresses, for example the one for writing to a driver.

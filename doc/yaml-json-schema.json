@@ -388,6 +388,7 @@
                     "$ref": "#/definitions/LogLevel"
                 },
                 "MetricsEnabled": { "type": "boolean", "default": true, "description": "Offer metrics for Prometheus on /metrics" },
+                "LastValueEnabled": { "type": "boolean", "default": true, "description": "Send the last known value to new subscribers" },
                 "AuthEnabled": { "type": "boolean", "default": true },
                 "JWTSecret": { "type": "string" },
                 "WriteSchemaToFile": {
@@ -413,6 +414,7 @@
                 "MaxMessageSizeKb": { "type": "integer" },
                 "MaxInflightMessages": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 10 },
                 "MaxQueuedMessages": { "type": "integer", "minimum": 1, "default": 10000 },
+                "LastValueEnabled": { "type": "boolean", "default": true, "description": "Send the last known value to new subscribers" },
                 "Username": { "type": "string" },
                 "Password": { "type": "string" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },

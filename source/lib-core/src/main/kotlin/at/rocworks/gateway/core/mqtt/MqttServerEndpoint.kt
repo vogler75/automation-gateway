@@ -2,21 +2,25 @@ package at.rocworks.gateway.core.mqtt
 
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.EventBus
+import at.rocworks.gateway.core.data.LastValueFilter
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
 import io.netty.handler.codec.mqtt.MqttProperties
 import io.netty.handler.codec.mqtt.MqttQoS
+import io.netty.handler.codec.mqtt.MqttSubscriptionOption.RetainedHandlingPolicy
 import io.netty.handler.codec.mqtt.MqttVersion
 import io.vertx.core.AbstractVerticle
 import io.vertx.core.Future
 import io.vertx.core.Promise
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.eventbus.Message
 import io.vertx.core.eventbus.MessageConsumer
 import io.vertx.core.eventbus.ReplyException
 import io.vertx.core.eventbus.ReplyFailure
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.mqtt.MqttEndpoint
+import io.vertx.mqtt.MqttTopicSubscription
 import io.vertx.mqtt.messages.MqttPublishMessage
 import io.vertx.mqtt.messages.MqttSubscribeMessage
 import io.vertx.mqtt.messages.MqttUnsubscribeMessage
@@ -27,7 +31,8 @@ class MqttServerEndpoint(
     private val logger: Logger,
     private val endpoint: MqttEndpoint,
     maxInflightMessages: Int,
-    private val maxQueuedMessages: Int
+    private val maxQueuedMessages: Int,
+    private val lastValueEnabled: Boolean
 ): AbstractVerticle() {
     private val eventBus = EventBus(logger)
 
@@ -38,6 +43,8 @@ class MqttServerEndpoint(
         lateinit var result: Future<Subscription> // pending until the driver has answered
         var qos: MqttQoS? = null // of the values to the client, they are held back as long as it is null
         val heldBack = ArrayList<Pair<String, Buffer>>()
+        val filter = LastValueFilter()
+        val lastValues = LinkedHashMap<Topic, DataPoint>() // to be sent with the next acknowledgement
     }
 
     private val subscriptions = mutableMapOf<String, Subscription>()
@@ -121,7 +128,7 @@ class MqttServerEndpoint(
 
     private fun subscribeHandler(message: MqttSubscribeMessage) {
         val requests = message.topicSubscriptions().map {
-            Pair(it.qualityOfService(), subscribeTopic(it.topicName(), it.qualityOfService()))
+            Pair(it.qualityOfService(), subscribeTopic(it))
         }
         Future.join(requests.map { it.second }).onComplete {
             if (endpoint.isConnected) {
@@ -137,6 +144,9 @@ class MqttServerEndpoint(
     /** Uses the QoS of the latest request, an older one with several topics can be answered after it. */
     private fun sendValues(subscription: Subscription) {
         subscription.qos = subscription.requestedQos
+        val lastValues = subscription.lastValues.values.toList()
+        subscription.lastValues.clear()
+        lastValues.forEach { publishDataPoint(subscription, it, retained = true) }
         val values = subscription.heldBack.toList()
         clearHeldBack(subscription)
         values.forEach { (topicName, payload) -> publishValue(subscription, topicName, payload) }
@@ -163,17 +173,23 @@ class MqttServerEndpoint(
     }
 
     /** The QoS of a topic that is already subscribed changes with the acknowledgement. */
-    private fun subscribeTopic(topicName: String, qos: MqttQoS): Future<Subscription> {
+    private fun subscribeTopic(request: MqttTopicSubscription): Future<Subscription> {
+        val topicName = request.topicName()
+        val qos = request.qualityOfService()
+        val retainHandling = request.subscriptionOption().retainHandling() // only MQTT 5 clients can change it
         subscriptions[topicName]?.let {
             it.requestedQos = qos
-            return it.result
+            val isDriverTopic = it.topic.systemType != Topic.SystemType.Unknown
+            return if (lastValueEnabled && isDriverTopic && retainHandling == RetainedHandlingPolicy.SEND_AT_SUBSCRIBE)
+                it.result.compose(::requestLastValues)
+            else it.result
         }
         val t = Topic.parseTopic(topicName)
         logger.fine { "Subscribe request [${t}] with QoS [${qos}]" }
         return when (t.systemType) {
             Topic.SystemType.Mqtt,
             Topic.SystemType.Opc,
-            Topic.SystemType.Plc -> subscribeDriverTopic(t, qos)
+            Topic.SystemType.Plc -> subscribeDriverTopic(t, qos, lastValueEnabled && retainHandling != RetainedHandlingPolicy.DONT_SEND_AT_SUBSCRIBE)
             Topic.SystemType.Unknown -> subscribeMqttTopic(t, qos)
             else -> {
                 logger.warning("Invalid topic [${t}]")
@@ -211,14 +227,14 @@ class MqttServerEndpoint(
         return subscription.result
     }
 
-    private fun subscribeDriverTopic(topic: Topic, qos: MqttQoS): Future<Subscription> {
+    private fun subscribeDriverTopic(topic: Topic, qos: MqttQoS, lastValues: Boolean): Future<Subscription> {
         val clientId = endpoint.clientIdentifier()
         val ret = Promise.promise<Subscription>()
         val subscription = Subscription(topic, qos)
-        subscription.consumer = vertx.eventBus().consumer<DataPoint>(topic.topicName) { valueConsumer(subscription, it.body()) }
+        subscription.consumer = vertx.eventBus().consumer<DataPoint>(topic.topicName) { valueConsumer(subscription, it) }
         subscription.result = ret.future()
         subscriptions[topic.topicName] = subscription
-        eventBus.requestSubscribeTopic(vertx, clientId, topic).onComplete {
+        eventBus.requestSubscribeTopic(vertx, clientId, topic, subscription.filter.takeIf { lastValues }).onComplete {
             // Not found if the client has unsubscribed in the meantime
             if (it.failed() && subscriptions.remove(topic.topicName, subscription)) {
                 logger.warning("Client [$clientId] can't subscribe to [${topic.topicName}] (${it.cause().message})")
@@ -228,33 +244,45 @@ class MqttServerEndpoint(
                 if ((it.cause() as? ReplyException)?.failureType() == ReplyFailure.TIMEOUT)
                     eventBus.requestUnsubscribeTopic(vertx, clientId, topic) { }
             }
+            it.result()?.associateByTo(subscription.lastValues) { value -> value.topic }
             if (it.succeeded()) ret.complete(subscription) else ret.fail(it.cause())
         }
         return ret.future()
     }
 
-    private fun publishValue(subscription: Subscription, topicName: String, payload: Buffer) {
+    /** A client that subscribes again gets the last values again. */
+    private fun requestLastValues(subscription: Subscription): Future<Subscription> =
+        eventBus.requestLastValues(vertx, subscription.topic, subscription.filter).map { values ->
+            // Last values are sent before the values that are held back, and those include the newest one
+            val heldBack = subscription.heldBack.mapTo(HashSet()) { it.first }
+            values.filter { it.topic.getFQN() !in heldBack }.associateByTo(subscription.lastValues) { it.topic }
+            subscription
+        }
+
+    private fun publishValue(subscription: Subscription, topicName: String, payload: Buffer, retained: Boolean = false) {
         // The event bus can still deliver values after the client has unsubscribed
         if (subscriptions[subscription.topic.topicName] !== subscription) return
         // MQTT allows values before the acknowledgement, that is better than losing them
         if (subscription.qos == null && heldBackCount >= maxQueuedMessages) sendValues(subscription)
         val qos = subscription.qos
         if (qos != null) {
-            publisher.publish(topicName, payload, qos)
+            publisher.publish(topicName, payload, qos, retained)
         } else {
             subscription.heldBack.add(Pair(topicName, payload))
             heldBackCount++
         }
     }
 
-    private fun valueConsumer(subscription: Subscription, value: Any) {
-        when (value) {
-            is DataPoint -> valueConsumerDataPoint(subscription, value)
-            else -> throw Exception("Unhandled message format!")
-        }
+    private fun valueConsumer(subscription: Subscription, message: Message<DataPoint>) {
+        val value = message.body()
+        if (!subscription.filter.received(message)) return
+        // Only the status is different, and this format doesn't show it
+        if (EventBus.isRestored(message) && subscription.topic.dataFormat == Topic.Format.Value) return
+        if (subscription.qos != null) subscription.lastValues.remove(value.topic) // it would arrive after the newer one
+        publishDataPoint(subscription, value)
     }
 
-    private fun valueConsumerDataPoint(subscription: Subscription, value: DataPoint) {
+    private fun publishDataPoint(subscription: Subscription, value: DataPoint, retained: Boolean = false) {
         val topic = subscription.topic
         try {
             if (endpoint.isConnected) {
@@ -267,7 +295,7 @@ class MqttServerEndpoint(
                     }
                 }
                 logger.finest { "Publish [${value.topic.getFQN()}]" }
-                publishValue(subscription, value.topic.getFQN(), payload)
+                publishValue(subscription, value.topic.getFQN(), payload, retained)
             } else {
                 logger.warning("Topic [${topic}] to client [${endpoint.clientIdentifier()}] which is not connected anymore!")
             }

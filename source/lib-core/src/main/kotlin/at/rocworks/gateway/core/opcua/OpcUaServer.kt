@@ -122,7 +122,7 @@ class OpcUaServer(config: JsonObject): Component(config) {
             // start the server instance
             serverInstance = OpcUaServerInstance(this).also {
                 it.startup()
-                topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, onMessage = ::valueConsumerDataPoint).also { it.start() }
+                topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, lastValues = true, onMessage = ::valueConsumerDataPoint).also { it.start() }
                 startPromise.complete()
             }
         }

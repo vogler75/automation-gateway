@@ -17,7 +17,7 @@ class MqttServerPublisher(
     maxInflightMessages: Int,
     private val maxQueuedMessages: Int
 ) {
-    private class Message(val topic: String, val payload: Buffer, val qos: MqttQoS)
+    private class Message(val topic: String, val payload: Buffer, val qos: MqttQoS, val retained: Boolean)
 
     private val window = minOf(maxInflightMessages, receiveMaximum())
     private val inflight = HashSet<Int>()
@@ -31,11 +31,11 @@ class MqttServerPublisher(
         endpoint.publishCompletionHandler(::completed)
     }
 
-    fun publish(topic: String, payload: Buffer, qos: MqttQoS) {
+    fun publish(topic: String, payload: Buffer, qos: MqttQoS, retained: Boolean = false) {
         when {
-            qos == MqttQoS.AT_MOST_ONCE -> endpoint.publish(topic, payload, qos, false /*isDup*/, false /* isRetain */)
-            inflight.size < window -> send(Message(topic, payload, qos))
-            waiting.size < maxQueuedMessages -> waiting.add(Message(topic, payload, qos))
+            qos == MqttQoS.AT_MOST_ONCE -> endpoint.publish(topic, payload, qos, false /*isDup*/, retained)
+            inflight.size < window -> send(Message(topic, payload, qos, retained))
+            waiting.size < maxQueuedMessages -> waiting.add(Message(topic, payload, qos, retained))
             else -> drop()
         }
     }
@@ -53,7 +53,7 @@ class MqttServerPublisher(
     private fun send(message: Message) {
         do lastMessageId = lastMessageId % MAX_MESSAGE_ID + 1 while (lastMessageId in inflight)
         inflight.add(lastMessageId)
-        endpoint.publish(message.topic, message.payload, message.qos, false /*isDup*/, false /* isRetain */, lastMessageId)
+        endpoint.publish(message.topic, message.payload, message.qos, false /*isDup*/, message.retained, lastMessageId)
     }
 
     private fun received(message: MqttPubRecMessage) {

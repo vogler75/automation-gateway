@@ -6,7 +6,7 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 
 /** The connection state of a driver or logger. Thread safe, the clients report their events from different threads. */
-class ConnectionStatus(config: JsonObject) {
+class ConnectionStatus(config: JsonObject, private val onConnected: () -> Unit = {}) {
     enum class State { Connected, Disconnected, Stopped }
 
     /** The last error stays known after a reconnect. */
@@ -30,7 +30,11 @@ class ConnectionStatus(config: JsonObject) {
 
     fun connected() {
         if (isConnected) return // called for every written block
-        synchronized(this) { if (current.state != State.Stopped) change(State.Connected) }
+        synchronized(this) {
+            if (current.state == State.Stopped) return
+            change(State.Connected)
+        }
+        onConnected()
     }
 
     @Synchronized

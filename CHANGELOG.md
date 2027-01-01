@@ -156,3 +156,19 @@ See [Delivery to and from clients](doc/mqtt.md#delivery-to-and-from-clients) for
 - **`Output v/s`:** The Imply logger now reports it. The Neo4j and OpenSearch loggers only count values that were written.
 
 See [Monitor an installation](doc/operations.md#monitor-an-installation) for details.
+
+### New MQTT and GraphQL clients get the current value
+
+A client that subscribed to a topic that others used already got no value until the next change. See [issue 22](https://github.com/vogler75/automation-gateway/issues/22).
+
+- **MQTT:** The last value follows after the acknowledgement, with the retained flag. Subscribing again to the same topic sends it again. Later values don't have this flag.
+- **GraphQL:** The last value is the first message of the subscription.
+- **Wildcards:** The last value of every matching topic is sent.
+- **OPC UA and BACnet servers:** They now also show the values of topics that others use already. Before, these stayed empty or zero until the next change.
+- **Loggers:** They don't get the last value, because they could write it twice.
+- **Driver not connected:** New clients get the last value with its original times and the status `Uncertain_LastUsableValue`. When the driver is connected again, they get it once more with its real status.
+- **OPC UA node without a value:** When a node turns bad and has no value anymore, new clients get the last value with this bad status.
+- **Status in the OPC UA server:** It now shows the real status of a value, for example `Uncertain_LastUsableValue`. Before, everything that is not good was `Bad`.
+- **Turn it off:** `LastValueEnabled: false` on the MQTT or GraphQL server, for clients that treat every message as a change.
+
+See [The first value of a subscription](doc/topics.md#the-first-value-of-a-subscription) for details.

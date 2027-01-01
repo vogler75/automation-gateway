@@ -1,6 +1,8 @@
 import at.rocworks.gateway.core.service.ConnectionStatus.State
 import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
+import at.rocworks.gateway.core.data.EventBus
+import at.rocworks.gateway.core.data.LastValueFilter
 import at.rocworks.gateway.core.data.Topic
 
 import io.vertx.core.Future
@@ -535,4 +537,37 @@ class Plc4xDriverTest {
         assertEquals(State.Stopped, driver.connectionStatus.current.state)
     }
 
+
+    @Test
+    fun `a further client gets the last value of a tag that doesn't change`() {
+        s7.blocks[1] = intArrayOf(7)
+        startS7()
+        val values = subscribe("%DB1.DBW0:INT", "first")
+        waitFor("first value") { values == listOf(7) }
+        val topic = Topic.parseTopic("plc/test/node/%DB1.DBW0:INT")
+        val last = EventBus(Logger.getAnonymousLogger()).requestSubscribeTopic(vertx, "second", topic, LastValueFilter()).get()
+        assertEquals(listOf(Pair(7, "")), last.map { Pair((it.value.value as Number).toInt(), it.value.statusCode) })
+        driver.connectionStatus.disconnected("test")
+        val uncertain = EventBus(Logger.getAnonymousLogger()).requestSubscribeTopic(vertx, "third", topic, LastValueFilter()).get()
+        assertEquals("Uncertain_LastUsableValue", uncertain.single().value.statusCode)
+        assertEquals(last.single().value.sourceTime, uncertain.single().value.sourceTime)
+    }
+
+    @Test
+    fun `an uncertain value is good again after a reconnect also when it has not changed`() {
+        s7.blocks[1] = intArrayOf(7)
+        startS7()
+        val first = subscribe("%DB1.DBW0:INT", "first")
+        waitFor("first value") { first == listOf(7) }
+        s7.switchOff()
+        waitFor("connection loss") { !driver.connectionStatus.isConnected }
+        val topic = Topic.parseTopic("plc/test/node/%DB1.DBW0:INT")
+        val statuses = CopyOnWriteArrayList<String>()
+        val filter = LastValueFilter()
+        vertx.eventBus().consumer<DataPoint>(topic.topicName) { if (filter.received(it)) statuses.add(it.body().value.statusCode) }
+        val last = EventBus(Logger.getAnonymousLogger()).requestSubscribeTopic(vertx, "second", topic, filter).get()
+        assertEquals("Uncertain_LastUsableValue", last.single().value.statusCode)
+        s7.switchOn()
+        waitFor("restored value") { statuses == listOf("") }
+    }
 }

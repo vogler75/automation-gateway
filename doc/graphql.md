@@ -65,7 +65,9 @@ subscription WatchTime {
 }
 ```
 
-`NodeValues` subscriptions accept `NodeIds` and emit individual values. For a write, use an authorized simulator with a writable variable. The mutation returns a Boolean. When it is `false`, `errors` in the response contains the reason if the driver knows it. Read back the node to verify the result.
+`NodeValues` subscriptions accept `NodeIds` and emit individual values. The first message of each node is its current value, also when other clients use the node already. See [the first value of a subscription](topics.md#the-first-value-of-a-subscription). `LastValueEnabled: false` on the server turns this off, then only changes follow for such a node.
+
+For a write, use an authorized simulator with a writable variable. The mutation returns a Boolean. When it is `false`, `errors` in the response contains the reason if the driver knows it. Read back the node to verify the result.
 
 ```graphql
 mutation SetSimulator {

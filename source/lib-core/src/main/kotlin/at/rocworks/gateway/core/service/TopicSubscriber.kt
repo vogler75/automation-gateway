@@ -2,6 +2,7 @@ package at.rocworks.gateway.core.service
 
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.EventBus
+import at.rocworks.gateway.core.data.LastValueFilter
 import at.rocworks.gateway.core.data.Topic
 import io.vertx.core.Future
 import io.vertx.core.Vertx
@@ -14,6 +15,7 @@ import java.util.logging.Logger
 /**
  * Subscribes to the configured topics of a component. This is done each time a driver comes up. Topics that fail
  * are tried again until they work, the component stops or the driver is gone.
+ * With [lastValues] the component also gets the values that the driver has received before.
  */
 class TopicSubscriber(
     private val vertx: Vertx,
@@ -22,9 +24,11 @@ class TopicSubscriber(
     topics: List<Topic>,
     private val retry: SubscribeRetry,
     private val onFailed: (Int) -> Unit = {},
+    private val lastValues: Boolean = false,
     private val onMessage: (DataPoint) -> Unit
 ) {
     private class Subscription(val topic: Topic) {
+        val filter = LastValueFilter()
         var consumer: MessageConsumer<DataPoint>? = null // stays registered, so there is never a second one
         var attempt = 0 // answers and retries of older attempts are ignored
         var requested = false // the driver can know this client
@@ -64,9 +68,11 @@ class TopicSubscriber(
             it.attempt = attempt
             it.requested = true
             if (it.consumer == null) it.consumer = vertx.eventBus().consumer(it.topic.topicName) { message ->
-                if (!stopped) onMessage(message.body())
+                if (it.filter.received(message) && !stopped) onMessage(message.body())
             }
-            eventBus.requestSubscribeTopic(vertx, clientId, it.topic)
+            eventBus.requestSubscribeTopic(vertx, clientId, it.topic, it.filter.takeIf { lastValues }).onSuccess { values ->
+                values.forEach { value -> if (!stopped) onMessage(value) }
+            }
         }
         Future.join(requests).onComplete {
             context.runOnContext { subscribed(list.zip(requests).filter { it.first.attempt == attempt }, attempt, delay) }
@@ -74,7 +80,7 @@ class TopicSubscriber(
     }
 
     @Synchronized
-    private fun subscribed(results: List<Pair<Subscription, Future<Void>>>, attempt: Int, delay: Long) {
+    private fun subscribed(results: List<Pair<Subscription, Future<*>>>, attempt: Int, delay: Long) {
         if (stopped) return
         val (succeeded, failed) = results.partition { it.second.succeeded() }
         val recovered = succeeded.map { it.first }.filter { it.failed }
@@ -97,5 +103,5 @@ class TopicSubscriber(
     @Synchronized
     private fun retry(list: List<Subscription>, attempt: Int, delay: Long) = subscribe(list.filter { it.attempt == attempt }, delay)
 
-    private fun failureType(result: Future<Void>) = (result.cause() as? ReplyException)?.failureType()
+    private fun failureType(result: Future<*>) = (result.cause() as? ReplyException)?.failureType()
 }

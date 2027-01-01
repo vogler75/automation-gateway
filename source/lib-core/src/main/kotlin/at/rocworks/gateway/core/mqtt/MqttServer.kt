@@ -36,6 +36,7 @@ class MqttServer(config: JsonObject) : Component(config) {
     private val maxMessageSize = config.getInteger("MaxMessageSizeKb", 8) * 1024
     private val maxInflightMessages = config.getInteger("MaxInflightMessages", 10).coerceIn(1, MqttServerPublisher.MAX_MESSAGE_ID)
     private val maxQueuedMessages = config.getInteger("MaxQueuedMessages", 10000).coerceAtLeast(1)
+    private val lastValueEnabled = config.getBoolean("LastValueEnabled", true)
 
     private val options = MqttServerOptions()
         .setPort(port)
@@ -58,7 +59,7 @@ class MqttServer(config: JsonObject) : Component(config) {
                 val authPassword = it.auth()?.password ?: ""
                 if ((username == "" || username == authUsername) &&
                     (password == "" || password == authPassword))
-                    vertx.deployVerticle(MqttServerEndpoint(logger, it, maxInflightMessages, maxQueuedMessages))
+                    vertx.deployVerticle(MqttServerEndpoint(logger, it, maxInflightMessages, maxQueuedMessages, lastValueEnabled))
                 else
                     logger.warning("Unauthorized access! [${authUsername}] [${authPassword}]")
             } catch (e: Exception) {

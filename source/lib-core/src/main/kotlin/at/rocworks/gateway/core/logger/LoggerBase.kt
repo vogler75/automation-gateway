@@ -273,7 +273,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
         periodicMetricCalculator = vertx.setPeriodic(1000, ::metricCalculator)
         writerThread(run)
-        topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, ::subscriptionsFailed, ::valueConsumerDataPoint).also { it.start() }
+        topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, ::subscriptionsFailed, onMessage = ::valueConsumerDataPoint).also { it.start() }
     }
 
     /** The returned future completes when the writer thread has ended and the queue is closed. */

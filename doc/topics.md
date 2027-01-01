@@ -35,6 +35,30 @@ JSON subscriptions return a data point with lowercase `topic` and `value` object
 
 Topic metadata also includes `topicName`, `systemType`, `topicType`, `topicPath`, `dataFormat` and `browsePath`. The value envelope includes `dataType`, `serverTime`, `sourceTimeMs` and `serverTimeMs`. Distinguish the source timestamp from the server timestamp when comparing delivery times.
 
+## The first value of a subscription
+
+The first client of a topic gets its value from the device, as soon as the driver delivers one. Further clients get the last value that the driver has received:
+
+- **MQTT:** After the acknowledgement, with the retained flag set. Later values come without this flag. A client that subscribes again to the same topic gets the last value again. With MQTT 5 the client can turn this off with the option "Retain Handling".
+- **GraphQL:** As the first message of the subscription.
+- **Wildcards:** The last value of every topic that the driver has received a value for.
+- **OPC UA and BACnet servers of the gateway:** They get the last value too, so their nodes and objects are not empty.
+- **Loggers:** They don't get it, because they could write the same value twice.
+
+If a live value arrives while the client is subscribing, the client gets only the live value.
+
+The driver keeps one value for each resolved topic, and forgets it when the last client has unsubscribed. So an MQTT filter such as `#` needs memory for every topic that the broker sends. The same address with another selector, for example `path:value` instead of `path`, is another topic with its own clients.
+
+While the driver is not connected, new clients get the last value with its original times and the status `Uncertain_LastUsableValue`. Values that were not good before keep their status. Formats without a status, such as `:value`, don't show the difference. When the driver is connected again, the clients that got an uncertain value get it once more with its real status, unless a newer value came first. MQTT clients get it without the retained flag, and not with `:value`.
+
+- **OPC UA:** If the server has kept the subscription, the last values stay valid. Otherwise the driver forgets them and gets all values again from the server.
+- **MQTT:** The driver keeps the last values, and doesn't notice what changed in the meantime unless the broker sends it.
+- **PLC4X:** The driver keeps the last values until it reads other ones.
+
+An OPC UA server can report a bad status without a value, for example when its device has failed. The driver does not pass this on to clients that have subscribed already, but new clients get the last value with this status. PLC4X drivers only write to the log that an address can't be read anymore, new clients get the last value with its old status.
+
+`LastValueEnabled: false` on the MQTT or GraphQL server turns this off for its clients, for example when they treat every message as a change.
+
 ## MQTT writes to a driver
 
 Publishing to a driver topic requests a write. Use a single writable test address. With JSON send the inner value object, for example `{"value":42.5}`. With `:value` the driver receives a raw buffer. OPC UA drivers convert both to the [type of the node](opcua.md#writing-values). Confirm the result by reading the source independently. MQTT delivery alone cannot confirm a device write. With QoS 1 or 2 the acknowledgement means that the gateway has accepted the message, also when the driver can not write the value.

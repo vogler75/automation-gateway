@@ -58,6 +58,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
     private val schemas: JsonObject = JsonObject()
     private val defaultFieldName: String = "DisplayName"
     private val writeSchemaFiles: Boolean = config.getBoolean("WriteSchemaToFile", false)
+    private val lastValueEnabled: Boolean = config.getBoolean("LastValueEnabled", true)
     private val timeFormatterISO = DateTimeFormatter.ISO_DATE_TIME
 
     init {
@@ -816,76 +817,62 @@ class GraphQLServer(config: JsonObject) : Component(config) {
     }
 
     private fun subNodeValue(env: DataFetchingEnvironment): Flowable<Map<String, Any?>> {
+        val nodeId: String = env.getArgument("NodeId") ?: ""
+        return subscribeNodes(env, listOf(nodeId))
+    }
+
+    private fun subNodeValues(env: DataFetchingEnvironment): Flowable<Map<String, Any?>> {
+        return subscribeNodes(env, env.getArgument("NodeIds") ?: listOf())
+    }
+
+    private class NodeSubscription(val nodeId: String, val topic: Topic) {
+        val filter = LastValueFilter()
+    }
+
+    private fun subscribeNodes(env: DataFetchingEnvironment, nodeIds: List<String>): Flowable<Map<String, Any?>> {
         val uuid = UUID.randomUUID().toString()
 
         val (type, system) = getEnvTypeAndSystem(env)
-        val nodeId: String = env.getArgument("NodeId") ?: ""
+        val nodes = nodeIds.map { NodeSubscription(it, Topic.parseTopic("$type/$system/node:json/$it")) }
 
-        val topic = Topic.parseTopic("$type/$system/node:json/$nodeId")
-        val flowable = Flowable.create(FlowableOnSubscribe<Map<String, Any?>> { emitter ->
-            val consumer = vertx.eventBus().consumer<DataPoint>(topic.topicName) { message ->
+        return Flowable.create(FlowableOnSubscribe<Map<String, Any?>> { emitter ->
+            fun send(node: NodeSubscription, data: DataPoint) {
                 try {
-                    val output = message.body().value
-                    if (!emitter.isCancelled) emitter.onNext(valueToGraphQL(type, system, nodeId, output))
+                    if (!emitter.isCancelled) emitter.onNext(valueToGraphQL(type, system, node.nodeId, data.value))
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
             }
-            emitter.setCancellable {
-                logger.info("Unsubscribe [${consumer.address()}] [${uuid}]")
-                consumer.unregister()
-                val request = JsonObject().put("ClientId", uuid).put("Topics", listOf(topic.encodeToJson()))
-                vertx.eventBus().request<JsonObject>("${topic.systemType}/${topic.systemName}/Unsubscribe", request).onComplete {
-                    logger.info("Unsubscribe response [${it.succeeded()}] [${it.result()?.body()}]")
-                }
-            }
-            requestSubscribeTopics(uuid, listOf(topic), emitter)
-        }, BackpressureStrategy.BUFFER)
 
-        return flowable
-    }
-
-    private fun subNodeValues(env: DataFetchingEnvironment): Flowable<Map<String, Any?>> {
-        val uuid = UUID.randomUUID().toString()
-
-        val (type, system) = getEnvTypeAndSystem(env)
-        val nodeIds = env.getArgument("NodeIds") ?: listOf<String>()
-
-        val flowable = Flowable.create(FlowableOnSubscribe<Map<String, Any?>> { emitter ->
-            val consumers = nodeIds.map { nodeId ->
-                val topic = "$type/$system/node:json/$nodeId"
-                vertx.eventBus().consumer<DataPoint>(topic) { message ->
-                    try {
-                        val output = message.body().value
-                        if (!emitter.isCancelled) emitter.onNext(valueToGraphQL(type, system, nodeId, output))
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
+            val consumers = nodes.map { node ->
+                vertx.eventBus().consumer<DataPoint>(node.topic.topicName) { message ->
+                    if (node.filter.received(message)) send(node, message.body())
                 }
             }
             emitter.setCancellable {
-                consumers.forEach { consumer ->
+                consumers.zip(nodes).forEach { (consumer, node) ->
                     logger.info("Unsubscribe [${consumer.address()}] [${uuid}]")
                     consumer.unregister()
-                    val topic = Topic.parseTopic(consumer.address())
-                    val request = JsonObject().put("ClientId", uuid).put("Topics", listOf(topic.encodeToJson()))
-                    vertx.eventBus().request<JsonObject>("${topic.systemType}/${system}/Unsubscribe", request).onComplete {
+                    val request = JsonObject().put("ClientId", uuid).put("Topics", listOf(node.topic.encodeToJson()))
+                    vertx.eventBus().request<JsonObject>("${node.topic.systemType}/${system}/Unsubscribe", request).onComplete {
                         logger.info("Unsubscribe response [${it.succeeded()}] [${it.result()?.body()}]")
                     }
                 }
             }
-            requestSubscribeTopics(uuid, nodeIds.map { Topic.parseTopic("$type/$system/node:json/$it") }, emitter)
+            requestSubscribeNodes(uuid, nodes, emitter, ::send)
         }, BackpressureStrategy.BUFFER)
-        return flowable
     }
 
-    /** The client gets an error if no topic works. Otherwise the topics that failed are only logged. */
-    private fun requestSubscribeTopics(uuid: String, topics: List<Topic>, emitter: FlowableEmitter<*>) {
-        val results = topics.map { topic ->
-            logger.info("Subscribe [${topic.topicName}] [${uuid}]...")
-            eventBus.requestSubscribeTopic(vertx, uuid, topic).onComplete {
-                if (it.succeeded()) logger.info("Subscribed [${topic.topicName}] [${uuid}]")
-                else if (!emitter.isCancelled) logger.warning("Can't subscribe to [${topic.topicName}] (${it.cause().message}) [${uuid}]")
+    /** The client gets an error if no node works. Otherwise the nodes that failed are only logged. */
+    private fun requestSubscribeNodes(uuid: String, nodes: List<NodeSubscription>, emitter: FlowableEmitter<*>, send: (NodeSubscription, DataPoint) -> Unit) {
+        val results = nodes.map { node ->
+            val topicName = node.topic.topicName
+            logger.info("Subscribe [$topicName] [${uuid}]...")
+            eventBus.requestSubscribeTopic(vertx, uuid, node.topic, node.filter.takeIf { lastValueEnabled }).onSuccess { values ->
+                logger.info("Subscribed [$topicName] [${uuid}]")
+                values.forEach { send(node, it) }
+            }.onFailure {
+                if (!emitter.isCancelled) logger.warning("Can't subscribe to [$topicName] (${it.message}) [${uuid}]")
             }
         }
         if (results.isNotEmpty()) Future.any(results).onFailure { emitter.tryOnError(it) }

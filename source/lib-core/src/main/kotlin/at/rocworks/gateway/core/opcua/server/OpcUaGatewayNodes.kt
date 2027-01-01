@@ -5,6 +5,7 @@ import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicStatus
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.opcua.OpcUaServer
+import at.rocworks.gateway.core.opcua.driver.OpcUaValueConverter
 import at.rocworks.gateway.core.service.ComponentLogger
 import io.vertx.core.buffer.Buffer
 import org.eclipse.milo.opcua.sdk.core.AccessLevel
@@ -195,7 +196,7 @@ class OpcUaGatewayNodes(
         }
         return DataValue(
             value,
-            if (data.isStatusGood()) StatusCode.GOOD else StatusCode.BAD,
+            if (data.isStatusGood()) StatusCode.GOOD else OpcUaValueConverter.toStatusCode(data.statusCode),
             DateTime(data.sourceTime),
             DateTime(data.serverTime)
         )

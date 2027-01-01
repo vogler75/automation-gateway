@@ -4,8 +4,8 @@ import at.rocworks.gateway.core.data.Topic
 import io.vertx.core.Promise
 import java.util.concurrent.atomic.AtomicInteger
 
-/** The subscribed topics of a driver with their clients. Not thread safe except [activeCount], use it only on the context of the driver. */
-class Registry {
+/** The subscribed topics of a driver with their clients. Not thread safe except [activeCount] and [lastValues], use it only on the context of the driver. */
+class Registry(val lastValues: LastValueStore) {
     enum class State {
         Idle, // not subscribed, because the last attempt failed
         Pending,
@@ -40,7 +40,10 @@ class Registry {
 
     private fun countOf(state: State) = if (state == State.Active) 1 else 0
 
-    fun getOrAdd(topic: Topic): Subscription = subscriptions.getOrPut(topic.topicName) { Subscription(topic) }
+    fun getOrAdd(topic: Topic): Subscription = subscriptions.getOrPut(topic.topicName) {
+        lastValues.add(topic.topicName)
+        Subscription(topic)
+    }
 
     fun get(topic: Topic): Subscription? = subscriptions[topic.topicName]
 
@@ -49,6 +52,8 @@ class Registry {
     fun contains(subscription: Subscription) = subscriptions[subscription.topic.topicName] === subscription
 
     fun remove(subscription: Subscription) {
-        if (subscriptions.remove(subscription.topic.topicName, subscription)) activeCount.addAndGet(-countOf(subscription.state))
+        if (!subscriptions.remove(subscription.topic.topicName, subscription)) return
+        activeCount.addAndGet(-countOf(subscription.state))
+        lastValues.remove(subscription.topic.topicName)
     }
 }

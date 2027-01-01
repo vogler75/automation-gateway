@@ -101,7 +101,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private val browseProperties: Boolean = config.getBoolean("BrowseProperties", false)
 
     private var client: OpcUaClient? = null
-    private var subscription: OpcUaSubscription? = null
+    @Volatile private var subscription: OpcUaSubscription? = null
 
     private val defaultRetryWaitTime = 5000
 
@@ -235,6 +235,9 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         }
     }
 
+    /** A subscription that the server has not kept has no id anymore, then the values follow with the new one. */
+    override fun areValuesCurrent() = super.areValuesCurrent() && subscription?.subscriptionId?.isPresent == true
+
     private fun browseSchema(nodeId: String): JsonArray {
         logger.fine { "Start object browsing [${nodeId}]..." }
         val tree = browseNode(NodeId.parse(nodeId), recursive = true)
@@ -262,7 +265,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             // Both in one step, so that every topic is subscribed either on the old or on the new subscription
             subscription = next
             pathNodeIdCache.invalidateAll() // the server can have other nodes now
-            resubscribe()
+            resubscribe(valuesFollow = true)
             true
         }
     }
@@ -695,8 +698,10 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
             val value = fromDataValue(data)
 
-            if (value.hasNoValue() || value.value is ULong)
+            if (value.hasNoValue() || value.value is ULong) {
+                changeLastStatus(topic, value.statusCode)
                 return
+            }
 
             try {
                 publishDataPoint(DataPoint(topic, value))

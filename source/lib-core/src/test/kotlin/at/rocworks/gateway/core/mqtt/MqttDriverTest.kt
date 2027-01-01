@@ -11,6 +11,7 @@ import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonObject
+import io.vertx.mqtt.MqttClient
 import io.vertx.mqtt.MqttEndpoint
 import io.vertx.mqtt.MqttServer
 import org.junit.jupiter.api.AfterEach
@@ -18,8 +19,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 
@@ -224,5 +227,39 @@ class MqttDriverTest {
         Thread.sleep(300)
         assertEquals(State.Connected, driver.connectionStatus.current.state)
         assertTrue(connection === current)
+    }
+
+    @Test
+    fun `further clients get the last value, also after a reconnect`() {
+        start()
+        val port = ServerSocket(0).use { it.localPort }
+        vertx.deployVerticle(at.rocworks.gateway.core.mqtt.MqttServer(JsonObject().put("Id", "test").put("Host", "127.0.0.1").put("Port", port))).get()
+        fun client(path: String): LinkedBlockingQueue<String> {
+            val values = LinkedBlockingQueue<String>()
+            val client = MqttClient.create(vertx)
+            client.publishHandler { values.add("${it.topicName().substringAfterLast('/')}=${it.payload()} ${it.isRetain}") }
+            client.connect(port, "127.0.0.1").get()
+            client.subscribe("mqtt/$id/path:value/$path", 0).get()
+            return values
+        }
+        fun LinkedBlockingQueue<String>.next(count: Int) = (1..count).map { poll(10, TimeUnit.SECONDS) }.toSet()
+
+        val first = client("x/#")
+        waitFor("subscription") { "x/#" in active }
+        // The broker sends its retained message only for the first client
+        connection!!.publish("x/a", Buffer.buffer("1"), MqttQoS.AT_MOST_ONCE, false, true).get()
+        assertEquals(setOf("a=1 false"), first.next(1))
+        publish("x/b", "2")
+        assertEquals(setOf("b=2 false"), first.next(1))
+        assertEquals(setOf("a=1 true", "b=2 true"), client("x/#").next(2))
+
+        requests.clear()
+        connection!!.close()
+        waitFor("reconnect") { requests == listOf("x/#") }
+        val later = client("x/#")
+        assertEquals(setOf("a=1 true", "b=2 true"), later.next(2))
+        publish("x/a", "3")
+        assertEquals(setOf("a=3 false"), later.next(1))
+        assertEquals(setOf("a=3 false"), first.next(1))
     }
 }

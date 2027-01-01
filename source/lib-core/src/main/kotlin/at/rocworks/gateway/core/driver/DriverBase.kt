@@ -2,6 +2,7 @@ package at.rocworks.gateway.core.driver
 
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.EventBus
+import at.rocworks.gateway.core.data.LastValues
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.service.Component
@@ -42,10 +43,10 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
 
     private var messageHandlers: List<MessageConsumer<*>> = ArrayList()
 
-    private val registry = Registry()
+    private val registry = Registry(LastValueStore { areValuesCurrent() })
 
     /** The driver has to report each change of its connection here. */
-    final override val connectionStatus = ConnectionStatus(config)
+    final override val connectionStatus = ConnectionStatus(config, ::restoreLastValues)
     final override val metrics = ComponentMetrics().also { it.subscribedTopics = registry.activeCount::get }
 
     private var attempts = 0
@@ -133,7 +134,17 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     /** To be used for all values that the driver receives. */
     protected fun publishDataPoint(value: DataPoint) {
         metrics.valuesIn.incrementAndGet()
-        eventBus.publishDataPoint(vertx, value)
+        registry.lastValues.publish(value) { eventBus.publishDataPoint(vertx, it) }
+    }
+
+    /** To be called when the device reports a new status of a topic, but no value. Only new clients see it. */
+    protected fun changeLastStatus(topic: Topic, status: String) = registry.lastValues.changeStatus(topic, status)
+
+    /** False as long as the last values can be outdated, because the driver would not notice a change. */
+    protected open fun areValuesCurrent(): Boolean = connectionStatus.isConnected
+
+    private fun restoreLastValues() {
+        registry.lastValues.restore { eventBus.publishRestoredDataPoint(vertx, it) }
     }
 
     protected fun countWrite(succeeded: Boolean) {
@@ -156,6 +167,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         messageHandlers = listOf<MessageConsumer<JsonObject>>(
             vertx.eventBus().consumer("${getUri()}/ServerInfo") { serverInfoHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Subscribe") { subscribeHandler(it) },
+            vertx.eventBus().consumer("${getUri()}/LastValues") { lastValuesHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Unsubscribe") { unsubscribeHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Publish") { publishHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Read") { readHandler(it) },
@@ -179,10 +191,19 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         val clientId = request.getString("ClientId")
         val tagTopic = Topic.decodeFromJson(request.getJsonObject("Topic"))
         subscribeTopic(clientId, tagTopic).onComplete { result ->
+            if (result.succeeded() && request.getBoolean("LastValues", false)) return@onComplete replyLastValues(message, tagTopic)
             val reply = JsonObject().put("Ok", result.succeeded())
             if (result.failed()) reply.put("Error", result.cause().message)
             message.reply(reply)
         }
+    }
+
+    /** For clients that are subscribed already. */
+    private fun lastValuesHandler(message: Message<JsonObject>) =
+        replyLastValues(message, Topic.decodeFromJson(message.body().getJsonObject("Topic")))
+
+    private fun replyLastValues(message: Message<JsonObject>, topic: Topic) = registry.lastValues.read(topic.topicName) { values ->
+        message.reply(JsonObject().put("Ok", true).put("LastValues", LastValues(values)))
     }
 
     private fun unsubscribeHandler(message: Message<JsonObject>) {
@@ -254,9 +275,13 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         return answer
     }
 
-    /** To be called by the driver on its context when there is a new connection, everything on the old one is gone. */
-    protected fun resubscribe() {
+    /**
+     * To be called by the driver on its context when there is a new connection, everything on the old one is gone.
+     * With [valuesFollow] the device sends all values again, then the ones of nodes that don't exist anymore are forgotten.
+     */
+    protected fun resubscribe(valuesFollow: Boolean = false) {
         if (stopped) return
+        if (valuesFollow) registry.lastValues.clear()
         val (unused, subscriptions) = registry.getAll().partition { it.isUnused() }
         unused.forEach(registry::remove)
         if (subscriptions.isNotEmpty()) {

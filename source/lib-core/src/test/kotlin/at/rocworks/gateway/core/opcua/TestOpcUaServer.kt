@@ -32,6 +32,7 @@ import org.eclipse.milo.opcua.stack.core.types.structured.ViewDescription
 import org.eclipse.milo.opcua.stack.core.types.structured.WriteValue
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransport
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransportConfig
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
@@ -191,4 +192,9 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
         nodes.shutdown()
         server.shutdown().get(10, TimeUnit.SECONDS)
     }
+}
+
+/** For tests in other packages */
+fun loadTestKeyStore(directory: Path) {
+    KeyStoreLoader.keyStoreLoader = KeyStoreLoader().load(directory)
 }

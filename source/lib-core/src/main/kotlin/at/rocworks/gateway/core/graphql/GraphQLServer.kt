@@ -24,6 +24,8 @@ import io.reactivex.rxjava3.core.*
 import io.vertx.core.*
 
 import io.vertx.core.eventbus.DeliveryOptions
+import io.vertx.core.eventbus.ReplyException
+import io.vertx.core.eventbus.ReplyFailure
 import io.vertx.core.http.HttpServerOptions
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
@@ -457,31 +459,21 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         }
     }
 
-    private fun getServerInfo(): DataFetcher<CompletableFuture<Map<String, Any?>>> {
-        return DataFetcher<CompletableFuture<Map<String, Any?>>> { env ->
-            val promise = CompletableFuture<Map<String, Any?>>()
+    private fun getServerInfo(): DataFetcher<CompletableFuture<DataFetcherResult<Map<String, Any?>>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<Map<String, Any?>>>> { env ->
             val (type, system) = getEnvTypeAndSystem(env)
-            try {
-                vertx.eventBus().request<JsonObject>("$type/$system/ServerInfo", JsonObject()).onComplete {
-                    logger.finest { "getServerInfo read response [${it.succeeded()}] [${it.result()?.body()}]" }
-                    if (it.succeeded()) {
-                        val result = it.result().body().getJsonObject("Result")
-                        val map = HashMap<String, Any>()
-                        map["Server"] = result.getJsonArray("Server").toList()
-                        map["Namespace"] = result.getJsonArray("Namespace").toList()
-                        map["BuildInfo"] = result.getString("BuildInfo")
-                        map["StartTime"] = result.getString("StartTime")
-                        map["CurrentTime"] = result.getString("CurrentTime")
-                        map["ServerStatus"] = result.getString("ServerStatus")
-                        promise.complete(map)
-                    } else {
-                        promise.complete(null)
-                    }
+            requestResult(env, type, system, "ServerInfo", JsonObject()) { reply ->
+                reply.getJsonObject("Result")?.let { result ->
+                    mapOf(
+                        "Server" to result.getJsonArray("Server")?.toList(),
+                        "Namespace" to result.getJsonArray("Namespace")?.toList(),
+                        "BuildInfo" to result.getString("BuildInfo"),
+                        "StartTime" to result.getString("StartTime"),
+                        "CurrentTime" to result.getString("CurrentTime"),
+                        "ServerStatus" to result.getString("ServerStatus")
+                    )
                 }
-            } catch (e: Exception){
-                e.printStackTrace()
             }
-            promise
         }
     }
 
@@ -522,84 +514,28 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         return Pair(type, system)
     }
 
-    private fun getNodeValue(): DataFetcher<CompletableFuture<Map<String, Any?>>> {
-        return DataFetcher<CompletableFuture<Map<String, Any?>>> { env ->
-            val promise = CompletableFuture<Map<String, Any?>>()
-
+    private fun getNodeValue(): DataFetcher<CompletableFuture<DataFetcherResult<Map<String, Any?>>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<Map<String, Any?>>>> { env ->
             val (type, system) = getEnvTypeAndSystem(env)
             val nodeId: String = getEnvArgument(env,"NodeId") ?: ""
-
-            val request = JsonObject()
-            request.put("NodeId", nodeId)
-
-            try {
-                logger.finest { "getNodeValue read request..." }
-                val address = "$type/$system/Read"
-                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
-                    logger.finest { "getNodeValue read response [${response.succeeded()}] [${response.result()?.body()}]" }
-                    if (response.succeeded()) {
-                        try {
-                            val data = response.result().body().getJsonObject("Result")
-                            if (data!=null) {
-                                val input = TopicValue.decodeFromJson(data)
-                                val result = valueToGraphQL(type, system, nodeId, input)
-                                promise.complete(result)
-                            } else {
-                                logger.warning("No result in read response!")
-                                promise.complete(null)
-                            }
-                        } catch (e: Exception) {
-                            logger.severe(e.message)
-                            promise.complete(null)
-                        }
-                    } else {
-                        response.cause().printStackTrace()
-                        promise.complete(null)
-                    }
-                }
-            } catch (e: Exception) {
-                logger.warning(e.message)
-                //e.printStackTrace()
+            requestResult(env, type, system, "Read", JsonObject().put("NodeId", nodeId)) { reply ->
+                reply.getJsonObject("Result")?.let { valueToGraphQL(type, system, nodeId, TopicValue.decodeFromJson(it)) }
             }
-
-            promise
         }
     }
 
-    private fun getNodeValues(): DataFetcher<CompletableFuture<List<Map<String, Any?>>>> {
-        return DataFetcher<CompletableFuture<List<Map<String, Any?>>>> { env ->
-            val promise = CompletableFuture<List<Map<String, Any?>>>()
-
+    private fun getNodeValues(): DataFetcher<CompletableFuture<DataFetcherResult<List<Map<String, Any?>?>>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<List<Map<String, Any?>?>>>> { env ->
             val (type, system) = getEnvTypeAndSystem(env)
-            val nodeIds = env?.getArgument("NodeIds") ?: listOf<String>()
-
-            val request = JsonObject()
-            val nodes = JsonArray()
-            nodeIds.forEach { nodes.add(it) }
-            request.put("NodeId", nodes)
-
-            try {
-                logger.finest { "getNodeValues read request..." }
-                val address = "$type/$system/Read"
-                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
-                    logger.finest { "getNodeValues read response [${response.succeeded()}] [${response.result()?.body()}]" }
-                    if (response.succeeded()) {
-                        val list = response.result().body().getJsonArray("Result")
-                        val result = nodeIds.zip(list.filterIsInstance<JsonObject>()).map {
-                            valueToGraphQL(type, system, it.first, TopicValue.decodeFromJson(it.second))
-                        }
-                        promise.complete(result)
-                    } else {
-                        response.cause().printStackTrace()
-                        promise.complete(null)
+            val nodeIds = env.getArgument<List<String>>("NodeIds").orEmpty()
+            requestResult(env, type, system, "Read", JsonObject().put("NodeId", JsonArray(nodeIds))) { reply ->
+                reply.getJsonArray("Result")?.let { list ->
+                    nodeIds.mapIndexed { index, nodeId ->
+                        val value = if (index < list.size()) list.getJsonObject(index) else null
+                        value?.let { valueToGraphQL(type, system, nodeId, TopicValue.decodeFromJson(it)) }
                     }
                 }
-            } catch (e: Exception) {
-                logger.warning(e.message)
-                //e.printStackTrace()
             }
-
-            promise
         }
     }
 
@@ -614,9 +550,9 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             request.put("Value", value)
 
             logger.finest { "setNodeValue $type $system $nodeId $value" }
-            requestWrite(type, system, request) { reply, error ->
+            requestDriver(type, system, "Write", request) { reply, error ->
                 val result = DataFetcherResult.newResult<Boolean>().data(reply?.getValue("Ok") == true)
-                (error ?: reply?.getValue("Error"))?.let { result.error(writeError(env, it)) }
+                (error ?: reply?.getValue("Error"))?.let { result.error(requestError(env, it)) }
                 result.build()
             }
         }
@@ -632,187 +568,132 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             request.put("NodeId", nodeIds)
             request.put("Value", values)
 
-            requestWrite(type, system, request) { reply, error ->
+            requestDriver(type, system, "Write", request) { reply, error ->
                 val ok = reply?.getValue("Ok") as? JsonArray ?: JsonArray() // not a list if the driver refuses the whole request
                 val result = DataFetcherResult.newResult<List<Boolean>>()
                     .data(nodeIds.indices.map { it < ok.size() && ok.getValue(it) == true })
-                when (val errors = error ?: reply?.getValue("Error")) {
-                    null -> {}
-                    is JsonArray -> errors.forEachIndexed { index, it -> if (it != null) result.error(writeError(env, it, index)) }
-                    else -> result.error(writeError(env, errors))
-                }
-                result.build()
+                result.errors(requestErrors(env, error ?: reply?.getValue("Error"))).build()
             }
         }
     }
 
     /** Calls [toResult] with the reply of the driver, or with the reason if there is none. */
-    private fun <T> requestWrite(type: String, system: String, request: JsonObject, toResult: (JsonObject?, String?) -> T): CompletableFuture<T> {
-        return vertx.eventBus().request<JsonObject>("$type/$system/Write", request).transform { response ->
-            logger.finest { "Write response [${response.succeeded()}] [${response.result()?.body()}]" }
-            if (response.failed()) logger.warning("Write request to [$type/$system] failed: ${response.cause().message}")
-            Future.succeededFuture(toResult(response.result()?.body(), response.cause()?.let { it.message ?: it.toString() }))
+    private fun <T> requestDriver(type: String, system: String, operation: String, request: JsonObject, toResult: (JsonObject?, String?) -> T): CompletableFuture<T> {
+        return vertx.eventBus().request<JsonObject>("$type/$system/$operation", request).transform { response ->
+            logger.finest { "$operation response [${response.succeeded()}] [${response.result()?.body()}]" }
+            val error = response.cause()?.let {
+                if ((it as? ReplyException)?.failureType() == ReplyFailure.NO_HANDLERS) "The driver [$type/$system] does not exist or was not connected yet"
+                else it.message ?: it.toString()
+            }
+            if (error != null) logger.warning("$operation request to [$type/$system] failed: $error")
+            Future.succeededFuture(toResult(response.result()?.body(), error))
         }.toCompletionStage().toCompletableFuture()
     }
 
-    private fun writeError(env: DataFetchingEnvironment, message: Any, index: Int? = null): GraphQLError {
+    /** The result is null if the request failed. The reasons are added to the errors of the query, also if only a part failed. */
+    private fun <T> requestResult(env: DataFetchingEnvironment, type: String, system: String, operation: String, request: JsonObject, toData: (JsonObject) -> T?): CompletableFuture<DataFetcherResult<T>> {
+        return requestDriver(type, system, operation, request) { reply, error ->
+            var data: T? = null
+            var errors = error ?: reply?.getValue("Error")
+            try {
+                data = reply?.let(toData)
+                if (data == null && errors == null) errors = "No result"
+            } catch (e: Exception) {
+                logger.warning("$operation response of [$type/$system] is not valid: $e")
+                errors = errors ?: "Invalid response: ${e.message ?: e}"
+            }
+            DataFetcherResult.newResult<T>().data(data).errors(requestErrors(env, errors)).build()
+        }
+    }
+
+    /** A list contains the error of each node, or null. */
+    private fun requestErrors(env: DataFetchingEnvironment, errors: Any?): List<GraphQLError> = when (errors) {
+        null -> emptyList()
+        is JsonArray -> errors.mapIndexedNotNull { index, it -> it?.let { requestError(env, it, index) } }
+        else -> listOf(requestError(env, errors))
+    }
+
+    private fun requestError(env: DataFetchingEnvironment, message: Any, index: Int? = null): GraphQLError {
         val path = env.executionStepInfo.path
         return GraphqlErrorBuilder.newError(env).message("%s", message).path(if (index == null) path else path.segment(index)).build()
     }
 
-    private fun getBrowseNode(): DataFetcher<CompletableFuture<List<Map<String, Any?>>>> {
-        return DataFetcher<CompletableFuture<List<Map<String, Any?>>>> { env ->
-            val promise = CompletableFuture<List<Map<String, Any?>>>()
-
+    private fun getBrowseNode(): DataFetcher<CompletableFuture<DataFetcherResult<List<Map<String, Any?>>>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<List<Map<String, Any?>>>>> { env ->
             val (type, system) = getEnvTypeAndSystem(env)
             val nodeId = getEnvArgument(env, "NodeId") ?: "i=85"
-            val filter: String? = getEnvArgument(env,"Filter")
-
-            val request = JsonObject()
-            request.put("NodeId", nodeId)
-
-            try {
-                val address = "$type/$system/Browse"
-                vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
-                    logger.finest { "Browse response [${response.succeeded()}] [${response.result()?.body()}]" }
-                    if (response.succeeded()) {
-                        try {
-                            val list = response.result().body().getJsonArray("Result")
-                            val result = list
-                                .filterIsInstance<JsonObject>()
-                                .filter { filter == null || filter.toRegex().matches(it.getString("BrowseName")) }
-                                .map { input ->
-                                    val item = HashMap<String, Any>()
-                                    item["System"] = system
-                                    item["NodeId"] = input.getString("NodeId")
-                                    item["BrowseName"] = input.getString("BrowseName")
-                                    item["BrowsePath"] = input.getString("BrowsePath")
-                                    item["DisplayName"] = input.getString("DisplayName")
-                                    item["NodeClass"] = input.getString("NodeClass")
-                                    item
-                                }
-                            promise.complete(result)
-                        } catch (e: Exception) {
-                            promise.completeExceptionally(e)
-                        }
-                    } else {
-                        response.cause().printStackTrace()
-                        promise.complete(null)
-                    }
-                }
-            } catch (e: Exception) {
-                logger.warning(e.message)
-                //e.printStackTrace()
+            val filter = getEnvArgument(env,"Filter")?.toRegex()
+            requestResult(env, type, system, "Browse", JsonObject().put("NodeId", nodeId)) { reply ->
+                reply.getJsonArray("Result")?.filterIsInstance<JsonObject>()
+                    ?.filter { filter == null || filter.matches(it.getString("BrowseName") ?: "") }
+                    ?.map { nodeToGraphQL(system, it) }
             }
-            promise
         }
     }
 
-    private fun getBrowsePath(): DataFetcher<CompletableFuture<String>> {
-        return DataFetcher<CompletableFuture<String>> { env ->
-            val promise = CompletableFuture<String>()
+    private fun nodeToGraphQL(system: String, input: JsonObject): Map<String, Any?> =
+        listOf("NodeId", "BrowseName", "BrowsePath", "DisplayName", "NodeClass").associateWith { input.getString(it) } + ("System" to system)
 
+    private fun getBrowsePath(): DataFetcher<CompletableFuture<DataFetcherResult<String>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<String>>> { env ->
             val (type, system) = getEnvTypeAndSystem(env)
             val nodeId = getEnvArgument(env, "NodeId")
             val browseName = getEnvArgument(env, "BrowseName")
             val browsePath = getEnvArgument(env, "BrowsePath")
             val optionFull = env.getArgumentOrDefault("Full", false)
 
-            if (nodeId==null) {
-                promise.complete("")
-            } else if (!optionFull) {
-                promise.complete(browsePath)
-            } else {
-                val request = JsonObject()
-                request.put("NodeId", nodeId)
-                request.put("Reverse", true)
-                try {
-                    val address = "$type/$system/Browse"
-                    vertx.eventBus().request<JsonObject>(address, request).onComplete { response ->
-                        logger.finest { "Browse response [${response.succeeded()}] [${response.result()?.body()}]" }
-                        if (response.succeeded()) {
-                            try {
-                                val list = response.result().body().getJsonArray("Result")
-                                fun flatten(list: JsonArray): String? {
-                                    return when (val first = list.firstOrNull()) {
-                                        is JsonObject -> {
-                                            val left = first.getJsonArray("Nodes")?.let { flatten(it) }
-                                            return (if (left != null) "$left/" else "") + first.getString("BrowseName")
-                                        }
-                                        else -> null
-                                    }
-                                }
-                                val result = flatten(list) + "/" + browseName
-                                promise.complete(result)
-                            } catch (e: Exception) {
-                                promise.completeExceptionally(e)
-                            }
-                        } else {
-                            response.cause().printStackTrace()
-                            promise.complete(null)
-                        }
+            fun flatten(list: JsonArray): String? {
+                return when (val first = list.firstOrNull()) {
+                    is JsonObject -> {
+                        val left = first.getJsonArray("Nodes")?.let { flatten(it) }
+                        return (if (left != null) "$left/" else "") + first.getString("BrowseName")
                     }
-                } catch (e: Exception) {
-                    logger.warning(e.message)
-                    //e.printStackTrace()
+                    else -> null
                 }
             }
-            promise
+
+            if (nodeId == null || !optionFull) {
+                val path = if (nodeId == null) "" else browsePath
+                CompletableFuture.completedFuture(DataFetcherResult.newResult<String>().data(path).build())
+            } else {
+                requestResult(env, type, system, "Browse", JsonObject().put("NodeId", nodeId).put("Reverse", true)) { reply ->
+                    reply.getJsonArray("Result")?.let { flatten(it) + "/" + browseName }
+                }
+            }
         }
     }
 
-    private fun getFindNodes(): DataFetcher<CompletableFuture<List<Map<String, Any?>>>> {
-        return DataFetcher<CompletableFuture<List<Map<String, Any?>>>> { env ->
-
+    private fun getFindNodes(): DataFetcher<CompletableFuture<DataFetcherResult<List<Map<String, Any?>>>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<List<Map<String, Any?>>>>> { env ->
             val (type, system) = getEnvTypeAndSystem(env)
-            val nodeId: String = getEnvArgument(env,"NodeId") ?: "i=85"
-            val filter: String? = getEnvArgument(env,"Filter")
+            val startNodeId: String = getEnvArgument(env,"NodeId") ?: "i=85"
+            val filter = getEnvArgument(env,"Filter")?.toRegex()
 
-            val overallResult =  mutableListOf<HashMap<String, Any>>()
+            val overallResult = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+            val errors = Collections.synchronizedSet(LinkedHashSet<String>())
 
-            fun find(nodeId: String): CompletableFuture<Boolean> {
-                val promise = CompletableFuture<Boolean>()
-                val request = JsonObject()
-                request.put("NodeId", nodeId)
-                val address = "$type/$system/Browse"
-                vertx.eventBus()
-                    .request<JsonObject>(address, request).onComplete { response ->
-                        logger.finest { "getNodes browse response [${response.succeeded()}] [${response.result()?.body()}]" }
-                        if (response.succeeded()) {
-                            val result = response.result().body().getJsonArray("Result")?.filterIsInstance<JsonObject>()
-                            logger.finest { "FindNodes result [${result?.size}]" }
-                            if (result!=null) {
-                                overallResult.addAll(result
-                                    .filter { filter == null || filter.toRegex().matches(it.getString("BrowseName"))}
-                                    .map { input ->
-                                        val item = HashMap<String, Any>()
-                                        item["System"] = system // TODO: don't repeat yourself, create function!
-                                        item["NodeId"] = input.getString("NodeId")
-                                        item["BrowseName"] = input.getString("BrowseName")
-                                        item["BrowsePath"] = input.getString("BrowsePath")
-                                        item["DisplayName"] = input.getString("DisplayName")
-                                        item["NodeClass"] = input.getString("NodeClass")
-                                        item
-                                    }
-                                )
-                                val next = result
-                                    .filter { it.getString("NodeClass") == "Object" }
-                                    .map { find(it.getString("NodeId")) }
+            /** False if the node could not be browsed. */
+            fun find(nodeId: String): CompletableFuture<Boolean> =
+                requestDriver(type, system, "Browse", JsonObject().put("NodeId", nodeId)) { reply, error ->
+                    val result = reply?.getJsonArray("Result")?.filterIsInstance<JsonObject>()
+                    if (result == null) errors.add(error ?: reply?.getString("Error") ?: "No result")
+                    result
+                }.thenCompose { result ->
+                    result.orEmpty()
+                        .filter { filter == null || filter.matches(it.getString("BrowseName") ?: "") }
+                        .forEach { overallResult.add(nodeToGraphQL(system, it)) }
+                    val next = result.orEmpty()
+                        .filter { it.getString("NodeClass") == "Object" }
+                        .map { find(it.getString("NodeId")) }
+                    CompletableFuture.allOf(*next.toTypedArray()).thenApply { result != null }
+                }
 
-                                if (next.isNotEmpty()) {
-                                    CompletableFuture.allOf(*next.toTypedArray()).thenAccept { promise.complete(true) }
-                                } else {
-                                    promise.complete(true)
-                                }
-                            } else promise.complete(false)
-                        } else promise.complete(false)
-                    }
-                return promise
+            find(startNodeId).thenApply { found ->
+                DataFetcherResult.newResult<List<Map<String, Any?>>>()
+                    .data(if (found) overallResult else null)
+                    .errors(errors.map { requestError(env, it) })
+                    .build()
             }
-
-            val promise = CompletableFuture<List<Map<String, Any?>>>()
-            find(nodeId).thenAccept { promise.complete(overallResult) }
-            promise
         }
     }
 

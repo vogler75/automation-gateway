@@ -86,10 +86,12 @@ abstract class FakeDevice : AutoCloseable {
 /** Modbus TCP with holding registers. Like a real device it rejects a block with a single unknown register. */
 class FakeModbus : FakeDevice() {
     val registers = ConcurrentHashMap<Int, Int>() // number as in the address, so it starts with 1
+    val written = CopyOnWriteArrayList<Int>() // numbers of the registers
     val muteUnits: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     @Volatile var muteFunction = -1
     @Volatile var brokenUnit = -1 // answers like a gateway whose serial device doesn't respond
     @Volatile var brokenDelay = 300L
+    @Volatile var answerDelay = 0L
     val busyAnswers = AtomicInteger() // number of requests to refuse with "device busy"
     val requestsByUnit = ConcurrentHashMap<Int, AtomicInteger>()
 
@@ -101,14 +103,23 @@ class FakeModbus : FakeDevice() {
             reads.incrementAndGet()
             requestsByUnit.computeIfAbsent(header.u8(6)) { AtomicInteger() }.incrementAndGet()
             if (isMute() || header.u8(6) in muteUnits || request.u8(0) == muteFunction) continue
+            Thread.sleep(answerDelay)
             val refusal = when {
                 header.u8(6) == brokenUnit -> 11.also { Thread.sleep(brokenDelay) }
                 busyAnswers.getAndUpdate { maxOf(0, it - 1) } > 0 -> 6
                 else -> 0
             }
-            val values = (1..request.u16(3)).map { registers[request.u16(1) + it] }
+            val write = request.u8(0) == 6 || request.u8(0) == 16
+            val numbers = (1..if (request.u8(0) == 6) 1 else request.u16(3)).map { request.u16(1) + it }
+            val values = numbers.map { registers[it] }
             val response = bytes {
-                if (refusal > 0 || null in values) {
+                if (refusal == 0 && null !in values && write) {
+                    numbers.forEachIndexed { index, number ->
+                        registers[number] = request.u16(if (request.u8(0) == 6) 3 else 6 + index * 2)
+                        written.add(number)
+                    }
+                    write(request, 0, 5)
+                } else if (refusal > 0 || null in values) {
                     writeByte(request.u8(0) or 0x80)
                     writeByte(if (refusal > 0) refusal else 2) // illegal data address
                 } else {

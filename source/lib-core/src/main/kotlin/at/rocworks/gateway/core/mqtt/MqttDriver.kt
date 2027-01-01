@@ -374,14 +374,18 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun readServerInfo(): JsonObject {
-        logger.severe("readServerInfo() Not yet implemented")
-        return JsonObject()
+        throw UnsupportedOperationException("MQTT drivers have no server information")
     }
 
     override fun readHandler(message: Message<JsonObject>) {
-        logger.severe("readHandler() Not yet implemented")
-        message.fail(-1, "Not yet implemented")
+        refuse(message, "MQTT drivers can't read, please use a subscription")
     }
+
+    private fun refuse(message: Message<JsonObject>, error: String) {
+        logger.warning(error)
+        message.reply(JsonObject().put("Ok", false).put("Error", error))
+    }
+
     private fun encodeRawMessage(path: BrowsePath, value: TopicValue): Pair<BrowsePath, Buffer> =
         path to Buffer.buffer(value.valueAsString())
 
@@ -456,53 +460,49 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
     override fun writeHandler(message: Message<JsonObject>) {
         val node = message.body().getValue("NodeId") // In MQTT the NodeId is a full MQTT topic path
 
-        fun publish(client: MqttClient, inputPath: BrowsePath, value: String): Future<Int> {
-            val (outputPath, payload) = encodeMessage(inputPath, TopicValue(value))
-            return client.publish(outputPath.toString(), payload, MqttQoS.valueOf(qos), false, retained)
+        fun publish(path: Any?, value: Any?): Future<Int> = try {
+            val client = client?.takeIf { connectionStatus.isConnected } ?: throw Exception("not connected")
+            if (path !is String || value !is String) throw Exception("the topic and the value must be texts")
+            val (outputPath, payload) = encodeMessage(BrowsePath(path), TopicValue(value))
+            client.publish(outputPath.toString(), payload, MqttQoS.valueOf(qos), false, retained)
+        } catch (e: Exception) {
+            Future.failedFuture(e)
         }
 
-        when {
-            node != null && node is String -> {
-                val value = message.body().getString("Value", "")
-                client?.let { client ->
-                    publish(client, BrowsePath(node), value).onComplete {
-                        message.reply(JsonObject().put("Ok", true))
+        fun error(path: Any?, result: Future<Int>) = result.cause()?.let { "Write to [$path] failed: ${it.message ?: it}" }
+
+        when (node) {
+            is String -> {
+                val result = publish(node, message.body().getValue("Value") ?: "")
+                result.onComplete {
+                    val reply = JsonObject().put("Ok", result.succeeded())
+                    error(node, result)?.let {
+                        logger.warning(it)
+                        reply.put("Error", it)
                     }
-                } ?: run {
-                    message.reply(JsonObject().put("Ok", false))
+                    message.reply(reply)
                 }
             }
-            node != null && node is JsonArray -> {
-                val values = message.body().getJsonArray("Value", JsonArray())
-                client?.let { client ->
-                    Future.all(node.zip(values).mapNotNull {
-                        if (it.first is String && it.second is String) {
-                            publish(client, BrowsePath(it.first as String), it.second as String)
-                        } else null
-                    }).onComplete { result ->
-                      message.reply(JsonObject().put("Ok", JsonArray(node.map { result.succeeded() })))
+            is JsonArray -> {
+                val values = message.body().getValue("Value") as? JsonArray ?: JsonArray()
+                val results = node.mapIndexed { index, path -> publish(path, if (index < values.size()) values.getValue(index) else null) }
+                Future.join(results).onComplete {
+                    val reply = JsonObject().put("Ok", JsonArray(results.map { it.succeeded() }))
+                    if (it.failed()) {
+                        val errors = node.zip(results, ::error)
+                        logger.warning(errors.first { error -> error != null })
+                        reply.put("Error", JsonArray(errors))
                     }
-                } ?: run {
-                    message.reply(JsonObject().put("Ok", JsonArray(node.map { false })))
+                    message.reply(reply)
                 }
             }
-            else -> {
-                val err = String.format("Invalid format in write request!")
-                message.reply(JsonObject().put("Ok", false))
-                logger.severe(err)
-            }
+            else -> refuse(message, "Invalid format in write request!")
         }
     }
 
-    override fun browseHandler(message: Message<JsonObject>) {
-        logger.severe("browseHandler() Not yet implemented")
-        message.reply(JsonObject().put("Ok", false))
-    }
+    override fun browseHandler(message: Message<JsonObject>) = refuse(message, "MQTT drivers can't browse")
 
-    override fun schemaHandler(message: Message<JsonObject>) {
-        logger.severe("schemaHandler() Not yet implemented")
-        message.reply(JsonObject().put("Ok", false))
-    }
+    override fun schemaHandler(message: Message<JsonObject>) = refuse(message, "MQTT drivers have no schema")
 
     override fun getComponentGroup(): ComponentGroup {
         return ComponentGroup.Driver

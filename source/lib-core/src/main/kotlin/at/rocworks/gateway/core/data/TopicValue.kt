@@ -1,9 +1,13 @@
 package at.rocworks.gateway.core.data
 
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import java.io.Serializable
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.time.Instant
+import java.util.Date
 
 data class TopicValue (
     val value: Any?,
@@ -40,6 +44,9 @@ data class TopicValue (
 
     override fun toString(): String = encodeToJson().toString()
 
+    /** A value without a JSON form becomes text, for example a duration. The event bus doesn't deliver a JSON object that contains one. */
+    fun withJsonValue() = copy(value = toJsonValue(value))
+
     fun encodeToJson(): JsonObject {
         //JsonObject.mapFrom(this)
         return JsonObject()
@@ -57,6 +64,22 @@ data class TopicValue (
     companion object {
         // The value of the released versions, disk queues of the loggers can contain serialized objects
         private const val serialVersionUID = 1872719485448747789L
+
+        private fun toJsonValue(value: Any?): Any? = when (value) {
+            null, is Boolean, is String, is ByteArray, is Instant, is Buffer, is JsonObject, is JsonArray,
+            is Byte, is Short, is Int, is Long, is Float, is Double, is BigInteger, is BigDecimal -> value
+            is Number -> value.toString().toBigDecimalOrNull() ?: value.toString()
+            is Date -> value.toInstant()
+            is Array<*> -> JsonArray(value.map(::toJsonValue))
+            is ShortArray -> JsonArray(value.toList())
+            is IntArray -> JsonArray(value.toList())
+            is LongArray -> JsonArray(value.toList())
+            is FloatArray -> JsonArray(value.toList())
+            is DoubleArray -> JsonArray(value.toList())
+            is BooleanArray -> JsonArray(value.toList())
+            is Collection<*> -> JsonArray(value.map(::toJsonValue))
+            else -> value.toString()
+        }
 
         fun decodeFromJson(json: JsonObject): TopicValue {
             //json.mapTo(TopicValue::class.java)

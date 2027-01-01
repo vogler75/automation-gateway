@@ -50,8 +50,10 @@ import java.time.Instant
 import java.util.*
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Predicate
 import kotlin.concurrent.thread
@@ -351,18 +353,19 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun browseHandler(message: Message<JsonObject>) {
-        try {
-            val startNodeId = NodeId.parseOrNull(message.body().getString("NodeId", ""))
+        // Not ordered, a large subscription can keep the other worker busy
+        vertx.executeBlocking(Callable {
+            val node = message.body().getString("NodeId", "")
+            val startNodeId = NodeId.parseOrNull(node) ?: throw Exception("Browse of [$node] failed: Invalid node id")
+            if (!connectionStatus.isConnected) throw Exception("Browse failed: not connected")
             val reverse = message.body().getBoolean("Reverse", false)
-            if (startNodeId != null) {
-                val result = browseNode(startNodeId, recursive = reverse, reverse = reverse)
-                message.reply(JsonObject().put("Ok", true).put("Result", result))
-            } else {
-                message.reply(JsonObject().put("Ok", false).put("Result", null))
-            }
-        } catch (e: Exception) {
-            message.fail(-1, e.message)
-            e.printStackTrace()
+            browseNode(startNodeId, recursive = reverse, reverse = reverse, maxWait = requestTimeout + 1000L)
+        }, false).onSuccess {
+            message.reply(JsonObject().put("Ok", true).put("Result", it))
+        }.onFailure {
+            val error = it.message ?: it.toString()
+            logger.warning(error)
+            message.reply(JsonObject().put("Ok", false).put("Error", error))
         }
     }
 
@@ -381,14 +384,18 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         val nodeIds = if (body.containsKey("NodeId")) listOf(body.getString("NodeId"))
         else body.getJsonArray("NodeIds") ?: JsonArray(listOf("i=85"))
         thread {
-            val schema = JsonArray()
-            nodeIds.filterIsInstance<String>().forEach { nodeId ->
-                logger.fine { "Browse from NodeId [${nodeId}]" }
-                val item = getNodeData(NodeId.parse(nodeId))
-                item.put("Nodes", browseSchema(nodeId))
-                schema.add(item)
+            try {
+                val schema = JsonArray()
+                nodeIds.filterIsInstance<String>().forEach { nodeId ->
+                    logger.fine { "Browse from NodeId [${nodeId}]" }
+                    val item = getNodeData(NodeId.parse(nodeId))
+                    item.put("Nodes", browseSchema(nodeId))
+                    schema.add(item)
+                }
+                message.reply(schema)
+            } catch (e: Exception) {
+                message.fail(-1, "Reading the schema failed: ${e.message ?: e}")
             }
-            message.reply(schema)
         }
     }
 
@@ -562,22 +569,38 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
     override fun readHandler(message: Message<JsonObject>) {
         val node = message.body().getValue("NodeId")
+        val nodes = when (node) {
+            is String -> listOf(node)
+            is JsonArray -> node.toList()
+            else -> return message.fail(-1, "Invalid NodeId in read request")
+        }
+        val nodeIds = nodes.map { (it as? String)?.let(NodeId::parseOrNull) }
+        val errors = nodes.zip(nodeIds) { name, nodeId -> if (nodeId == null) "Read of [$name] failed: Invalid node id" else null }
+        val failed = errors.any { it != null }
+        if (failed) logger.warning(errors.first { it != null })
+
+        fun reply(values: List<DataValue>) {
+            val remaining = values.iterator()
+            val results = nodeIds.map { if (it == null) null else fromDataValue(remaining.next()).withJsonValue().encodeToJson() }
+            val reply = JsonObject().put("Ok", !failed).put("Result", if (node is String) results.single() else JsonArray(results))
+            if (failed) reply.put("Error", if (node is String) errors.single() else JsonArray(errors))
+            message.reply(reply)
+        }
+
         try {
-            val nodeIds = when (node) {
-                is String -> listOf(NodeId.parse(node))
-                is JsonArray -> node.map { NodeId.parse(it as String) }
-                else -> return message.fail(-1, "Invalid NodeId in read request")
-            }
-            client!!.readValuesAsync(0.0, TimestampsToReturn.Both, nodeIds)
-                .thenApply { values ->
-                    val result = values.map { fromDataValue(it).encodeToJson() }
-                    JsonObject().put("Ok", true).put("Result", if (node is String) result.single() else JsonArray(result))
-                }
-                .whenComplete { reply, error ->
-                    if (error == null) message.reply(reply) else message.fail(-1, error.message)
+            val valid = nodeIds.filterNotNull()
+            if (valid.isEmpty()) return reply(emptyList())
+            client!!.readValuesAsync(0.0, TimestampsToReturn.Both, valid)
+                .orTimeout(requestTimeout + 1000L, TimeUnit.MILLISECONDS) // without a session Milo waits for the next attempt to connect
+                .whenComplete { values, error ->
+                    try {
+                        if (error == null) reply(values) else message.fail(-1, "Read failed: ${error.message ?: "no answer"}")
+                    } catch (e: Exception) {
+                        message.fail(-1, "Read failed: ${e.message ?: e}")
+                    }
                 }
         } catch (e: Exception) {
-            message.fail(-1, e.message)
+            message.fail(-1, "Read failed: ${e.message ?: e}")
         }
     }
 
@@ -726,8 +749,9 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
      * References can form loops, and with cross references the number of ways to a node grows exponentially.
      * Every node is browsed only once, and the number of additional names for known nodes is limited.
      * The limit grows with the number of different nodes, so that large servers can have several names for every node.
+     * With [maxWait], in ms for each request, a bad status of a node is an error too.
      */
-    private inner class Browser(private val start: String, private val reverse: Boolean = false, private val onError: (NodeId, UaException) -> Unit) {
+    private inner class Browser(private val start: String, private val reverse: Boolean = false, private val maxWait: Long? = null, private val onError: (NodeId, UaException) -> Unit) {
         private val references = HashMap<NodeId, List<ReferenceDescription>>()
         private val found = HashSet<NodeId>()
         private var repeated = 0
@@ -778,18 +802,30 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             )
 
             try {
-                var page = client!!.browse(browse)
+                var page = if (maxWait == null) client!!.browse(browse) else await(client!!.browseAsync(browse), maxWait)
                 while (true) {
+                    if (maxWait != null && page.statusCode.isBad) throw UaException(page.statusCode.value, OpcUaVariableTypes.statusText(page.statusCode))
                     addResult(page.references.orEmpty().asList())
                     val continuation = page.continuationPoint
                     if (continuation == null || !continuation.isNotNull) break
-                    page = client!!.browseNext(false, listOf(continuation)).results.orEmpty().single()
+                    val next = if (maxWait == null) client!!.browseNext(false, listOf(continuation))
+                    else await(client!!.browseNextAsync(false, listOf(continuation)), maxWait)
+                    page = next.results.orEmpty().single()
                 }
             } catch (e: UaException) {
                 onError(nodeId, e)
             }
 
             return result
+        }
+
+        /** Without a session Milo waits for the next attempt to connect. */
+        private fun <T> await(response: CompletableFuture<T>, time: Long): T = try {
+            response.get(time, TimeUnit.MILLISECONDS)
+        } catch (e: ExecutionException) {
+            throw UaException(e.cause ?: e)
+        } catch (_: TimeoutException) {
+            throw UaException(StatusCodes.Bad_Timeout, "no answer")
         }
     }
 
@@ -802,9 +838,11 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
     private fun isObjectOrVariable(rd: ReferenceDescription) = rd.nodeClass === NodeClass.Object || rd.nodeClass === NodeClass.Variable
 
-    private fun browseNode(nodeId: NodeId, recursive: Boolean=false, reverse: Boolean=false): JsonArray {
+    /** With [maxWait] it fails if the [nodeId] itself can't be browsed, otherwise the result is empty then. */
+    private fun browseNode(nodeId: NodeId, recursive: Boolean=false, reverse: Boolean=false, maxWait: Long?=null): JsonArray {
         val tStart = Instant.now()
-        val browser = Browser(nodeId.toParseableString(), reverse) { node, e ->
+        val browser = Browser(nodeId.toParseableString(), reverse, maxWait) { node, e ->
+            if (maxWait != null && node == nodeId) throw Exception("Browse of [${nodeId.toParseableString()}] failed: ${e.message}")
             logger.severe("Browsing nodeId [${node}] exception: [${e.message}]")
         }
 

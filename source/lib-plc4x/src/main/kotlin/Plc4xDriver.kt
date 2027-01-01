@@ -3,6 +3,7 @@ import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.driver.DriverBase
 import at.rocworks.gateway.core.driver.MonitoredItem
+import at.rocworks.gateway.core.driver.WriteException
 
 import io.vertx.core.Future
 import io.vertx.core.Promise
@@ -18,7 +19,6 @@ import org.apache.plc4x.java.api.model.PlcSubscriptionHandle
 import org.apache.plc4x.java.api.types.PlcResponseCode
 import org.apache.plc4x.java.api.value.PlcValue
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class Plc4xDriver(config: JsonObject): DriverBase(config) {
@@ -62,9 +62,10 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
         }
     }
 
-    private val isS7 = url.startsWith("s7", ignoreCase = true)
+    private val protocol = Plc4xProtocol(url)
+    private val requests = Plc4xRequests(protocol, readTimeout, writeTimeout)
 
-    private val poller = Plc4xPoller(logger, url, pollingTime, pollingTimeout, pollingOldNew, retryWaitTime,
+    private val poller = Plc4xPoller(logger, protocol, pollingTime, pollingTimeout, pollingOldNew, retryWaitTime,
         publish = { tag, value -> valueConsumer(tag.topic, value) },
         closeConnection = { thread(isDaemon = true) { closeConnection(it) } } // checkConnection connects again
     )
@@ -178,10 +179,10 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
         val problem = when {
             topic.topicType != Topic.TopicType.Node -> "only node topics are supported"
             current == null -> "not connected"
-            pollingTime <= 0 && isS7 -> "PLC4X has no subscriptions for S7 tags, please set Polling.Time"
+            pollingTime <= 0 && protocol.isS7 -> "PLC4X has no subscriptions for S7 tags, please set Polling.Time"
             pollingTime <= 0 && current.metadata?.isSubscribeSupported != true -> "the connection has no subscriptions, please set Polling.Time"
             !isValidAddress(current, topic.topicNode) -> "invalid address"
-            pollingTime > 0 -> poller.unsupported(topic.topicNode)
+            pollingTime > 0 -> protocol.unsupported(topic.topicNode)
             else -> null
         }
         if (problem != null) return Future.failedFuture(problem)
@@ -363,118 +364,120 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
     }
 
     override fun readServerInfo(): JsonObject {
-        TODO("Not yet implemented")
+        throw UnsupportedOperationException("PLC4X drivers have no server information")
+    }
+
+    /** Replies with an error if the request is not possible at all. */
+    private fun getConnection(message: Message<JsonObject>, operation: String, isSupported: (PlcConnection) -> Boolean): PlcConnection? {
+        val node = message.body().getValue("NodeId")
+        val connection = plc
+        val problem = when {
+            node !is String && node !is JsonArray -> "invalid format of the request"
+            connection == null || !connection.isConnected -> "not connected"
+            !isSupported(connection) -> "not supported by this connection"
+            else -> return connection
+        }
+        refuse(message, "$operation failed: $problem")
+        return null
+    }
+
+    private fun refuse(message: Message<JsonObject>, error: String) {
+        logger.warning(error)
+        message.reply(JsonObject().put("Ok", false).put("Error", error))
+    }
+
+    private fun describe(operation: String, address: Any?, error: Throwable) = "$operation [$address] failed: ${error.message ?: error}"
+
+    private fun logErrors(errors: List<String?>) {
+        val failed = errors.filterNotNull()
+        if (failed.isNotEmpty()) logger.warning(failed.first() + if (failed.size > 1) ", and [${failed.size - 1}] more of [${errors.size}]" else "")
     }
 
     override fun readHandler(message: Message<JsonObject>) {
+        val connection = getConnection(message, "Read") { it.metadata?.isReadSupported != false } ?: return
         val node = message.body().getValue("NodeId")
-        when {
-            plc?.metadata?.isReadSupported == false -> {
-                message.reply(JsonObject().put("Ok", false).put("Error", "Read not supported!"))
+        val addresses = if (node is JsonArray) node.toList() else listOf(node)
+        requests.read(connection, addresses).thenApply { values ->
+            val results = values.map { it.mapCatching(::encodeValue) }
+            val errors = addresses.zip(results) { address, result -> result.exceptionOrNull()?.let { describe("Read of", address, it) } }
+            logErrors(errors)
+            val failed = errors.any { it != null }
+            val reply = JsonObject().put("Ok", !failed)
+            if (node is JsonArray) {
+                reply.put("Result", JsonArray(results.map { it.getOrNull() }))
+                if (failed) reply.put("Error", JsonArray(errors))
+            } else {
+                if (failed) reply.put("Error", errors.single()) else reply.put("Result", results.single().getOrNull())
             }
-            node != null && node is String -> {
-                try {
-                    if (!isConnected()) {
-                        message.reply(JsonObject().put("Ok", false).put("Result", "Not connected!"))
-                    } else {
-                        val builder: PlcReadRequest.Builder = plc!!.readRequestBuilder()
-                        builder.addTagAddress("value", node)
-                        val request = builder.build()
-                        val response = request.execute()
-                        response.orTimeout(readTimeout, TimeUnit.MILLISECONDS)
-                        response.whenComplete { readResponse, throwable ->
-                            if (readResponse != null) {
-                                try {
-                                    val result = toValue(readResponse.getPlcValue("value")).encodeToJson()
-                                    message.reply(JsonObject().put("Ok", true).put("Result", result))
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                }
-                            } else {
-                                logger.severe("An error occurred: $throwable")
-                                val result = JsonObject().put("Value", throwable.toString())
-                                message.reply(JsonObject().put("Ok", false).put("Result", result))
-                            }
-                        }
-                    }
-                } catch (e: Exception)  {
-                    val result = JsonObject().put("Value", e.message)
-                    message.reply(JsonObject().put("Ok", false).put("Result", result))
-                }
-            }
-            node != null && node is JsonArray -> {
-                message.reply(JsonObject().put("Ok", false))
-            }
-            else -> {
-                val err = String.format("Invalid format in read request!")
-                message.reply(JsonObject().put("Ok", false))
-                logger.severe(err)
-            }
+            reply
+        }.whenComplete { reply, error ->
+            if (reply != null) message.reply(reply) else refuse(message, "Read failed: $error")
         }
+    }
+
+    private fun encodeValue(value: PlcValue): JsonObject {
+        val result = toValue(value)
+        if (result.hasNoValue() || (result.value as? Collection<*>)?.isEmpty() == true) throw Exception("no value")
+        return result.withJsonValue().encodeToJson()
     }
 
     override fun writeHandler(message: Message<JsonObject>) {
+        val connection = getConnection(message, "Write") { it.metadata?.isWriteSupported != false }
         val node = message.body().getValue("NodeId")
-        when {
-            plc?.metadata?.isWriteSupported == false -> {
-                message.reply(JsonObject().put("Ok", false).put("Error", "Write not supported!"))
-            }
-            node != null && node is String -> {
-                val value = message.body().getString("Value", "")
-                writeValueAsync(node, value).onComplete {
-                    message.reply(JsonObject().put("Ok", it.succeeded() && it.result()))
+        if (connection == null) {
+            repeat(if (node is JsonArray) node.size() else 1) { countWrite(false) }
+            return
+        }
+        val value = message.body().getValue("Value")
+        val values = if (node is JsonArray) {
+            val list = value as? JsonArray ?: JsonArray()
+            node.mapIndexed { index, address -> Pair(address, if (index < list.size()) list.getValue(index) else null) }
+        } else {
+            listOf(Pair(node, value ?: ""))
+        }
+        writeValues(connection, values).whenComplete { errors, error ->
+            when {
+                errors == null -> refuse(message, "Write failed: $error")
+                node is JsonArray -> {
+                    val reply = JsonObject().put("Ok", JsonArray(errors.map { it == null }))
+                    if (errors.any { it != null }) reply.put("Error", JsonArray(errors))
+                    message.reply(reply)
                 }
-            }
-            node != null && node is JsonArray -> {
-                logger.warning("Write of array not yet implemented!")
-            }
-            else -> {
-                val err = String.format("Invalid format in write request!")
-                message.reply(JsonObject().put("Ok", false))
-                logger.severe(err)
+                else -> {
+                    val reply = JsonObject().put("Ok", errors.single() == null)
+                    errors.single()?.let { reply.put("Error", it) }
+                    message.reply(reply)
+                }
             }
         }
     }
 
-    private fun isConnected() = plc != null && plc!!.isConnected
+    /** Returns the error of each value, or null if it was written. */
+    private fun writeValues(connection: PlcConnection, values: List<Pair<Any?, Any?>>): CompletableFuture<List<String?>> =
+        requests.write(connection, values).thenApply { results ->
+            val errors = values.zip(results) { (address, _), result -> result.exceptionOrNull()?.let { describe("Write to", address, it) } }
+            errors.forEach { countWrite(it == null) }
+            logErrors(errors)
+            errors
+        }
 
     private fun writeValueAsync(node: String, value: Any): Future<Boolean> {
+        val connection = plc?.takeIf { it.isConnected }
+        if (connection == null) {
+            countWrite(false)
+            return Future.failedFuture(WriteException("Write to [$node] failed: not connected"))
+        }
         val promise = Promise.promise<Boolean>()
-        promise.future().onComplete { if (it.result() != true) countWrite(false) }
-        try {
-            if (!isConnected()) {
-                promise.complete(false)
-            } else {
-                val builder: PlcWriteRequest.Builder = plc!!.writeRequestBuilder()
-                builder.addTagAddress("value", node, value)
-                val request = builder.build()
-                val response = request.execute()
-                response.orTimeout(writeTimeout, TimeUnit.MILLISECONDS)
-                response.whenComplete { writeResponse, throwable ->
-                    if (writeResponse != null) {
-                        logger.finest { "Write response [${writeResponse.getResponseCode("value")}]" }
-                        promise.complete(true)
-                        countWrite(writeResponse.getResponseCode("value") == PlcResponseCode.OK)
-                    } else {
-                        logger.severe("Write error [$throwable]")
-                        promise.complete(false)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            logger.severe("Write exception [${e.message}]")
-            promise.complete(false)
+        writeValues(connection, listOf(Pair(node, value))).whenComplete { errors, error ->
+            val problem = if (errors == null) error.toString() else errors.single()
+            if (problem == null) promise.complete(true) else promise.fail(WriteException(problem))
         }
         return promise.future()
     }
 
-    override fun browseHandler(message: Message<JsonObject>) {
-        TODO("Not yet implemented")
-    }
+    override fun browseHandler(message: Message<JsonObject>) = refuse(message, "PLC4X drivers can't browse")
 
-    override fun schemaHandler(message: Message<JsonObject>) {
-        TODO("Not yet implemented")
-    }
+    override fun schemaHandler(message: Message<JsonObject>) = refuse(message, "PLC4X drivers have no schema")
 
     override fun getComponentGroup(): ComponentGroup {
         return ComponentGroup.Driver

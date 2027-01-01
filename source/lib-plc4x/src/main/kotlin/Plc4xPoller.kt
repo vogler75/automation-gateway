@@ -18,7 +18,7 @@ import java.util.logging.Logger
  */
 class Plc4xPoller(
     private val logger: Logger,
-    url: String,
+    private val protocol: Plc4xProtocol,
     private val pollingTime: Long,
     private val pollingTimeout: Long,
     private val onlyChanges: Boolean,
@@ -31,7 +31,6 @@ class Plc4xPoller(
         const val MAX_SILENT_POLLS = 3
         const val PARALLEL_REQUESTS = 4
         const val MAX_REJOIN_TIME = 3_600_000L
-        val NUMBER = Regex("\\d+")
     }
 
     private class Batch(val group: String, var tags: List<Plc4xTag>) {
@@ -77,20 +76,9 @@ class Plc4xPoller(
     private var failing = false
     private var slow = false
 
-    private val isS7 = url.startsWith("s7", ignoreCase = true)
-    private val isModbus = url.startsWith("modbus", ignoreCase = true)
-
-    // The S7 driver of PLC4X 1.0.0 returns wrong values with code OK if a block of joined tags exceeds a PDU
-    // (240 bytes or more). Ten values of up to 8 bytes always fit, including the gaps between them.
-    private val maxTags = if (isS7) 10 else Int.MAX_VALUE
-
-    /** Returns the reason if PLC4X can't read this kind of address although it is valid. */
-    fun unsupported(address: String): String? =
-        if (isModbus && address.contains("STRING(", ignoreCase = true)) "PLC4X can't read Modbus strings with a length" else null
-
     fun add(tag: Plc4xTag) = synchronized(lock) {
-        val group = groupOf(tag)
-        val batch = batches.firstOrNull { it.group == group && !it.failed && it.rejoinAt == null && it.tags.size < maxTags }
+        val group = protocol.groupOf(tag.name, tag.address)
+        val batch = batches.firstOrNull { it.group == group && !it.failed && it.rejoinAt == null && it.tags.size < protocol.maxTags }
         if (batch != null) {
             batch.tags += tag
         } else {
@@ -124,17 +112,6 @@ class Plc4xPoller(
             it.failed = false
             it.waited = false
             it.restartSearch()
-        }
-    }
-
-    /** Only tags of the same group share a request. */
-    private fun groupOf(tag: Plc4xTag): String {
-        val address = tag.address
-        return when {
-            isS7 && listOf("[", "STRING", "DTL").any { address.contains(it, ignoreCase = true) } -> "alone ${tag.name}"
-            // Units and register types are separate, because one of them may never answer
-            isModbus -> (if (address.first().isDigit()) address.take(1) else address.substringBefore(':')) + address.substringAfter('{', "")
-            else -> ""
         }
     }
 
@@ -218,21 +195,17 @@ class Plc4xPoller(
                 answered = cause is RuntimeException && cause !is PlcRuntimeException && poll.connection.isConnected
                 tags.forEach { failures[it] = problem }
             } else {
-                var internalErrors = 0
-                tags.forEach { tag ->
-                    val code = result.getResponseCode(tag.name)
-                    if (code == PlcResponseCode.INTERNAL_ERROR) internalErrors++
+                val codes = tags.map { result.getResponseCode(it.name) }
+                tags.zip(codes).forEach { (tag, code) ->
                     val value = if (code == PlcResponseCode.OK) result.getPlcValue(tag.name) else null
                     when {
                         code != PlcResponseCode.OK -> failures[tag] = code.name
                         value == null -> failures[tag] = "no value"
-                        isUndecoded(tag, value) -> failures[tag] = "larger than a PDU, not supported by PLC4X"
+                        protocol.isUndecoded(tag.address, value) -> failures[tag] = "larger than a PDU, not supported by PLC4X"
                         else -> deliver(poll, tag, value)
                     }
                 }
-                // This is how S7 reports a missing answer
-                if (internalErrors == tags.size &&
-                    (!poll.connection.isConnected || System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(1))) {
+                if (protocol.isUnanswered(poll.connection, started, codes)) {
                     answered = false
                     problem = "No answer from the PLC"
                 }
@@ -267,10 +240,6 @@ class Plc4xPoller(
             true
         }
     }
-
-    // S7 values which don't fit into a PDU are returned as raw bytes, whatever their type is
-    private fun isUndecoded(tag: Plc4xTag, value: PlcValue) =
-        isS7 && value.getObject() is ByteArray && !tag.address.substringAfterLast(':').startsWith("BYTE", ignoreCase = true)
 
     private fun deliver(poll: Poll, tag: Plc4xTag, value: PlcValue) {
         val text = value.toString()
@@ -318,7 +287,7 @@ class Plc4xPoller(
             }
             !batch.failed -> {
                 // Try it once more before dividing it, it may be a temporary problem
-                batch.tags = batch.tags.sortedBy(::sortKey)
+                batch.tags = batch.tags.sortedBy { protocol.sortKey(it.address) }
                 batch.failed = true
                 batch.waited = false
                 batch.retryAt = System.nanoTime()
@@ -355,7 +324,7 @@ class Plc4xPoller(
         batch.rejoinAt = now + TimeUnit.MILLISECONDS.toNanos(time)
         val (moved, kept) = batch.tags.partition { it in tags }
         batch.tags = kept
-        return Batch(batch.group, moved.sortedBy(::sortKey)).also {
+        return Batch(batch.group, moved.sortedBy { protocol.sortKey(it.address) }).also {
             it.failed = true
             it.retryAt = now
             it.triedAt = batch.triedAt
@@ -375,9 +344,6 @@ class Plc4xPoller(
     private fun describe(tags: List<Plc4xTag>) =
         "Tag [${tags.first().address}]" + if (tags.size > 1) " and [${tags.size - 1}] more" else ""
 
-    /** Neighbours stay together if the numbers in the address are sorted by value. */
-    private fun sortKey(tag: Plc4xTag) = tag.address.replace(NUMBER) { it.value.padStart(10, '0') }
-
     private fun rejoinBatches() {
         val now = System.nanoTime()
         val groups = batches.filter { !it.failed && it.rejoinAt?.let { at -> now - at >= 0 } == true }.map { it.group }.toSet()
@@ -387,7 +353,7 @@ class Plc4xPoller(
                 if (batches.none { it.group == group && it.failed }) parts.first().rejoinAt = null
             } else {
                 batches.removeAll(parts.toSet())
-                parts.flatMap { it.tags }.sortedBy(::sortKey).chunked(maxTags).forEach {
+                parts.flatMap { it.tags }.sortedBy { protocol.sortKey(it.address) }.chunked(protocol.maxTags).forEach {
                     batches.add(Batch(group, it).apply { rejoined = true })
                 }
             }

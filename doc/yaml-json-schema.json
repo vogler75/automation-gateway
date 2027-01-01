@@ -757,10 +757,12 @@
                     "$ref": "#/definitions/Plc4xClientPolling"
                 },
                 "WriteTimeout": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "Time in ms to wait for the answer to a write of a client, default 250"
                 },
                 "ReadTimeout": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "Time in ms to wait for the answer to a read of a client, default 250"
                 },
                 "LogLevel": {
                     "type": "string"

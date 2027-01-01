@@ -47,10 +47,11 @@ query InspectLine {
 }
 ```
 
-`System` is the driver ID. `Type` defaults to `Opc`. The enum also includes `Plc` and `Mqtt`. Operations depend on driver support. Use MQTT path subscriptions for broker topics.
+`System` is the driver ID. `Type` defaults to `Opc`. The enum also includes `Plc` and `Mqtt`. Operations depend on driver support, PLC4X drivers can read and write but not browse. Use MQTT path subscriptions for broker topics.
 
 - `ServerInfo(System: "line1") { Namespace BuildInfo ServerStatus }` returns OPC UA server information.
 - `BrowseNode` lists children. `FindNodes` searches the hierarchy. `Filter` matches the entire browse name as a regular expression, for example `".*Speed.*"`. A node can return `Nodes`, `BrowsePath(Full: true)`, `Value` or `History`.
+- A value that can not be read is null, and `errors` in the response contains the reason. Values that could be read are returned. This also applies to `NodeValues`, where the `path` of an entry in `errors` ends with the position of the node. A bad OPC UA status is not an error, inspect `StatusCode`.
 - `NodeValues(Type: Opc, System: "line1", NodeIds: ["i=2258", "i=2259"]) { NodeId Value StatusCode }` reads several addresses. The GraphQL `Value` scalar field is a string. Inspect `DataType` before conversion.
 
 ## Subscribe and write

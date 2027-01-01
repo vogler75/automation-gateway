@@ -181,9 +181,14 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         messageHandlers.forEach(Consumer { h: MessageConsumer<*> -> h.unregister() })
     }
 
-    private fun serverInfoHandler(message: Message<JsonObject>) { // TODO: make it async
-        val result = readServerInfo()
-        message.reply(JsonObject().put("Ok", true).put("Result", result))
+    private fun serverInfoHandler(message: Message<JsonObject>) {
+        vertx.executeBlocking(Callable { readServerInfo() }, false).onSuccess {
+            message.reply(JsonObject().put("Ok", true).put("Result", it))
+        }.onFailure {
+            val error = "Reading the server information failed: ${it.message ?: it}"
+            logger.warning(error)
+            message.reply(JsonObject().put("Ok", false).put("Error", error))
+        }
     }
 
     private fun subscribeHandler(message: Message<JsonObject>) {
@@ -384,6 +389,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     protected abstract fun publishTopic(topic: Topic, value: TopicValue): Future<Boolean>
 
     // GraphQL
+    /** Called on a worker. Throws an exception with the reason if there is no information. */
     protected abstract fun readServerInfo(): JsonObject
     protected abstract fun readHandler(message: Message<JsonObject>)
     protected abstract fun writeHandler(message: Message<JsonObject>)

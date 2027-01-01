@@ -172,3 +172,18 @@ A client that subscribed to a topic that others used already got no value until 
 - **Turn it off:** `LastValueEnabled: false` on the MQTT or GraphQL server, for clients that treat every message as a change.
 
 See [The first value of a subscription](doc/topics.md#the-first-value-of-a-subscription) for details.
+
+### GraphQL reads and writes are always answered
+
+A failed read of a PLC4X address returned an empty value, for example after a Modbus timeout, or the query was never answered. See [issue 4](https://github.com/vogler75/automation-gateway/issues/4).
+
+- **Failed reads:** The value is null and the response now contains the reason in `errors`, for all drivers. Some client libraries report every response with `errors` as a failure. The log shows one warning instead of a stack trace.
+- **Batches with PLC4X:** `NodeValues` now also reads and writes several PLC4X addresses. Before, it was refused or not answered. One unreadable address does not affect the others.
+- **PLC4X writes:** A write that the device rejects now returns `false` with the reason. Before, it returned `true`.
+- **Modbus units that don't answer:** A read or write that follows an unanswered one waits for it. If the error says that it was still waiting, it is no longer sent to the device later. Other writes without an answer in time can still be executed.
+- **Dates and durations:** They can now be read as text from PLC4X. OPC UA values of the type `DateTime` and arrays can be read too. Before, such queries were not answered.
+- **OPC UA:** An invalid node ID in `NodeValues` no longer fails the other nodes. A read ends one second after `RequestTimeout` if the server is not reachable, also while a client browses. `ServerInfo` is answered too in this case.
+- **MQTT writes:** They return `false` with the reason if the driver is not connected or the topic is invalid.
+- **`BrowseNode` and `FindNodes`:** They also report the reason in `errors`. Before, they returned an empty list when a node could not be browsed, for example an unknown one. `FindNodes` still returns what it has found if only a part could not be browsed.
+
+See [Single reads and writes](doc/plc4x.md#single-reads-and-writes) for details.

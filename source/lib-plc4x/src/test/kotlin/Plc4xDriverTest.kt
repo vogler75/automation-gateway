@@ -223,7 +223,7 @@ class Plc4xDriverTest {
     fun `divided batches are joined again when everything is readable`() {
         (1..20).filter { it != 7 }.forEach { modbus.registers[it] = it }
         val connection = PlcDriverManager.getDefault().connectionFactory.getConnection("modbus-tcp://127.0.0.1:${modbus.port}")
-        val poller = Plc4xPoller(Logger.getLogger("test"), "modbus-tcp:", 50, 50, false, 100, 500, { _, _ -> }, { })
+        val poller = Plc4xPoller(Logger.getLogger("test"), Plc4xProtocol("modbus-tcp:"), 50, 50, false, 100, 500, { _, _ -> }, { })
         (1..20).filter { it % 2 == 0 }.forEach {
             poller.add(Plc4xTag(Topic.parseTopic("plc/test/node/holding-register:$it:INT")))
         }

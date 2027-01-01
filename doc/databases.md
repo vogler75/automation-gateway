@@ -4,7 +4,7 @@ Use the [application matrix](configuration.md) to select a distribution. Every e
 
 ## Arrays
 
-All database loggers write an array as JSON text, for example `[1,2,3]`, to the column or field for texts. The one for numbers stays empty. Neo4j stores the arrays of MQTT drivers as lists if their elements allow it. The history in GraphQL returns the same text. To log single elements, select their nodes if the OPC UA server offers them.
+All database loggers write an array as JSON text, for example `[1,2,3]`, to the column or field for texts. The one for numbers stays empty. Neo4j stores the arrays of MQTT drivers as lists if their elements allow it. The history in GraphQL returns the same text. To log single elements, select their nodes if the OPC UA server offers them. [Structures](opcua.md#structures) are written in the same way, as the text of a JSON object.
 
 A large array needs much space with every change, so use a longer sampling interval or a separate logger for it. CrateDB rejects texts of more than 32,766 bytes, which are then skipped and logged.
 

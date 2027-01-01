@@ -11,6 +11,7 @@ import at.rocworks.gateway.core.opcua.driver.OpcUaValueType
 import at.rocworks.gateway.core.service.ComponentLogger
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonArray
+import io.vertx.core.json.JsonObject
 import org.eclipse.milo.opcua.sdk.core.AccessLevel
 import org.eclipse.milo.opcua.sdk.core.Reference
 import org.eclipse.milo.opcua.sdk.core.ValueRanks
@@ -231,6 +232,7 @@ class OpcUaGatewayNodes(
         val value = when (data.value) {
             is Buffer -> Variant(data.value.toString()) // MQTT Driver with RAW Format sends a Buffer
             is JsonArray -> toArray(data.value, node?.value)
+            is JsonObject -> Variant(data.value.encode()) // a structure, the clients don't know its type
             else -> Variant(data.value)
         }
         return DataValue(

@@ -26,7 +26,7 @@ data class TopicValue (
     fun valueAsString() = value?.toString() ?: ""
     fun valueAsDouble(): Double? = when (value) {
         is Number -> value.toDouble()
-        is JsonArray -> null
+        is JsonArray, is JsonObject -> null
         else -> valueAsString().toDoubleOrNull()
     }
     fun stringValue(): String = if (value is String || value is Buffer) value.toString() else ""

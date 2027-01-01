@@ -29,7 +29,7 @@ The gateway pre-registers configured topics as Analog Value objects with a start
 
 For a new resolved topic the gateway chooses the object type from its first value. Numbers and numeric strings become Analog Value. Booleans and strings representing true or false become Binary Value. Other strings become Multi-state Value with state 1 and the text in Description. A wildcard subscription can produce many distinct objects. An ID on the filter does not pin each resolved item.
 
-BACnet objects can't show [arrays](topics.md#arrays). The Present Value of a numeric object is then 0, and the log shows one warning for the topic.
+BACnet objects can't show [arrays](topics.md#arrays) and [structures](topics.md#structures). The Present Value of a numeric object is then 0, and the log shows one warning for the topic.
 
 Automatic allocation hashes the fully qualified topic and probes for a free instance on collision. Changing driver IDs or paths can change the instance. Check mappings after configuration changes.
 

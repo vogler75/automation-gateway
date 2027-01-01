@@ -220,6 +220,7 @@ abstract class LoggerPublisher(config: JsonObject) : LoggerBase(config) {
                         is Date -> MetricDataType.DateTime to value
                         is UUID -> MetricDataType.UUID to value.toString()
                         is JsonArray -> MetricDataType.String to value.encode()
+                        is JsonObject -> MetricDataType.String to value.encode()
                         else -> MetricDataType.Unknown to null
                     }
                     if (type != MetricDataType.Unknown) {

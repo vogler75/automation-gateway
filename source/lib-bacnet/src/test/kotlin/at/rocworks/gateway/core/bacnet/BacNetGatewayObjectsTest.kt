@@ -12,6 +12,7 @@ import com.serotonin.bacnet4j.type.primitive.Real
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Handler
@@ -32,15 +33,24 @@ class BacNetGatewayObjectsTest {
     private val device = LocalDevice(1, DefaultTransport(IpNetworkBuilder().withLocalBindAddress("127.0.0.1").withBroadcast("127.0.0.255", 24).build()))
     private val objects = BacNetGatewayObjects(device, BacNetServer(JsonObject().put("Id", "test")), logger)
 
-    private fun set(json: String) = objects.setDataPoint(DataPoint(topic, TopicValue(JsonArray(json))))
+    private fun set(value: Any) = objects.setDataPoint(DataPoint(topic, TopicValue(value)))
     private fun gatewayObject() = device.localObjects.single { it.id.objectType != ObjectType.device }
 
     @Test
     fun `an array for a numeric object is logged once`() {
         objects.preRegisterTopics(listOf(topic to 5))
-        set("[1,2]")
-        set("[3,4]")
+        set(JsonArray("[1,2]"))
+        set(JsonArray("[3,4]"))
         assertEquals(Real(0f), gatewayObject().readProperty(PropertyIdentifier.presentValue))
         assertEquals(1, warnings.size) { "$warnings" }
+    }
+
+    @Test
+    fun `a structure for a numeric object is logged once`() {
+        objects.preRegisterTopics(listOf(topic to 5))
+        repeat(2) { set(JsonObject().put("X", it)) }
+        assertEquals(Real(0f), gatewayObject().readProperty(PropertyIdentifier.presentValue))
+        assertEquals(1, warnings.size) { "$warnings" }
+        assertTrue(warnings.single().contains("a structure")) { "$warnings" }
     }
 }

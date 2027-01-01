@@ -197,7 +197,7 @@ class OpcUaValueConverterTest {
         assertArrayFails("[1,[2]]", OpcUaDataType.Int32, 1, "element [1] is an array, but the first one is not")
         assertArrayFails("[[1,2]]", OpcUaDataType.Int32, 1, "the node has an array with [1] dimensions, this one has [2]")
         listOf("1", "[1,2", "[1] 2", "", "{}").forEach { assertArrayFails(it, OpcUaDataType.Int32, 1, "the node has an array, but this is not a JSON array") }
-        assertArrayFails("[]", OpcUaDataType.ExtensionObject, 1, "writing this type is not supported yet")
+        assertArrayFails("[]", OpcUaDataType.ExtensionObject, 1, "writing structures is not supported yet")
     }
 
     @Test

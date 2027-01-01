@@ -2,6 +2,12 @@ package at.rocworks.gateway.core.opcua
 
 import org.eclipse.milo.opcua.sdk.core.AccessLevel
 import org.eclipse.milo.opcua.sdk.core.Reference
+import org.eclipse.milo.opcua.sdk.core.dtd.BinaryDataTypeCodec
+import org.eclipse.milo.opcua.sdk.core.types.DynamicStructType
+import org.eclipse.milo.opcua.sdk.core.types.DynamicUnionType
+import org.eclipse.milo.opcua.sdk.core.types.DynamicUnionType.UnionValue
+import org.eclipse.milo.opcua.sdk.core.types.codec.DynamicCodecFactory
+import org.eclipse.milo.opcua.sdk.core.typetree.DataType
 import org.eclipse.milo.opcua.sdk.server.AddressSpace
 import org.eclipse.milo.opcua.sdk.server.AddressSpace.RevisedDataItemParameters
 import org.eclipse.milo.opcua.sdk.server.EndpointConfig
@@ -9,31 +15,46 @@ import org.eclipse.milo.opcua.sdk.server.ManagedNamespaceWithLifecycle
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfig
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfigLimits
+import org.eclipse.milo.opcua.sdk.server.dtd.BinaryDataTypeDictionaryManager
 import org.eclipse.milo.opcua.sdk.server.items.DataItem
 import org.eclipse.milo.opcua.sdk.server.items.MonitoredItem
 import org.eclipse.milo.opcua.sdk.server.nodes.UaDataTypeNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaFolderNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaNode
+import org.eclipse.milo.opcua.sdk.server.nodes.UaObjectNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaVariableNode
 import org.eclipse.milo.opcua.sdk.server.util.SubscriptionModel
 import org.eclipse.milo.opcua.stack.core.AttributeId
 import org.eclipse.milo.opcua.stack.core.NodeIds
+import org.eclipse.milo.opcua.stack.core.StatusCodes
 import org.eclipse.milo.opcua.stack.core.security.DefaultCertificateManager
+import org.eclipse.milo.opcua.stack.core.types.UaStructuredType
 import org.eclipse.milo.opcua.stack.core.types.builtin.DataValue
+import org.eclipse.milo.opcua.stack.core.types.builtin.ExtensionObject
 import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText
 import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId
+import org.eclipse.milo.opcua.stack.core.types.builtin.QualifiedName
 import org.eclipse.milo.opcua.stack.core.types.builtin.StatusCode
 import org.eclipse.milo.opcua.stack.core.types.builtin.Variant
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger
+import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.ubyte
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint
+import org.eclipse.milo.opcua.stack.core.types.enumerated.StructureType
 import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn
+import org.eclipse.milo.opcua.stack.core.types.structured.EnumDefinition
+import org.eclipse.milo.opcua.stack.core.types.structured.EnumDescription
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId
+import org.eclipse.milo.opcua.stack.core.types.structured.StructureDefinition
+import org.eclipse.milo.opcua.stack.core.types.structured.StructureDescription
+import org.eclipse.milo.opcua.stack.core.types.structured.StructureField
 import org.eclipse.milo.opcua.stack.core.types.structured.ViewDescription
 import org.eclipse.milo.opcua.stack.core.types.structured.WriteValue
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransport
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransportConfig
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** An OPC UA server without security. The variables are in the folder Objects/Test, their node ids are ns=2;s=<name> by default. */
@@ -52,6 +73,21 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
 
     /** The ids of the nodes whose data type was read */
     val typesRead = CopyOnWriteArrayList<String>()
+
+    /** Requests to read the definition of a data type wait for it */
+    @Volatile var typeGate = CountDownLatch(0)
+
+    /** The ids of the data types whose definition was read */
+    val definitionsRead = CopyOnWriteArrayList<String>()
+
+    /** The definitions of the data types can't be read */
+    @Volatile var definitionsFail = false
+
+    /** The type dictionaries can't be read */
+    @Volatile var dictionariesFail = false
+
+    /** How often the values of the nodes were read, also by the subscriptions of the server itself */
+    private val valuesRead = ConcurrentHashMap<String, Int>()
 
     /** The ids and values of all requests to write */
     val written = CopyOnWriteArrayList<Pair<String, DataValue>>()
@@ -105,6 +141,41 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             parent, NodeIds.HasSubtype
         )
 
+        /** With a type [dictionary] only that one has the fields, as in servers before OPC UA 1.04. */
+        fun addStructure(name: String, kind: StructureType, fields: List<StructureField>, abstract: Boolean, parent: NodeId, dictionary: BinaryDataTypeDictionaryManager?) {
+            val typeId = newNodeId(name)
+            val encodingId = newNodeId("$name.Binary")
+            val definition = StructureDefinition(encodingId, parent, kind, fields.toTypedArray())
+            val type = UaDataTypeNode(nodeContext, typeId, newQualifiedName(name), LocalizedText(name), LocalizedText.NULL_VALUE,
+                uint(0), uint(0), null, null, null, abstract, definition)
+            add(type, parent, NodeIds.HasSubtype)
+            if (abstract) return
+            val tree = server.updateDataTypeTree()
+            val dataType = object : DataType {
+                override fun getBrowseName() = type.browseName
+                override fun getNodeId() = typeId
+                override fun getBinaryEncodingId() = encodingId
+                override fun getXmlEncodingId() = null
+                override fun getJsonEncodingId() = null
+                override fun getDataTypeDefinition() = definition
+                override fun isAbstract() = false
+            }
+            structures[name] = dataType
+            val codec = DynamicCodecFactory.create(dataType, tree)
+            if (dictionary != null) {
+                dictionary.registerStructure(name, typeId, encodingId, BinaryDataTypeCodec.from(codec), StructureDescription(typeId, newQualifiedName(name), definition))
+                type.dataTypeDefinition = null
+            } else {
+                server.dynamicDataTypeManager.registerType(typeId, codec, encodingId, null, null)
+                add(UaObjectNode(nodeContext, encodingId, QualifiedName(0, "Default Binary"), LocalizedText("Default Binary"), LocalizedText.NULL_VALUE, uint(0), uint(0)),
+                    typeId, NodeIds.HasEncoding)
+            }
+        }
+
+        val structures = HashMap<String, DataType>()
+
+        val dictionary by lazy { BinaryDataTypeDictionaryManager(nodeContext, namespaceUri).also { it.startup() } }
+
         fun set(name: String, value: Any?) {
             variables.getValue(name).value = DataValue(Variant(value))
         }
@@ -138,7 +209,14 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
 
         override fun read(context: AddressSpace.ReadContext, maxAge: Double, timestamps: TimestampsToReturn, ids: List<ReadValueId>): List<DataValue> {
             ids.filter { it.attributeId == AttributeId.DataType.uid() }.forEach { typesRead.add(it.nodeId.identifier.toString()) }
-            return super.read(context, maxAge, timestamps, ids)
+            ids.filter { it.attributeId == AttributeId.Value.uid() }.forEach { valuesRead.merge(it.nodeId.identifier.toString(), 1, Int::plus) }
+            val definitions = ids.filter { it.attributeId == AttributeId.DataTypeDefinition.uid() }
+            definitions.forEach { definitionsRead.add(it.nodeId.identifier.toString()) }
+            if (definitions.isNotEmpty()) typeGate.await(20, TimeUnit.SECONDS)
+            return super.read(context, maxAge, timestamps, ids).zip(ids) { value, id ->
+                // Only dictionaries are read in parts
+                if (definitionsFail && id in definitions || dictionariesFail && !id.indexRange.isNullOrEmpty()) DataValue(StatusCode(StatusCodes.Bad_Timeout)) else value
+            }
         }
 
         override fun write(context: AddressSpace.WriteContext, values: List<WriteValue>): List<StatusCode> {
@@ -172,11 +250,38 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
 
     fun addDataType(name: String, parent: NodeId) = nodes.addDataType(name, parent)
 
+    fun addStructure(name: String, vararg fields: StructureField, kind: StructureType = StructureType.Structure,
+                     abstract: Boolean = false, parent: NodeId = NodeIds.Structure, inDictionary: Boolean = false) =
+        nodes.addStructure(name, kind, fields.toList(), abstract, parent, if (inDictionary) nodes.dictionary else null)
+
+    /** An enumeration without definition has to be registered for the dictionary */
+    fun addEnumToDictionary(name: String) =
+        nodes.dictionary.registerEnum(EnumDescription(NodeId(2, name), QualifiedName(2, name), EnumDefinition(emptyArray()), ubyte(6)))
+
+    /** A value of a structure that was added with [addStructure] */
+    fun structure(type: String, vararg fields: Pair<String, Any?>): UaStructuredType {
+        val dataType = nodes.structures.getValue(type)
+        return if ((dataType.dataTypeDefinition as StructureDefinition).structureType == StructureType.Union) DynamicUnionType(dataType, fields.singleOrNull()?.let { UnionValue(it.first, it.second) })
+        else @Suppress("UNCHECKED_CAST") DynamicStructType(dataType, linkedMapOf(*fields) as LinkedHashMap<String, Any>)
+    }
+
+    fun encode(value: UaStructuredType): ExtensionObject = ExtensionObject.encode(server.encodingContext, value)
+
     fun addFolder(name: String, id: String = name, parent: String = "Test") = nodes.addFolder(name, id, parent)
 
     fun addReference(parent: String, id: String, reference: NodeId = NodeIds.Organizes) = nodes.addReference(parent, id, reference)
 
     fun set(name: String, value: Any?) = nodes.set(name, value)
+
+    /** Waits until the subscriptions have seen the current value of a node. */
+    fun awaitSampled(name: String) {
+        val count = valuesRead[name] ?: 0
+        val end = System.nanoTime() + 20_000_000_000
+        while ((valuesRead[name] ?: 0) < count + 2) {
+            check(System.nanoTime() < end) { "[$name] is not sampled" }
+            Thread.sleep(5)
+        }
+    }
 
     /** Without a value, as servers do when their device fails */
     fun setBad(name: String, status: Long) = nodes.setBad(name, status)

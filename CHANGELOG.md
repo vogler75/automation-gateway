@@ -202,6 +202,17 @@ Arrays of OPC UA nodes were an unreadable text in many places, could not be logg
 
 See [Arrays](doc/opcua.md#arrays) for details.
 
+### OPC UA structures are JSON objects
+
+**The form of these values changes.** Before, a structure was an internal text such as `ExtensionObject[body=ByteString[bytes=[1, 2, 3]], ...]`. Check clients and queries that used this text. See [issue 23](https://github.com/vogler75/automation-gateway/issues/23).
+
+- **Form:** A structure is a JSON object with the names of its fields, for example `{"Low":0.5,"High":10.0}`. With `:json` it is a real object in the value, with `:value`, in GraphQL and in the databases it is the JSON text. Nested structures, arrays of structures, optional fields and unions are supported. Enumerations are numbers.
+- **Types:** The driver reads them from the server when the first value of a type arrives, also from the type dictionaries of older servers. There is nothing to configure. After a new session they are read again.
+- **Unknown types:** They are an object with `EncodingId` and the content in Base64 as `Body`. The log shows one warning for each type.
+- **Writes:** Structures still can't be written. The error now says so.
+
+See [Structures](doc/opcua.md#structures) for details.
+
 ### The gateway stops in order, also in Docker
 
 `docker stop` had no effect, and Docker killed the container after 10 seconds. See [issue 1](https://github.com/vogler75/automation-gateway/issues/1).

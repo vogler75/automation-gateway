@@ -52,7 +52,7 @@ query InspectLine {
 - `ServerInfo(System: "line1") { Namespace BuildInfo ServerStatus }` returns OPC UA server information.
 - `BrowseNode` lists children. `FindNodes` searches the hierarchy. `Filter` matches the entire browse name as a regular expression, for example `".*Speed.*"`. A node can return `Nodes`, `BrowsePath(Full: true)`, `Value` or `History`.
 - A value that can not be read is null, and `errors` in the response contains the reason. Values that could be read are returned. This also applies to `NodeValues`, where the `path` of an entry in `errors` ends with the position of the node. A bad OPC UA status is not an error, inspect `StatusCode`.
-- `NodeValues(Type: Opc, System: "line1", NodeIds: ["i=2258", "i=2259"]) { NodeId Value StatusCode }` reads several addresses. The GraphQL `Value` scalar field is a string. Inspect `DataType` before conversion. An array is returned as its JSON text, for example `"[1,2,3]"`.
+- `NodeValues(Type: Opc, System: "line1", NodeIds: ["i=2258", "i=2259"]) { NodeId Value StatusCode }` reads several addresses. The GraphQL `Value` scalar field is a string. Inspect `DataType` before conversion. An array is returned as its JSON text, for example `"[1,2,3]"`, and a [structure](opcua.md#structures) as the text of a JSON object.
 
 ## Subscribe and write
 

@@ -81,7 +81,7 @@ The driver reads the data type of the node and converts every value to it. This 
 - **Subtypes** such as `Duration` or `UtcTime` are written like the type that they are derived from.
 - **Abstract types:** For `Number`, `Integer`, `UInteger` and `BaseDataType` the driver uses the type of the current value. If there is none, or if a number doesn't fit, it chooses a type that suits the new value. This also applies to a single value after an array with different types of elements. A text for a `BaseDataType` node must always fit the type of the current value, and is not written if that value can't be read.
 - **Arrays:** See [below](#arrays).
-- **Structures** can't be written yet.
+- **Structures** can't be written yet. The value is refused with this reason.
 - **Empty values:** An empty MQTT message with `:value` writes an empty text to a `String` node. For numbers and most other types it is an error.
 - **Status in JSON:** `statusCode` is optional. A missing status and everything that starts with `Good` is written as `Good`. Other names such as `Bad_NotConnected` are written as they are, and an unknown name as `Bad`. Some servers refuse values with a status that is not good.
 - **Many writes at once:** Up to `WriteParameters.QueueSize` requests wait for the server, further ones fail with an entry in the log. A batch with GraphQL `NodeValues` counts as one request. Increase the value if clients publish more messages in a burst.
@@ -106,6 +106,30 @@ Every element is converted like a [single value](#writing-values). If one of the
 - **Parts of an array** can't be read or written, only the whole value.
 - **Size:** The MQTT server accepts messages up to `MaxMessageSizeKb`, by default 8 KiB. Increase it to write larger arrays.
 
+## Structures
+
+A structure is delivered as a JSON object with the names of its fields, for example `{"Low":0.5,"High":10.0}`. This applies to subscriptions and reads, and there is nothing to configure. The driver reads the fields of each data type from the server. [Topics](topics.md#structures) shows it for the payload formats.
+
+- **Fields** have the same form as single values and [arrays](#arrays). They can be structures or arrays of structures. An array of structures is a JSON array of objects.
+- **Standard types** such as `Range`, `EUInformation`, `Argument` or `ServerStatusDataType` have the names from the OPC UA specification. `i=2256` returns the status of the server.
+- **Enumerations** are their number.
+- **Optional fields** without a value are left out. Other fields without a value are `null`.
+- **Unions** are an object with only the selected field, or `{}` if none is selected.
+- **Option sets** that are structures have the fields `Value` and `ValidBits`, both in Base64.
+- **Older servers** without the attribute `DataTypeDefinition` (before OPC UA 1.04) are supported if they offer a type dictionary in the OPC Binary format.
+
+A structure that can't be decoded is delivered as an object with the ID of its encoding and its content in Base64, so nothing is lost:
+
+```json
+{"EncodingId":"ns=3;s=TE_\"Motor\"","Body":"AQID"}
+```
+
+This happens if the server doesn't describe the type, if the value is shorter or longer than the description, or from about 100 nested levels on. The log shows one warning for each type. The driver tries to read the type or the type dictionary again after a minute, and then at longer intervals up to about an hour. If only a field inside is affected, the others are still decoded.
+
+- **First value:** The driver reads a type when its first value arrives, not when it connects. Until then the values of this node wait and keep their order. Structures of other types that were not read yet can wait too. All other values are not delayed.
+- **Changed types:** After each new session, for example after a download to the PLC with a restart of its server, the types are read again. If a server changes a type without closing the session, the driver notices it only if the length of the values doesn't fit anymore. Otherwise the fields can have wrong values, so restart the gateway.
+- **Connection loss:** If the connection is lost while a type is read, and the server opens a new session, the waiting values are delivered with `EncodingId` and `Body`. The type can be another one in the new session.
+
 ## Expose data through the integrated OPC UA server
 
 `Servers.OpcUa` listens for downstream clients. Combine this fragment with the driver above. Connect to `opc.tcp://localhost:4841/server` and browse after the first update.
@@ -124,6 +148,6 @@ Servers:
 
 The defaults are port 4840, path `server`, all IPv4 interfaces and automatically discovered endpoint hostnames. Bind addresses select local interfaces. Endpoint addresses tell clients where to connect. Add [MQTT or PLC4X topics](topics.md) to the same list to aggregate sources.
 
-Arrays and matrices are real OPC UA arrays. Their type comes from the JSON elements, so it can differ from the one of the source: signed numbers, `Float` and `Double` keep their type, `Byte` and `UInt16` become `Int32`, `UInt32` and `UInt64` become `Int64`, and dates, GUIDs and binary elements are `String`. An array with different types of elements has the type `BaseDataType`, and one with JSON objects becomes a text. Clients can write arrays back, the driver converts them to the type of the source. The exceptions are `QualifiedName`, `XmlElement` and `StatusCode`, see [Arrays](#arrays).
+Arrays and matrices are real OPC UA arrays. Their type comes from the JSON elements, so it can differ from the one of the source: signed numbers, `Float` and `Double` keep their type, `Byte` and `UInt16` become `Int32`, `UInt32` and `UInt64` become `Int64`, and dates, GUIDs and binary elements are `String`. An array with different types of elements has the type `BaseDataType`, and one with JSON objects becomes a text. A [structure](#structures) is a `String` with the JSON text too. Clients can write arrays back, the driver converts them to the type of the source. The exceptions are `QualifiedName`, `XmlElement` and `StatusCode`, see [Arrays](#arrays).
 
 The server advertises anonymous access and includes fixed username checks and a `None` security policy. Treat it as a trusted-network service. Writes to mirrored variables can propagate upstream. Use a read-only upstream account when clients only need to observe.

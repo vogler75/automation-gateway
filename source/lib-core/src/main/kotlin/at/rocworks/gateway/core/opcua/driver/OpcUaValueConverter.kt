@@ -42,6 +42,7 @@ object OpcUaValueConverter {
 
     private val NUMBER_TYPES = listOf(OpcUaDataType.Int32, OpcUaDataType.Int64, OpcUaDataType.UInt32, OpcUaDataType.UInt64, OpcUaDataType.Double)
     private const val NOT_SUPPORTED = "writing this type is not supported yet"
+    private const val STRUCTURE_NOT_SUPPORTED = "writing structures is not supported yet"
     private const val TOO_LARGE = "the number is too large"
     private val NOT_WRITABLE = setOf(OpcUaDataType.ExtensionObject, OpcUaDataType.DataValue, OpcUaDataType.Variant, OpcUaDataType.DiagnosticInfo)
 
@@ -134,7 +135,7 @@ object OpcUaValueConverter {
     }
 
     private fun toElements(values: List<Any?>, type: OpcUaDataType): Array<Any?> {
-        if (type != OpcUaDataType.Variant && type in NOT_WRITABLE) throw Mismatch(NOT_SUPPORTED)
+        if (type != OpcUaDataType.Variant && type in NOT_WRITABLE) throw Mismatch(notSupported(type))
         @Suppress("UNCHECKED_CAST")
         val result = java.lang.reflect.Array.newInstance(type.backingClass, values.size) as Array<Any?>
         values.forEachIndexed { index, value ->
@@ -199,7 +200,8 @@ object OpcUaValueConverter {
         when (value) {
             null -> throw Mismatch("there is no value")
             is JsonArray, is Collection<*> -> throw Mismatch("it is an array")
-            is JsonObject, is Map<*, *> -> throw Mismatch("it is an object")
+            is JsonObject, is Map<*, *> ->
+                throw Mismatch(if (type.types.singleOrNull() == OpcUaDataType.ExtensionObject) STRUCTURE_NOT_SUPPORTED else "it is an object")
             else -> if (value.javaClass.isArray && value !is ByteArray) throw Mismatch("it is an array")
         }
         if (!type.isAbstract) return toBuiltin(value, type.types.single())
@@ -259,8 +261,10 @@ object OpcUaValueConverter {
         OpcUaDataType.NodeId -> value as? NodeId ?: NodeId.parseOrNull(toNotEmptyText(value)) ?: throw Mismatch("not a valid node id")
         OpcUaDataType.ExpandedNodeId -> value as? ExpandedNodeId ?: toExpandedNodeId(toNotEmptyText(value))
         OpcUaDataType.StatusCode -> value as? StatusCode ?: statusCodes[normalize(value.toString())] ?: StatusCode(toInteger(value, 0, UInteger.MAX_VALUE).toLong())
-        else -> throw Mismatch(NOT_SUPPORTED)
+        else -> throw Mismatch(notSupported(type))
     }
+
+    private fun notSupported(type: OpcUaDataType) = if (type == OpcUaDataType.ExtensionObject) STRUCTURE_NOT_SUPPORTED else NOT_SUPPORTED
 
     private fun toBoolean(value: Any): Boolean = when {
         value is Boolean -> value

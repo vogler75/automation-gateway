@@ -1,6 +1,7 @@
 package at.rocworks.gateway.core.opcua.driver
 
 import io.vertx.core.json.JsonArray
+import org.eclipse.milo.opcua.stack.core.types.UaStructuredType
 import org.eclipse.milo.opcua.stack.core.types.builtin.*
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UByte
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger
@@ -12,8 +13,11 @@ import java.util.UUID
 
 /** Turns the values of an OPC UA server into the values of the gateway. */
 object OpcUaValueReader {
-    /** Arrays become a [JsonArray], whose elements are only JSON types. */
-    fun toValue(value: Any?): Any? = when (value) {
+    /**
+     * Arrays become a [JsonArray], whose elements are only JSON types.
+     * [toStructure] gets each [ExtensionObject] and each structure that is decoded already.
+     */
+    fun toValue(value: Any?, toStructure: (Any) -> Any? = { it.toString() }): Any? = when (value) {
         null -> null
         is UInteger -> value.toLong()
         is ULong -> value.toLong()
@@ -27,21 +31,23 @@ object OpcUaValueReader {
         is Variant -> value.toString()
         is QualifiedName -> value.toString()
         is StatusCode -> value.toString()
-        is ExtensionObject -> value.toString()
+        is ExtensionObject, is UaStructuredType -> toStructure(value)
         is ByteString -> value.bytes?.let(Base64.getEncoder()::encodeToString)
         is DiagnosticInfo -> value.toString()
         is XmlElement -> value.toString()
         is DataValue -> value.toString()
-        is Matrix -> if (value.isNull) null else toJsonArray(value, ::toElement)
-        else -> toJsonArray(value, ::toElement) ?: value
+        is Matrix -> if (value.isNull) null else toJsonArray(value) { toElement(it, toStructure) }
+        else -> toJsonArray(value) { toElement(it, toStructure) } ?: value
     }
 
-    private fun toElement(value: Any?): Any? = when (value) {
+    /** The elements of an array and the fields of a structure */
+    fun toElement(value: Any?, toStructure: (Any) -> Any?): Any? = when (value) {
         is DateTime -> value.javaInstant.toString()
         is UUID -> value.toString()
+        is Char -> value.toString()
         is XmlElement -> value.fragment?.let { toValue(value) }
-        is Variant -> toElement(value.value)
-        else -> toValue(value)
+        is Variant -> toElement(value.value, toStructure)
+        else -> toValue(value, toStructure)
     }
 
     /** A matrix becomes nested arrays. Returns null if the [value] is not an array. */

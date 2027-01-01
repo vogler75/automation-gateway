@@ -9,6 +9,7 @@ import at.rocworks.gateway.core.driver.DriverBase
 import at.rocworks.gateway.core.driver.MonitoredItem
 import at.rocworks.gateway.core.driver.WriteException
 import at.rocworks.gateway.core.opcua.driver.OpcUaMonitoredItem
+import at.rocworks.gateway.core.opcua.driver.OpcUaStructures
 import at.rocworks.gateway.core.opcua.driver.OpcUaValueConverter
 import at.rocworks.gateway.core.opcua.driver.OpcUaValueReader
 import at.rocworks.gateway.core.opcua.driver.OpcUaVariableTypes
@@ -37,6 +38,7 @@ import org.eclipse.milo.opcua.sdk.client.subscriptions.OpcUaSubscription.Subscri
 import org.eclipse.milo.opcua.sdk.client.model.objects.ServerTypeNode
 import org.eclipse.milo.opcua.sdk.client.nodes.UaNode
 import org.eclipse.milo.opcua.stack.core.*
+import org.eclipse.milo.opcua.stack.core.Stack as MiloStack
 import org.eclipse.milo.opcua.stack.core.security.SecurityPolicy
 import org.eclipse.milo.opcua.stack.core.types.builtin.*
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.*
@@ -44,6 +46,7 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.*
 import org.eclipse.milo.opcua.stack.core.types.enumerated.*
 import org.eclipse.milo.opcua.stack.core.types.structured.*
 import org.eclipse.milo.opcua.stack.core.util.EndpointUtil
+import org.eclipse.milo.opcua.stack.core.util.ExecutionQueue
 import java.io.File
 import java.security.Security
 import java.time.Duration
@@ -52,6 +55,7 @@ import java.util.*
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -63,6 +67,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     companion object {
         private const val MIN_REPEATED_LIMIT = 100_000
         private const val REPEATED_PER_NODE = 10
+        private const val STRUCTURE_RETRY_MS = 500L
     }
 
     override fun getType() = Topic.SystemType.Opc
@@ -307,7 +312,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                         .setIdentityProvider(identityProvider)
                         .setRequestTimeout(uint(requestTimeout))
                         .setKeepAliveFailuresAllowed(uint(keepAliveFailuresAllowed))
-                }
+                }.also(structures::prepare)
                 logger.fine { "OpcUaClient created." }
                 promise.complete(true)
             } catch (e: UaException) {
@@ -450,6 +455,11 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private val writeValueQueue = ArrayBlockingQueue<List<WriteRequest>>(writeParameterQueueSize) // a batch is one entry
     private val variableTypes = OpcUaVariableTypes()
 
+    private val structures = OpcUaStructures(logger)
+    private val structureQueue = ExecutionQueue(MiloStack.sharedExecutor())
+    private val structureReadQueue = ExecutionQueue(MiloStack.sharedExecutor()) // requests don't wait for a new connection
+    private val queuedValues = ConcurrentHashMap<String, Int>() // the number of values in the queue by topic name
+
     private val writeValueThread =
         thread(isDaemon = true) {
             while (true) {
@@ -572,9 +582,9 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         val failed = errors.any { it != null }
         if (failed) logger.warning(errors.first { it != null })
 
-        fun reply(values: List<DataValue>) {
+        fun reply(values: List<DataValue>, session: OpcUaStructures.Session?, mayRead: Boolean) {
             val remaining = values.iterator()
-            val results = nodeIds.map { if (it == null) null else fromDataValue(remaining.next()).withJsonValue().encodeToJson() }
+            val results = nodeIds.map { if (it == null) null else fromDataValue(remaining.next(), session, mayRead).withJsonValue().encodeToJson() }
             val reply = JsonObject().put("Ok", !failed).put("Result", if (node is String) results.single() else JsonArray(results))
             if (failed) reply.put("Error", if (node is String) errors.single() else JsonArray(errors))
             message.reply(reply)
@@ -582,14 +592,22 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
         try {
             val valid = nodeIds.filterNotNull()
-            if (valid.isEmpty()) return reply(emptyList())
+            if (valid.isEmpty()) return reply(emptyList(), null, false)
             client!!.readValuesAsync(0.0, TimestampsToReturn.Both, valid)
                 .orTimeout(requestTimeout + 1000L, TimeUnit.MILLISECONDS) // without a session Milo waits for the next attempt to connect
                 .whenComplete { values, error ->
-                    try {
-                        if (error == null) reply(values) else message.fail(-1, "Read failed: ${error.message ?: "no answer"}")
-                    } catch (e: Exception) {
+                    val session = structures.session
+                    fun complete(mayRead: Boolean) = try {
+                        if (error == null) reply(values, session, mayRead) else message.fail(-1, "Read failed: ${error.message ?: "no answer"}")
+                    } catch (e: OpcUaStructures.NotReadException) {
+                        throw e
+                    } catch (e: Throwable) {
                         message.fail(-1, "Read failed: ${e.message ?: e}")
+                    }
+                    try {
+                        complete(mayRead = false)
+                    } catch (e: OpcUaStructures.NotReadException) {
+                        structureReadQueue.submit { complete(mayRead = true) }
                     }
                 }
         } catch (e: Exception) {
@@ -711,22 +729,52 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private fun valueConsumer(topic: Topic, data: DataValue) {
         try {
             logger.finest { "Got value $topic $data" }
-
-            val value = fromDataValue(data)
-
-            if (value.hasNoValue() || value.value is ULong) {
-                changeLastStatus(topic, value.statusCode)
-                return
+            val session = structures.session
+            // A value without a structure, for example a bad status, must not overtake the ones that wait for their type
+            val value = if (queuedValues.containsKey(topic.topicName)) null else try {
+                fromDataValue(data, session, mayRead = false)
+            } catch (e: OpcUaStructures.NotReadException) {
+                null
             }
-
-            try {
-                publishDataPoint(DataPoint(topic, value))
-            } catch (e: Exception) {
-                val type = if (value.value != null) value.value::class.qualifiedName else "?"
-                logger.severe("Exception at topic: ${topic.topicPath}, datatype: $type, value ${value.value}, exception: ${e.message} ")
-            }
+            if (value != null) publishValue(topic, value) else queueValue(topic, data, session)
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+    }
+
+    /** The types of structures are read from the server, this must not block the thread of the subscription. */
+    private fun queueValue(topic: Topic, data: DataValue, session: OpcUaStructures.Session?) {
+        queuedValues.merge(topic.topicName, 1, Int::plus)
+        structureQueue.submit {
+            try {
+                while (!stopped) {
+                    try {
+                        publishValue(topic, fromDataValue(data, session, mayRead = true))
+                        break
+                    } catch (e: OpcUaStructures.ConnectionLostException) {
+                        logger.fine { "${e.message}, try again: ${e.cause?.message}" }
+                        Thread.sleep(STRUCTURE_RETRY_MS)
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            } finally {
+                queuedValues.computeIfPresent(topic.topicName) { _, count -> if (count > 1) count - 1 else null }
+            }
+        }
+    }
+
+    private fun publishValue(topic: Topic, value: TopicValue) {
+        if (value.hasNoValue() || value.value is ULong) {
+            changeLastStatus(topic, value.statusCode)
+            return
+        }
+
+        try {
+            publishDataPoint(DataPoint(topic, value))
+        } catch (e: Exception) {
+            val type = if (value.value != null) value.value::class.qualifiedName else "?"
+            logger.severe("Exception at topic: ${topic.topicPath}, datatype: $type, value ${value.value}, exception: ${e.message} ")
         }
     }
 
@@ -926,10 +974,10 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         return resolvedNodeIds.toList()
     }
 
-    private fun fromDataValue(v: DataValue): TopicValue {
+    private fun fromDataValue(v: DataValue, session: OpcUaStructures.Session?, mayRead: Boolean): TopicValue {
         val statusCode = StatusCodes.lookup(v.statusCode.value).map { it.first() }.orElse(if (v.statusCode.isGood) TopicStatus.GOOD else TopicStatus.BAD)
         return TopicValue(
-            value = OpcUaValueReader.toValue(v.value.value),
+            value = OpcUaValueReader.toValue(v.value.value) { structures.toJson(it, session, mayRead) },
             statusCode = statusCode,
             sourceTime = v.sourceTime?.javaInstant ?: Instant.EPOCH,
             serverTime = v.serverTime?.javaInstant ?: Instant.EPOCH,

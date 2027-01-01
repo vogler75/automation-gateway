@@ -86,4 +86,14 @@ class LoggerPublisherTest {
         val metrics = send("SparkplugB", false, arrays).map { SparkplugBPayloadDecoder().buildFromByteArray(it.bytes, null).metrics.single() }
         assertEquals(arrays.map { it.encode() }, metrics.map { it.value })
     }
+
+    @Test
+    fun sendsStructures() {
+        val structure = JsonObject("""{"Y":1.5,"X":{"A":[1,null]}}""")
+        fun send(format: String) = send(format, false, listOf(structure)).single()
+        assertEquals(structure, JsonObject(send("JSON")).getJsonObject("Value").getJsonObject("value"))
+        assertEquals(structure, JsonObject(send("JSONSIMPLE")).getJsonObject("value"))
+        assertEquals(structure.encode(), send("RAW").toString())
+        assertEquals(structure.encode(), SparkplugBPayloadDecoder().buildFromByteArray(send("SparkplugB").bytes, null).metrics.single().value)
+    }
 }

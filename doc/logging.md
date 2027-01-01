@@ -89,7 +89,7 @@ To verify delivery, set the Kafka logger's `LogLevel` to `FINE` and check for `K
 | `Raw` | Value only | Unsupported |
 | `SparkplugB` | Binary metric payload | Multiple metrics in a payload |
 
-Arrays are JSON arrays in `Json` and `JsonSimple`, `valueAsDouble` is then null. `Raw` sends the JSON text, and `SparkplugB` a metric of the type String with this text.
+Arrays are JSON arrays in `Json` and `JsonSimple`, `valueAsDouble` is then null. `Raw` sends the JSON text, and `SparkplugB` a metric of the type String with this text. The same applies to [structures](opcua.md#structures), which are JSON objects.
 
 `BulkMessages` defaults to false. A block of queued samples can become one bulk payload. Check the broker message size limit before increasing batch sizes.
 

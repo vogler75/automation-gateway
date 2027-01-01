@@ -47,6 +47,10 @@ Arrays of [OPC UA](opcua.md#arrays) and [PLC4X](plc4x.md) are JSON arrays, also 
 | [Publisher loggers](logging.md#mqtt-and-kafka-payload-formats) | An array in `Json` and `JsonSimple`, the JSON text in `Raw` and in `SparkplugB` |
 | [Database loggers](databases.md#arrays) | The JSON text in the column or field for texts |
 
+## Structures
+
+[Structures](opcua.md#structures) of OPC UA are JSON objects with the names of their fields. They have the same form as arrays in all outputs: a real object with `:json`, for example `{"value":{"Low":0.5,"High":10.0},...}`, and the JSON text with `:value`, in GraphQL and in the databases. They can't be written yet.
+
 ## The first value of a subscription
 
 The first client of a topic gets its value from the device, as soon as the driver delivers one. Further clients get the last value that the driver has received:

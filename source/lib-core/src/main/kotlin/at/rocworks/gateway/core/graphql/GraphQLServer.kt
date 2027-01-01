@@ -62,6 +62,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
     private val defaultFieldName: String = "DisplayName"
     private val writeSchemaFiles: Boolean = config.getBoolean("WriteSchemaToFile", false)
     private val lastValueEnabled: Boolean = config.getBoolean("LastValueEnabled", true)
+    private val authEnabled: Boolean = config.getBoolean("AuthEnabled", true)
     private val timeFormatterISO = DateTimeFormatter.ISO_DATE_TIME
 
     init {
@@ -82,25 +83,35 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
-        fun buildAndListen(schema: String, wiring: RuntimeWiring.Builder) {
-            try {
-                val typeDefinitionRegistry = SchemaParser().parse(schema)
-                val graphQLSchema = SchemaGenerator().makeExecutableSchema(typeDefinitionRegistry, wiring.build())
-                startGraphQLServer(GraphQL.newGraphQL(graphQLSchema).build())
-                    .onSuccess { startPromise.complete() }
-                    .onFailure { startPromise.fail(it) }
-            } catch (e: Exception) {
-                startPromise.fail(e)
-            } catch (e: LinkageError) {
-                startPromise.fail(e)
-            }
+        fun build(schema: String, wiring: RuntimeWiring.Builder): GraphQL {
+            val typeDefinitionRegistry = SchemaParser().parse(schema)
+            val graphQLSchema = SchemaGenerator().makeExecutableSchema(typeDefinitionRegistry, wiring.build())
+            return GraphQL.newGraphQL(graphQLSchema).build()
+        }
+        val schemas = config.getJsonArray("Schemas", JsonArray()) ?: JsonArray()
+        val router = Router.router(vertx)
+        // The drivers of the schemas can be unreachable for a long time, the other routes must not wait for them
+        val waiting = if (schemas.isEmpty) null else try {
+            addPublicRoutes(router)
+            router.route("/graphql").handler { ctx ->
+                ctx.response().setStatusCode(503).putHeader("Content-Type", "application/json")
+                    .end("""{"error":"The GraphQL schema is not ready yet"}""")
+            }.also { listen(router).onComplete(startPromise) }
+        } catch (e: Exception) {
+            return startPromise.fail(e)
         }
         thread {
-            val schemas = config.getJsonArray("Schemas", JsonArray()) ?: JsonArray()
-            if (schemas.isEmpty) {
+            if (waiting == null) {
                 logger.fine { "Default schema..." }
-                getGenericSchema().let { (schema, wiring) ->
-                    buildAndListen(schema, wiring)
+                try {
+                    val graphql = getGenericSchema().let { (schema, wiring) -> build(schema, wiring) }
+                    addPublicRoutes(router)
+                    addGraphQLRoutes(router, graphql)
+                    listen(router).onComplete(startPromise)
+                } catch (e: Exception) {
+                    startPromise.fail(e)
+                } catch (e: LinkageError) {
+                    startPromise.fail(e)
                 }
             } else {
                 logger.fine { "Build schema..." }
@@ -136,7 +147,15 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     if (writeSchemaFiles)
                         File("graphql.gql").writeText(schema)
 
-                    buildAndListen(schema, wiring)
+                    try {
+                        addGraphQLRoutes(router, build(schema, wiring))
+                        waiting.remove()
+                        logger.info("GraphQL schema is ready")
+                    } catch (e: Exception) {
+                        logger.severe("The GraphQL schema can't be built, no queries are possible: $e")
+                    } catch (e: LinkageError) {
+                        logger.severe("The GraphQL schema can't be built, no queries are possible: $e")
+                    }
                 }
             }
         }
@@ -403,12 +422,11 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         return Pair(schema, runtimeWiring)
     }
 
-    private fun startGraphQLServer(graphql: GraphQL): Future<Void> {
-        val router = Router.router(vertx)
+    /** Everything except the queries, their route is only protected here. */
+    private fun addPublicRoutes(router: Router) {
         router.route().handler(BodyHandler.create())
 
         // Initialize authentication
-        val authEnabled = config.getBoolean("AuthEnabled", true)
         val jwtSecret = System.getenv("JWT_SECRET")
             ?: config.getString("JWTSecret")
             ?: "CHANGE_THIS_SECRET_IN_PRODUCTION_${UUID.randomUUID()}"
@@ -460,10 +478,14 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         } else {
             logger.warning("GraphQL authentication DISABLED - use only for development/testing!")
         }
+    }
 
+    private fun addGraphQLRoutes(router: Router, graphql: GraphQL) {
         router.route("/graphql").handler(GraphQLWSHandler.create(graphql))
         router.route("/graphql").handler(GraphQLHandler.create(graphql))
+    }
 
+    private fun listen(router: Router): Future<Void> {
         val httpServerOptions = HttpServerOptions()
             .setWebSocketSubProtocols(listOf("graphql-transport-ws"))
         val httpServer = vertx.createHttpServer(httpServerOptions)

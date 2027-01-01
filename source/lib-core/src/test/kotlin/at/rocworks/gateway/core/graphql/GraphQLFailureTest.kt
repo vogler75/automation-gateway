@@ -7,6 +7,7 @@ import at.rocworks.gateway.core.mqtt.MqttDriver
 import at.rocworks.gateway.core.opcua.OpcUaDriver
 import at.rocworks.gateway.core.opcua.TestOpcUaServer
 import at.rocworks.gateway.core.opcua.loadTestKeyStore
+import at.rocworks.gateway.core.service.ComponentLogger
 import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
@@ -18,10 +19,12 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.ConnectException
 import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
@@ -61,19 +64,25 @@ class GraphQLFailureTest {
 
     private fun <T> Future<T>.get(): T = toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS)
 
-    private fun startGraphQL() =
-        vertx.deployVerticle(GraphQLServer(JsonObject().put("Id", id).put("Host", "127.0.0.1").put("Port", httpPort).put("AuthEnabled", false))).get()
+    private fun startGraphQL(config: JsonObject = JsonObject()) =
+        vertx.deployVerticle(GraphQLServer(JsonObject().put("Id", id).put("Host", "127.0.0.1").put("Port", httpPort).put("AuthEnabled", false).mergeIn(config))).get()
 
-    private fun startOpcUa(): TestOpcUaServer {
-        val port = freePort()
+    private fun startOpcUa(port: Int = freePort()): TestOpcUaServer {
+        val server = startOpcUaServer(port)
+        deployOpcUa(port).get()
+        startGraphQL()
+        return server
+    }
+
+    private fun deployOpcUa(port: Int) =
+        vertx.deployVerticle(OpcUaDriver(JsonObject().put("Id", id).put("EndpointUrl", "opc.tcp://127.0.0.1:$port").put("RequestTimeout", 500)))
+
+    private fun startOpcUaServer(port: Int): TestOpcUaServer {
         val server = TestOpcUaServer(port).also { server = it }
         server.addTyped("number", NodeIds.Int32, 5)
         server.addTyped("time", NodeIds.DateTime, DateTime(Instant.parse("2026-01-31T12:00:00Z")))
         server.addTyped("list", NodeIds.UInt32, arrayOf(uint(1), uint(2)), valueRank = 1)
-        server.start()
-        vertx.deployVerticle(OpcUaDriver(JsonObject().put("Id", id).put("EndpointUrl", "opc.tcp://127.0.0.1:$port").put("RequestTimeout", 500))).get()
-        startGraphQL()
-        return server
+        return server.start()
     }
 
     private fun startMqtt(): MqttServer {
@@ -191,6 +200,44 @@ class GraphQLFailureTest {
         val end = System.nanoTime() + 10_000_000_000
         while (write("a").getJsonObject("data").getBoolean("NodeValue")) assertTrue(System.nanoTime() < end)
         assertEquals("Write to [a] failed: not connected", errors(write("a")).single().second)
+    }
+
+    private fun get(path: String): HttpResponse<String> =
+        http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$httpPort$path")).build(), HttpResponse.BodyHandlers.ofString())
+
+    private fun schemas(rootNode: String) =
+        JsonObject().put("Schemas", JsonArray().add(JsonObject().put("System", id).put("RootNodes", JsonArray().add(rootNode))))
+
+    @Test
+    fun `the HTTP service doesn't wait for the drivers of its schemas`() {
+        startGraphQL(schemas("ns=2;s=Test"))
+        listOf("/healthz", "/ready", "/metrics").forEach { assertEquals(200, get(it).statusCode()) { it } }
+        assertEquals("The GraphQL schema is not ready yet", query("{ __typename }").getString("error"))
+
+        val port = freePort()
+        startOpcUaServer(port)
+        deployOpcUa(port).get()
+        val end = System.nanoTime() + 20_000_000_000
+        while (query("{ __typename }").containsKey("error")) assertTrue(System.nanoTime() < end).also { Thread.sleep(20) }
+        assertEquals(JsonObject("""{"data":{"Systems":{"$id":{"number":{"Value":{"Value":"5"}}}}}}"""), query("{ Systems { $id { number { Value { Value } } } } }"))
+        assertEquals(200, get("/healthz").statusCode())
+    }
+
+    @Test
+    fun `the HTTP service works without a valid schema`() {
+        val deployment = startGraphQL(schemas("ns=2;s=missing"))
+        val port = freePort()
+        startOpcUaServer(port)
+        deployOpcUa(port).get()
+        val end = System.nanoTime() + 20_000_000_000
+        while (ComponentLogger.getMessages("GraphQLServer", id, 0).none { it.message.startsWith("The GraphQL schema can't be built") }) {
+            assertTrue(System.nanoTime() < end)
+            Thread.sleep(20)
+        }
+        assertEquals(503, get("/graphql").statusCode())
+        assertEquals(200, get("/healthz").statusCode())
+        vertx.undeploy(deployment).get()
+        assertThrows(ConnectException::class.java) { get("/healthz") }
     }
 
     @Test

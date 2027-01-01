@@ -62,7 +62,7 @@ Loggers:
       ReadinessCheck: false
 ```
 
-`GET /healthz` does not depend on the connections. It returns `UP` as long as the HTTP service works.
+`GET /healthz` does not depend on the connections. It returns `UP` as long as the HTTP service works, also while the GraphQL server still waits for the drivers of its [`Schemas`](graphql.md#generate-a-typed-opc-ua-schema).
 
 For Kubernetes use `/healthz` to restart the gateway and `/ready` to see whether it works completely:
 

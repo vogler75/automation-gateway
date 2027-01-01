@@ -162,4 +162,4 @@ Servers:
           RootNodes: ["ns=2;s=Tank"]
 ```
 
-Each `System` must match an OPC UA driver. The gateway browses the configured roots before serving the generated schema. The default root is `i=85` and the default field source is `DisplayName`. Select narrow roots to reduce startup time. Duplicate names can hide nodes. Inspect `graphql.gql` and `graphql-line1.gql` in the working directory for generated names. Query the generated `Systems` field using those names. Generic queries remain available.
+Each `System` must match an OPC UA driver. The gateway browses the configured roots before serving the generated schema. Until all these drivers are connected, `/graphql` answers with the status 503, but the other routes work already. An unknown root node has the same effect permanently, the log shows the reason then. The default root is `i=85` and the default field source is `DisplayName`. Select narrow roots to reduce startup time. Duplicate names can hide nodes. Inspect `graphql.gql` and `graphql-line1.gql` in the working directory for generated names. Query the generated `Systems` field using those names. Generic queries remain available.

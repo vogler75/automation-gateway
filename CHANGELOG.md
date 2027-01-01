@@ -147,6 +147,7 @@ See [Delivery to and from clients](doc/mqtt.md#delivery-to-and-from-clients) for
 
 - **Previous behavior:** Set `ReadinessCheck: false` on each driver and logger that should not count, or use `/healthz`. It is unchanged and does not depend on the connections.
 - **Response:** The status is `NOT_READY` and the body names the components that are not connected.
+- **GraphQL server with `Schemas`:** `/healthz`, `/ready` and `/metrics` work before the drivers of the schemas are connected. Until then `/graphql` answers with 503. Before, the port was closed.
 - **Connection state:** The new GraphQL query `Connections` shows for each driver and logger whether it is connected, since when, and the last error. The configuration service has the new field `connection`.
 - **Prometheus:** `/metrics` on the GraphQL server offers metrics of the drivers and loggers, for example the connection, received, written and lost values and the size of the queue. It needs no login. `MetricsEnabled: false` on the GraphQL server turns it off.
 - **Lost connections:** The JDBC, IoTDB and Neo4j loggers now check the connection every 10 seconds when there are no values.

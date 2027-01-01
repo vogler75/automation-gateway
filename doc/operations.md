@@ -31,7 +31,7 @@ Leave both optional management listeners disabled on untrusted networks. They ar
 
 ## Monitor an installation
 
-The gateway looks for `logging.properties` in the working directory before the bundled Java logging configuration. Check individual component startup messages and connection errors. Increase `LogLevel` only for the component under investigation. Redact logs before sharing.
+Messages of components with more than 4,000 characters are shortened in the middle. The gateway looks for `logging.properties` in the working directory before the bundled Java logging configuration. Check individual component startup messages and connection errors. Increase `LogLevel` only for the component under investigation. Redact logs before sharing.
 
 A configured [GraphQL data listener](graphql.md) also offers `GET /healthz`, `GET /ready` and `GET /metrics`. They need no login, so restrict the network access if the IDs of the components are confidential.
 

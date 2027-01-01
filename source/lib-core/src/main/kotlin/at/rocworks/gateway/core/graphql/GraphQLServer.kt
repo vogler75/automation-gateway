@@ -35,6 +35,7 @@ import io.vertx.ext.web.handler.BodyHandler
 import io.vertx.ext.web.handler.graphql.GraphQLHandler
 
 import java.io.File
+import java.time.DateTimeException
 import java.time.Instant
 import java.util.*
 import java.util.concurrent.Callable
@@ -279,6 +280,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             |   FindNodes(Type: Type, System: String, NodeId: ID, Filter: String): [Node]
             |   
             |   QueryHistory(Log: ID, System: String, NodeId: ID!, From: String, To: String, LastSeconds: Int): [Value]
+            |   "Values from the history of the OPC UA server itself. An error tells if values at the end of the time range are missing."
+            |   NodeHistory(Type: Type, System: String, NodeId: ID!, From: String, To: String, LastSeconds: Int, MaxValues: Int): [Value]
             |   ExecuteLogSQL(Log: ID, SQL: String): [[String]]
             |   
             |   "Connection state of the drivers and loggers. The type is for example OpcUaDriver."
@@ -367,6 +370,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     .dataFetcher("BrowseNode", getBrowseNode())
                     .dataFetcher("FindNodes", getFindNodes())
                     .dataFetcher("QueryHistory", getValueHistory())
+                    .dataFetcher("NodeHistory", getNodeHistory())
                     .dataFetcher("ExecuteLogSQL", getExecuteLogSQL())
                     .dataFetcher("Connections", getConnections())
             )
@@ -785,6 +789,41 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             }
         }
         if (results.isNotEmpty()) Future.any(results).onFailure { emitter.tryOnError(it) }
+    }
+
+    private fun getNodeHistory(): DataFetcher<CompletableFuture<DataFetcherResult<List<Map<String, Any?>>>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<List<Map<String, Any?>>>>> { env ->
+            val (type, system) = getEnvTypeAndSystem(env)
+            val nodeId: String = env.getArgument("NodeId") ?: ""
+            fun getTime(name: String) = env.getArgument<String>(name)?.let {
+                try {
+                    Instant.from(timeFormatterISO.parse(it))
+                } catch (e: DateTimeException) {
+                    throw IllegalArgumentException("$name [$it] is not a time with a time zone, for example 2026-01-31T12:00:00Z")
+                }
+            }
+            try {
+                val now = Instant.now()
+                val t1 = env.getArgument<Int>("LastSeconds")?.let { now.minusSeconds(it.toLong()) } ?: getTime("From")
+                    ?: throw IllegalArgumentException("From or LastSeconds is missing")
+                val request = JsonObject()
+                    .put("NodeId", nodeId)
+                    .put("From", t1.toString())
+                    .put("To", (getTime("To") ?: now).toString())
+                    .put("MaxValues", env.getArgument<Int>("MaxValues"))
+                requestResult(env, type, system, "History", request) { reply ->
+                    reply.getJsonArray("Result")?.filterIsInstance<JsonObject>()?.map {
+                        val value = valueToGraphQL(type, system, nodeId, TopicValue.decodeFromJson(it))
+                        value["SourceTime"] = it.getString("sourceTime") // several values can be in the same millisecond
+                        value["ServerTime"] = it.getString("serverTime")
+                        value
+                    }
+                }
+            } catch (e: IllegalArgumentException) {
+                val error = requestError(env, e.message ?: e)
+                CompletableFuture.completedFuture(DataFetcherResult.newResult<List<Map<String, Any?>>>().error(error).build())
+            }
+        }
     }
 
     private fun getValueHistory(): DataFetcher<CompletableFuture<List<Map<String, Any?>>>> {

@@ -9,6 +9,8 @@ import at.rocworks.gateway.core.driver.DriverBase
 import at.rocworks.gateway.core.driver.MonitoredItem
 import at.rocworks.gateway.core.driver.WriteException
 import at.rocworks.gateway.core.opcua.driver.OpcUaEvents
+import at.rocworks.gateway.core.opcua.driver.OpcUaGapFiller
+import at.rocworks.gateway.core.opcua.driver.OpcUaHistoryReader
 import at.rocworks.gateway.core.opcua.driver.OpcUaMonitoredItem
 import at.rocworks.gateway.core.opcua.driver.OpcUaStructures
 import at.rocworks.gateway.core.opcua.driver.OpcUaValueConverter
@@ -75,6 +77,9 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         private const val STRUCTURE_RETRY_MS = 500L
         private const val MIN_EVENT_QUEUE_SIZE = 10_000
         private const val MAX_NOTIFICATIONS_WITH_EVENTS = 200
+        private const val DEFAULT_HISTORY_VALUES = 10_000
+        private const val MAX_HISTORY_VALUES = 100_000
+        private const val MAX_HISTORY_TIME = 20_000L // ms, the clients wait for 30 seconds
     }
 
     override fun getType() = Topic.SystemType.Opc
@@ -110,6 +115,14 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
     private val writeParametersWithTime : Boolean
     private val writeParametersWithTimeDef = false
+
+    private val historyFillGaps : Boolean
+    private val historyMaxGapHours : Int
+    private val historyMaxGapHoursDef = 24
+    private val historyParallelNodes : Int
+    private val historyParallelNodesDef = 5
+    private val historyPageSize : Int
+    private val historyPageSizeDef = 1000
 
     private val writeSchemaToFile: Boolean = config.getBoolean("WriteSchemaToFile", false)
     private val browseProperties: Boolean = config.getBoolean("BrowseProperties", false)
@@ -157,6 +170,17 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                 "QueueSize=$writeParameterQueueSize "+
                 "BlockSize=$writeParametersBlockSize "+
                 "WithTime=$writeParametersWithTime "}
+
+        val historyParameters = config.getJsonObject("HistoryParameters") ?: JsonObject()
+        historyFillGaps = historyParameters.getBoolean("FillGaps", false)
+        historyMaxGapHours = maxOf(historyParameters.getInteger("MaxGapHours", historyMaxGapHoursDef), 1)
+        historyParallelNodes = maxOf(historyParameters.getInteger("ParallelNodes", historyParallelNodesDef), 1)
+        historyPageSize = maxOf(historyParameters.getInteger("PageSize", historyPageSizeDef), 1)
+        logger.fine {"HistoryParameters: "+
+                "FillGaps=$historyFillGaps "+
+                "MaxGapHours=$historyMaxGapHours "+
+                "ParallelNodes=$historyParallelNodes "+
+                "PageSize=$historyPageSize"}
 
         val addressCache = config.getJsonObject("AddressCache") ?: JsonObject()
         val maximumSize = addressCache.getLong("MaximumSize", 1000)
@@ -213,10 +237,13 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private val subscriptionListener: SubscriptionListener = object : SubscriptionListener {
         override fun onStatusChanged(subscription: OpcUaSubscription, status: StatusCode) {
             logger.info("onStatusChanged: $status")
+            // The server has ended it during a connection loss, but has kept the session
+            if (status.value == StatusCodes.Bad_Timeout) restoreSubscription(subscription, subscribeRetry.first)
         }
 
         override fun onNotificationDataLost(subscription: OpcUaSubscription) {
             logger.warning("Notifications of the server are lost, values and events can be missing")
+            gapFiller?.notificationsLost()
             subscription.monitoredItems.forEach { item -> (item.userObject.orElse(null) as? RequiredRefresh)?.request(item) }
         }
 
@@ -226,23 +253,29 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         }
     }
 
-    override fun connect(): Future<Boolean> =
-        createClientAsync().compose {
+    override fun connect(): Future<Boolean> {
+        gapFiller = if (historyFillGaps) OpcUaGapFiller(context, logger, historyReader, historyMaxGapHours, historyParallelNodes, historyPageSize, GapConnection()) else null
+        return createClientAsync().compose {
             client!!.addSessionActivityListener(sessionListener(client!!))
             connectClientAsync()
         }.compose {
             client!!.addFaultListener { fault -> if (!stopped) logger.warning("Service Fault: $fault") }
             createSubscription()
         }
+    }
 
     private fun sessionListener(current: OpcUaClient) = object : SessionActivityListener {
         override fun onSessionActive(session: UaSession) {
             variableTypes.clear() // the server can have other types now
-            if (client === current) connectionStatus.connected()
+            if (client !== current) return
+            connectionStatus.connected()
+            gapFiller?.connected()
         }
 
         override fun onSessionInactive(session: UaSession) {
-            if (client === current) connectionStatus.disconnected("Session is not active anymore")
+            if (client !== current) return
+            connectionStatus.disconnected("Session is not active anymore")
+            gapFiller?.disconnected()
         }
 
         override fun onSessionAttemptFailed(step: SessionActivityListener.AttemptStep, error: Throwable) {
@@ -274,6 +307,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         return Future.fromCompletionStage(next.createAsync(), context).map {
             // Both in one step, so that every topic is subscribed either on the old or on the new subscription
             subscription = next
+            gapFiller?.subscriptionLost()
             pathNodeIdCache.invalidateAll() // the server can have other nodes now
             resubscribe(valuesFollow = true)
             true
@@ -636,6 +670,89 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         }
     }
 
+    private val historyReader = OpcUaHistoryReader({ client }, requestTimeout + 1000L)
+
+    /** Null if it is not wanted. Gaps are forgotten when the driver is stopped. */
+    @Volatile internal var gapFiller: OpcUaGapFiller? = null
+        private set
+
+    private inner class GapConnection : OpcUaGapFiller.Connection {
+        override val isConnected get() = connectionStatus.isConnected
+        override val isStopped get() = stopped
+        override fun getLoggers(topic: Topic) = this@OpcUaDriver.getLoggers(topic)
+        override fun send(logger: String, values: List<DataPoint>) = eventBus.requestAddMissedValues(vertx, logger, values)
+        override fun convert(values: List<DataValue>) = fromDataValues(values)
+        override fun readServerTime(): CompletableFuture<DateTime> =
+            client!!.readValuesAsync(0.0, TimestampsToReturn.Neither, listOf(NodeIds.Server_ServerStatus_CurrentTime))
+                .orTimeout(requestTimeout + 1000L, TimeUnit.MILLISECONDS)
+                .thenApply { it.single().value.value as DateTime }
+    }
+
+    override fun historyHandler(message: Message<JsonObject>) {
+        val request = message.body()
+        val node = request.getString("NodeId", "")
+        fun fail(error: Throwable) {
+            val text = "History of [$node] failed: ${OpcUaHistoryReader.causeOf(error).let { it.message ?: it.toString() }}"
+            logger.warning(text)
+            message.reply(JsonObject().put("Ok", false).put("Error", text))
+        }
+        try {
+            val nodeId = NodeId.parseOrNull(node) ?: throw Exception("Invalid node id")
+            val start = Instant.parse(request.getString("From"))
+            val end = Instant.parse(request.getString("To"))
+            if (start > end) throw Exception("The start [$start] is after the end [$end]")
+            val maxValues = request.getInteger("MaxValues") ?: DEFAULT_HISTORY_VALUES
+            if (maxValues < 1) throw Exception("MaxValues must be greater than 0")
+            if (!connectionStatus.isConnected) throw Exception("not connected")
+            readHistory(nodeId, DateTime(start), DateTime(end), minOf(maxValues, MAX_HISTORY_VALUES)).thenCompose { (values, incomplete) ->
+                fromDataValues(values).thenAccept { results ->
+                    val reply = JsonObject().put("Ok", true).put("Result", JsonArray(results.map { it.withJsonValue().encodeToJson() }))
+                    if (incomplete != null) reply.put("Error", "History of [$node] is not complete: $incomplete")
+                    message.reply(reply)
+                }
+            }.exceptionally {
+                fail(it)
+                null
+            }
+        } catch (e: Exception) {
+            fail(e)
+        }
+    }
+
+    /** Returns the values sorted by time, and the reason if some are missing at the end. */
+    private fun readHistory(nodeId: NodeId, start: DateTime, end: DateTime, maxValues: Int): CompletableFuture<Pair<List<DataValue>, String?>> {
+        val deadline = System.nanoTime() + MAX_HISTORY_TIME * 1_000_000
+        val values = ArrayList<DataValue>()
+        val range = historyReader.Range(nodeId, start, end)
+
+        fun finish(reason: String?): CompletableFuture<Pair<List<DataValue>, String?>> =
+            CompletableFuture.completedFuture(Pair(values.sortedBy { it.sourceTime?.utcTime ?: 0 }, reason))
+
+        fun readNext(): CompletableFuture<Pair<List<DataValue>, String?>> {
+            val remaining = (deadline - System.nanoTime()) / 1_000_000
+            if (remaining <= 0) {
+                range.release()
+                return finish("Reading takes longer than [${MAX_HISTORY_TIME / 1000}] seconds")
+            }
+            val count = minOf(historyPageSize, maxValues - values.size + 1) // one more shows that there are others
+            return range.next(count, remaining).handle { page, error ->
+                if (error != null) return@handle if (values.isEmpty()) CompletableFuture.failedFuture(error)
+                else finish(OpcUaHistoryReader.causeOf(error).let { it.message ?: it.toString() })
+                page.filterTo(values) { (it.sourceTime?.utcTime ?: 0) <= end.utcTime }
+                if (values.size > maxValues) {
+                    range.release()
+                    values.subList(maxValues, values.size).clear()
+                    finish("There are more than [$maxValues] values, only the first ones are returned")
+                } else if (range.isComplete) finish(null) else readNext()
+            }.thenCompose { it }
+        }
+
+        return readNext().thenCompose { result ->
+            if (result.first.isNotEmpty()) return@thenCompose CompletableFuture.completedFuture(result)
+            historyReader.hasHistory(listOf(nodeId)).thenApply { if (it.single()) result else throw Exception("The node has no history that can be read") }
+        }
+    }
+
     override fun writeHandler(message: Message<JsonObject>) {
         when (val node = message.body().getValue("NodeId")) {
             is String -> {
@@ -710,7 +827,11 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                 setQueueSize(monitoringParametersBufferSize)
                 setDiscardOldest(monitoringParametersDiscardOldest)
                 setFilter(filter)
-                setDataValueListener { _, data -> valueConsumer(topic, data) }
+                val node = gapFiller?.getNode(topic)
+                setDataValueListener { _, data ->
+                    node?.received(data, isOutdated = subscription !== current)
+                    valueConsumer(topic, data)
+                }
             }
         }
     }
@@ -929,6 +1050,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun unsubscribeTopics(topics: List<Topic>, items: List<MonitoredItem>): Future<Boolean> {
+        gapFiller?.remove(topics)
         if (items.isEmpty()) return Future.succeededFuture(true)
         val current = subscription ?: return Future.failedFuture("Missing OPC UA subscription")
         return context.executeBlocking(Callable {
@@ -1183,6 +1305,25 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         if (seconds > 0.100)
             logger.warning("Browsing childs took long time: [${path}] took [${seconds}]s for [${resolvedNodeIds.size}]")
         return resolvedNodeIds.toList()
+    }
+
+    /** Does not block, also if the types of structures have to be read first. */
+    private fun fromDataValues(values: List<DataValue>): CompletableFuture<List<TopicValue>> {
+        val session = structures.session
+        val result = CompletableFuture<List<TopicValue>>()
+        fun complete(mayRead: Boolean) = try {
+            result.complete(values.map { fromDataValue(it, session, mayRead) })
+        } catch (e: OpcUaStructures.NotReadException) {
+            throw e
+        } catch (e: Throwable) {
+            result.completeExceptionally(e)
+        }
+        try {
+            complete(mayRead = false)
+        } catch (e: OpcUaStructures.NotReadException) {
+            structureReadQueue.submit { complete(mayRead = true) }
+        }
+        return result
     }
 
     private fun fromDataValue(v: DataValue, session: OpcUaStructures.Session?, mayRead: Boolean): TopicValue {

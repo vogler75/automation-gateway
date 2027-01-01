@@ -68,7 +68,7 @@ Suppose a Modbus register holds a tank temperature. Configure a PLC4X driver nam
 
 ![OPC UA, MQTT and PLC4X drivers publish data points on the Vert.x event bus. Servers expose live values and loggers forward selected updates.](images/Architecture-Overview.png)
 
-The gateway routes live updates by topic. Each data point carries a value, status and timestamps. For historical queries, configure a logger that supports history reads.
+The gateway routes live updates by topic. Each data point carries a value, status and timestamps. For historical queries, configure a logger that supports history reads, or read the [history of the OPC UA server](doc/graphql.md#read-the-history-of-the-opc-ua-server) itself.
 
 ## Project resources
 

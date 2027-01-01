@@ -187,6 +187,47 @@ With an event topic the driver asks the server to send at most 200 values and ev
 
 The queues of the [loggers](logging.md#logger-queues-and-backpressure) and of the MQTT server have their own limits.
 
+## History
+
+The driver can read the history of an OPC UA server. The node needs the access level `HistoryRead`, also for the user of the driver. Only raw values are supported, no aggregates and no history of events.
+
+To read the values of a time range use the GraphQL query [`NodeHistory`](graphql.md#read-the-history-of-the-opc-ua-server).
+
+### Fill gaps in the loggers
+
+After a connection loss the driver can read the missed values from the history of the server and give them to the [loggers](logging.md). This is off by default, because it causes load on the server and additional rows in the databases.
+
+```yaml
+Drivers:
+  OpcUa:
+    - Id: line1
+      EndpointUrl: "opc.tcp://ua.example.org:4840/server"
+      HistoryParameters:
+        FillGaps: true
+        MaxGapHours: 24
+```
+
+| Option of `HistoryParameters` | Default | Meaning |
+| --- | --- | --- |
+| `FillGaps` | false | Fill the gaps of the loggers after a connection loss |
+| `MaxGapHours` | 24 | Only the newest hours of a longer gap are filled. A gap starts with the last value before the connection loss, which can be old if the node changes rarely |
+| `ParallelNodes` | 5 | Number of nodes whose history is read at the same time |
+| `PageSize` | 1000 | Number of values in one answer of the server, also for `NodeHistory` |
+
+The option belongs to the driver, because only the driver notices the connection loss, and its server has the load. Single loggers can be excluded with [`FillGaps: false`](logging.md#missed-values-from-the-history).
+
+- **Receivers:** Only loggers get the missed values. Clients of MQTT, GraphQL, OPC UA and BACnet don't.
+- **Range:** The driver reads the values between the last one before the connection loss and the first one after it. The times are the source times of the server. Values without a source time, as a bad status often has none, neither start nor end a gap. Nodes without source times are not filled.
+- **Order:** New values don't wait for the old ones, so a logger gets older values after newer ones. Filling starts about two seconds after the first new value.
+- **Duplicates:** Values that the subscription has delivered are left out if they have the same source time and value in the history. A server that stores times or values with another precision can cause additional values at the end of the gap. The history can also have more values than the subscription would deliver, for example with a slow sampling interval. See [Databases](databases.md#values-from-the-history) for what happens with the same value twice.
+- **Short connection loss:** If the server has kept the subscription, it delivers the values of its queue itself. The driver still reads the history of each node as soon as its next value arrives, because not all servers tell when the queue was too small. Values that the queue has delivered are not written again. A larger `BufferSize` in `MonitoringParameters` avoids most of the filling.
+- **New connection loss:** The rest is filled after the next connection, together with the new gap.
+- **Full queues:** Missed values use only one half of the [queue](logging.md#logger-queues-and-backpressure) of a logger. Otherwise the driver waits. The slowest logger of a topic determines the speed for all loggers of this topic, and a logger whose database is not reachable can stop the filling until it works again.
+- **Errors:** A temporary error is tried three times. The log has one line for each filling with the number of topics and values, the period and the failures.
+- **Restart:** The gap during a restart of the gateway or the driver is not filled, and the rest of a filling is lost then. [Events](#events-and-alarms) are not filled either.
+
+If requests time out because the history is slow, reduce `PageSize` or increase `RequestTimeout`.
+
 ## Expose data through the integrated OPC UA server
 
 `Servers.OpcUa` listens for downstream clients. Combine this fragment with the driver above. Connect to `opc.tcp://localhost:4841/server` and browse after the first update.

@@ -43,6 +43,9 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
 
     private var session : Session? = null
 
+    // A node has only its current value, an older one must not replace it
+    override val fillGaps get() = false
+
     private val writePathStop = AtomicBoolean(false)
     private val writePathIds = ConcurrentHashMap.newKeySet<Value>()
     private val writePathQueue = LinkedBlockingQueue<Pair<Value, DataPoint>>()

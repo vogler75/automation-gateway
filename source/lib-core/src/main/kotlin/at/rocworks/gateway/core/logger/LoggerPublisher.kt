@@ -20,6 +20,9 @@ abstract class LoggerPublisher(config: JsonObject) : LoggerBase(config) {
 
     private val usedWriteExecutor : () -> Unit
 
+    // Receivers often take the last message as the current value
+    override val fillGaps: Boolean get() = config.getBoolean("FillGaps", false)
+
     companion object {
         const val RAW = "RAW"
         const val JSON = "JSON"

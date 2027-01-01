@@ -16,6 +16,7 @@ import org.eclipse.milo.opcua.sdk.server.ManagedNamespaceWithLifecycle
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfig
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfigLimits
+import org.eclipse.milo.opcua.sdk.server.ServiceSets
 import org.eclipse.milo.opcua.sdk.server.conditions.AlarmCondition
 import org.eclipse.milo.opcua.sdk.server.dtd.BinaryDataTypeDictionaryManager
 import org.eclipse.milo.opcua.sdk.server.items.DataItem
@@ -27,11 +28,13 @@ import org.eclipse.milo.opcua.sdk.server.nodes.UaMethodNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaObjectNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaVariableNode
+import org.eclipse.milo.opcua.sdk.server.servicesets.impl.DefaultAttributeServiceSet
 import org.eclipse.milo.opcua.sdk.server.util.SubscriptionModel
 import org.eclipse.milo.opcua.stack.core.AttributeId
 import org.eclipse.milo.opcua.stack.core.NodeIds
 import org.eclipse.milo.opcua.stack.core.StatusCodes
 import org.eclipse.milo.opcua.stack.core.security.DefaultCertificateManager
+import org.eclipse.milo.opcua.stack.core.encoding.EncodingContext
 import org.eclipse.milo.opcua.stack.core.types.UaStructuredType
 import org.eclipse.milo.opcua.stack.core.types.builtin.ByteString
 import org.eclipse.milo.opcua.stack.core.types.builtin.DataValue
@@ -51,12 +54,20 @@ import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn
 import org.eclipse.milo.opcua.stack.core.types.structured.CallMethodResult
 import org.eclipse.milo.opcua.stack.core.types.structured.EnumDefinition
 import org.eclipse.milo.opcua.stack.core.types.structured.EnumDescription
+import org.eclipse.milo.opcua.stack.core.types.structured.HistoryData
+import org.eclipse.milo.opcua.stack.core.types.structured.HistoryReadDetails
+import org.eclipse.milo.opcua.stack.core.types.structured.HistoryReadRequest
+import org.eclipse.milo.opcua.stack.core.types.structured.HistoryReadResponse
+import org.eclipse.milo.opcua.stack.core.types.structured.HistoryReadResult
+import org.eclipse.milo.opcua.stack.core.types.structured.HistoryReadValueId
+import org.eclipse.milo.opcua.stack.core.types.structured.ReadRawModifiedDetails
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId
 import org.eclipse.milo.opcua.stack.core.types.structured.StructureDefinition
 import org.eclipse.milo.opcua.stack.core.types.structured.StructureDescription
 import org.eclipse.milo.opcua.stack.core.types.structured.StructureField
 import org.eclipse.milo.opcua.stack.core.types.structured.ViewDescription
 import org.eclipse.milo.opcua.stack.core.types.structured.WriteValue
+import org.eclipse.milo.opcua.stack.transport.server.ServiceRequestContext
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransport
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransportConfig
 import java.nio.file.Path
@@ -107,6 +118,12 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
     /** The size of the event queue of a node that a client gets at most */
     @Volatile var eventQueueSize = 100_000
 
+    /** Can be given to another server, like the history of a server that is started again */
+    var history = TestHistory()
+
+    /** Milliseconds that the server keeps a new subscription without its client at most */
+    @Volatile var maxSubscriptionLifetime = 3_600_000.0
+
     private val server = OpcUaServer(
         OpcUaServerConfig.builder()
             .setApplicationUri("urn:test:server")
@@ -118,9 +135,22 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             ))
             .setLimits(object : OpcUaServerConfigLimits {
                 override fun getMaxSubscriptionsPerSession() = uint(subscriptionLimit)
+                override fun getMinSubscriptionLifetime() = minOf(10_000.0, maxSubscriptionLifetime)
+                override fun getMaxSubscriptionLifetime() = this@TestOpcUaServer.maxSubscriptionLifetime
             })
-            .build()
-    ) { OpcTcpServerTransport(OpcTcpServerTransportConfig.newBuilder().build()) }
+            .build(),
+        { OpcTcpServerTransport(OpcTcpServerTransportConfig.newBuilder().build()) },
+        object : ServiceSets {
+            override fun createAttributeServiceSet(server: OpcUaServer) = object : DefaultAttributeServiceSet(server) {
+                // Milo doesn't tell an address space that it should release continuation points
+                override fun onHistoryRead(context: ServiceRequestContext, request: HistoryReadRequest): HistoryReadResponse {
+                    if (!request.releaseContinuationPoints) return super.onHistoryRead(context, request)
+                    val results = request.nodesToRead!!.map { history.release(it.continuationPoint) }
+                    return HistoryReadResponse(createResponseHeader(request), results.toTypedArray(), emptyArray())
+                }
+            }
+        }
+    )
 
     private inner class Nodes : ManagedNamespaceWithLifecycle(server, "urn:test:nodes") {
         private val subscriptions = SubscriptionModel(server, this)
@@ -195,6 +225,10 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             variables.getValue(name).value = DataValue(Variant(value))
         }
 
+        fun set(name: String, value: DataValue) {
+            variables.getValue(name).value = value
+        }
+
         fun setBad(name: String, status: Long) {
             variables.getValue(name).value = DataValue(Variant.NULL_VALUE, StatusCode(status))
         }
@@ -238,6 +272,9 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             values.forEach { written.add(Pair(it.nodeId.identifier.toString(), it.value)) }
             return super.write(context, values)
         }
+
+        override fun historyRead(context: AddressSpace.HistoryReadContext, details: HistoryReadDetails, timestamps: TimestampsToReturn, ids: List<HistoryReadValueId>) =
+            ids.map { history.read(it, details as ReadRawModifiedDetails, server.staticEncodingContext) }
 
         override fun onCreateDataItem(item: ReadValueId, interval: Double, queueSize: UInteger): RevisedDataItemParameters {
             check(item.nodeId != newNodeId(refused))
@@ -335,6 +372,14 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
     fun addReference(parent: String, id: String, reference: NodeId = NodeIds.Organizes) = nodes.addReference(parent, id, reference)
 
     fun set(name: String, value: Any?) = nodes.set(name, value)
+    fun set(name: String, value: DataValue) = nodes.set(name, value)
+
+    /** Sets a value with a time and adds it to the history. */
+    fun record(name: String, value: Any?, time: Instant) {
+        val data = DataValue(Variant(value), StatusCode.GOOD, DateTime(time), DateTime(time))
+        history.add(name, data)
+        nodes.set(name, data)
+    }
 
     /** Waits until the subscriptions have seen the current value of a node. */
     fun awaitSampled(name: String) {
@@ -359,6 +404,56 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
     override fun close() {
         nodes.shutdown()
         server.shutdown().get(10, TimeUnit.SECONDS)
+    }
+}
+
+/** A history in memory. */
+class TestHistory {
+    private val values = ConcurrentHashMap<String, CopyOnWriteArrayList<DataValue>>()
+    private val continuations = ConcurrentHashMap<ByteString, Int>()
+
+    /** The names of the nodes, once for each request */
+    val requests = CopyOnWriteArrayList<String>()
+
+    /** The errors of nodes by name */
+    val errors = ConcurrentHashMap<String, Long>()
+
+    /** Is called before each answer with the number of the request, from 1 on */
+    @Volatile var onRead: (Int) -> Unit = {}
+
+    /** Like servers that don't tell if there are more values than requested */
+    @Volatile var hidesContinuations = false
+
+    /** The most values in an answer, also if more are requested */
+    @Volatile var maxValues = Int.MAX_VALUE
+
+    /** The number of continuation points that were neither used nor released */
+    val openContinuations get() = continuations.size
+
+    @Volatile var released = 0
+        private set
+
+    fun add(name: String, vararg data: DataValue) {
+        values.computeIfAbsent(name) { CopyOnWriteArrayList() }.addAll(data)
+    }
+
+    fun release(continuation: ByteString): HistoryReadResult {
+        if (continuations.remove(continuation) != null) released++
+        return HistoryReadResult(StatusCode.GOOD, null, null)
+    }
+
+    fun read(id: HistoryReadValueId, details: ReadRawModifiedDetails, context: EncodingContext): HistoryReadResult {
+        val name = id.nodeId.identifier.toString()
+        requests.add(name)
+        onRead(requests.size)
+        errors[name]?.let { return HistoryReadResult(StatusCode(it), null, null) }
+        val start = if (id.continuationPoint.isNull) 0 else continuations.remove(id.continuationPoint)
+            ?: return HistoryReadResult(StatusCode(StatusCodes.Bad_ContinuationPointInvalid), null, null)
+        val range = values[name].orEmpty().filter { it.sourceTime!!.utcTime >= details.startTime.utcTime && it.sourceTime!!.utcTime < details.endTime.utcTime }
+        val end = minOf(start + minOf(details.numValuesPerNode.toInt(), maxValues), range.size)
+        val continuation = if (end < range.size && !hidesContinuations) ByteString.of("$name${requests.size}".toByteArray()).also { continuations[it] = end } else null
+        val data = HistoryData(range.subList(start, end).toTypedArray())
+        return HistoryReadResult(StatusCode.GOOD, continuation, ExtensionObject.encode(context, data))
     }
 }
 

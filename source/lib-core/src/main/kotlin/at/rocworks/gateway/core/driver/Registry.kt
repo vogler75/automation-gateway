@@ -25,6 +25,9 @@ class Registry(val lastValues: LastValueStore) {
         /** Clients that keep the topic, also while it doesn't work after a reconnect. */
         val clients = HashSet<String>()
 
+        /** The ones that want to have the values that were missed during a connection loss. */
+        val loggers = HashSet<String>()
+
         /** Clients that wait for the result of the pending attempt. */
         val waiting = LinkedHashMap<String, Promise<Void>>()
 

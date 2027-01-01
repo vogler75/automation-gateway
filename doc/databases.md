@@ -21,6 +21,18 @@ Several events of a node can have the same time, but JDBC tables, InfluxDB and I
 - **OpenSearch, Kafka and MQTT** keep all events, and also the repeated ones.
 - **Imply** keeps them if the data source has no rollup.
 
+## Values from the history
+
+After a connection loss an OPC UA driver can [fill the gap](opcua.md#fill-gaps-in-the-loggers) from the history of its server. The loggers then get values that are older than the ones they have written already, and sometimes a value that they have written before.
+
+- **JDBC tables, InfluxDB and IoTDB** keep one value for each node and source time, so the same value twice makes no difference. HSQLDB logs it as a skipped value. A table of your own without such a key gets a second row.
+- **QuestDB, InfluxDB and IoTDB** have to sort older values into existing data, which needs more resources than new ones.
+- **InfluxDB** refuses values that are older than its retention period, the logger skips them.
+- **OpenSearch and Imply** store the same value twice. OpenSearch uses the index of the current month, also for values of the month before.
+- **Neo4j** gets no values from the history.
+
+Set `FillGaps: false` on a logger that should not get them.
+
 ## JDBC and SQL databases
 
 ```yaml

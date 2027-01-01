@@ -136,7 +136,12 @@
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },        
+                "Logging": {  "$ref": "#/definitions/Logging" },
+                "FillGaps": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
+                },
                 "Host": { "type": "string", "default": "localhost" },
                 "Port": { "type": "integer", "default": 1883 },
                 "Ssl": { "type": "boolean", "default": false },     
@@ -166,7 +171,12 @@
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },                        
+                "Logging": {  "$ref": "#/definitions/Logging" },
+                "FillGaps": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
+                },
                 "Servers": { "type": "string", "default": "localhost:9092" },
                 "BulkMessages": { "type": "boolean", "default": false },
                 "TopicName": { "type": "string" },   
@@ -185,7 +195,12 @@
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },   
+                "Logging": {  "$ref": "#/definitions/Logging" },
+                "FillGaps": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
+                },
                 "Url": { "type": "string", "default": "jdbc:postgresql://localhost:5432/postgres" },
                 "Username": { "type": "string" },
                 "Password": { "type": "string" },
@@ -212,7 +227,12 @@
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },   
+                "Logging": {  "$ref": "#/definitions/Logging" },
+                "FillGaps": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
+                },
                 "Url": { "type": "string", "format": "uri" },
                 "Version": { "type": "integer", "default": 1, "description": "1 for InfluxDB 1.x, 2 for InfluxDB 2.x or higher." },
                 "Database": { "type": "string" },
@@ -234,7 +254,12 @@
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },   
+                "Logging": {  "$ref": "#/definitions/Logging" },
+                "FillGaps": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
+                },
                 "Host": { "type": "string", "default": "localhost" },
                 "Port": { "type": "integer", "default": 6667 },
                 "Username": { "type": "string", "default": "root" },
@@ -271,7 +296,12 @@
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },   
+                "Logging": {  "$ref": "#/definitions/Logging" },
+                "FillGaps": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
+                },
                 "Host": { "type": "string", "default": "http://localhost" },
                 "Port": { "type": "integer", "default": 9200 },
                 "Username": { "type": "string", "default": "" },
@@ -289,7 +319,12 @@
                 "Enabled": { "type": "boolean" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },   
+                "Logging": {  "$ref": "#/definitions/Logging" },
+                "FillGaps": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
+                },
                 "Host": { "type": "string", "default": "domain.region.provider.api.imply.io" },
                 "ApiKey": { "type": "string", "default": ""},
                 "ProjectId": { "type": "string", "default": ""},
@@ -656,6 +691,9 @@
                 "MonitoringParameters": {
                     "$ref": "#/definitions/OpcUaClientMonitoringParameters"
                 },
+                "HistoryParameters": {
+                    "$ref": "#/definitions/OpcUaClientHistoryParameters"
+                },
                 "ConnectTimeout": {
                     "type": "integer"
                 },
@@ -702,6 +740,37 @@
             "required": [
             ],
             "title": "MonitoringParameters"
+        },
+        "OpcUaClientHistoryParameters": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "FillGaps": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "After a connection loss give the missed values from the history of the server to the loggers"
+                },
+                "MaxGapHours": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 24,
+                    "description": "Only the newest hours of a longer gap are filled"
+                },
+                "ParallelNodes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 5,
+                    "description": "Number of nodes whose history is read at the same time"
+                },
+                "PageSize": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 1000,
+                    "description": "Number of values in one answer of the server"
+                }
+            },
+            "required": [],
+            "title": "HistoryParameters"
         },
         "OpcUaClientUsernameProvider": {
             "type": "object",

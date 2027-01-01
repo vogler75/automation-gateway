@@ -117,6 +117,23 @@ query RecentValues {
 
 For a fixed range supply `From` and `To` with ISO date-times including a UTC offset. Omit `LastSeconds` when supplying a fixed start. `ExecuteLogSQL(Log: ..., SQL: ...)` forwards SQL to a supporting logger. Restrict database permissions and API access accordingly.
 
+## Read the history of the OPC UA server
+
+`NodeHistory` reads raw values from the [history](opcua.md#history) of the OPC UA server itself, no logger is needed.
+
+```graphql
+query History {
+  NodeHistory(System: "line1", NodeId: "ns=2;s=Tank/Level", From: "2026-01-31T12:00:00+01:00", To: "2026-01-31T13:00:00+01:00") {
+    SourceTime ServerTime Value DataType StatusCode
+  }
+}
+```
+
+- **Time range:** `From` and `To` need a UTC offset or `Z`, and both ends are included. Without `To` the range ends now. `LastSeconds` replaces `From`.
+- **Result:** The values are sorted by the source time. Without values in the time range the list is empty.
+- **Limit:** `MaxValues` is 10,000 by default and 100,000 at most. If the range has more values, the result contains the first ones and `errors` tells that it is not complete. The same applies when reading takes longer than 20 seconds or stops with an error. Continue with the `SourceTime` of the last value as `From`.
+- **Errors:** If nothing can be read, the result is `null` with the reason in `errors`, for example when the node has no history or the user is not allowed to read it.
+
 ## Show the connection state
 
 `Connections` lists the drivers and loggers of the gateway. Both arguments are optional. `Type` is for example `OpcUaDriver` or `JdbcLogger`.

@@ -16,6 +16,7 @@ import java.util.logging.Logger
  * Subscribes to the configured topics of a component. This is done each time a driver comes up. Topics that fail
  * are tried again until they work, the component stops or the driver is gone.
  * With [lastValues] the component also gets the values that the driver has received before.
+ * With [missedValues] it is a logger that also takes the values that the driver has missed.
  */
 class TopicSubscriber(
     private val vertx: Vertx,
@@ -25,6 +26,7 @@ class TopicSubscriber(
     private val retry: SubscribeRetry,
     private val onFailed: (Int) -> Unit = {},
     private val lastValues: Boolean = false,
+    private val missedValues: Boolean = false,
     private val onMessage: (DataPoint) -> Unit
 ) {
     private class Subscription(val topic: Topic) {
@@ -70,7 +72,7 @@ class TopicSubscriber(
             if (it.consumer == null) it.consumer = vertx.eventBus().consumer(it.topic.topicName) { message ->
                 if (it.filter.received(message) && !stopped) onMessage(message.body())
             }
-            eventBus.requestSubscribeTopic(vertx, clientId, it.topic, it.filter.takeIf { lastValues }).onSuccess { values ->
+            eventBus.requestSubscribeTopic(vertx, clientId, it.topic, it.filter.takeIf { lastValues }, missedValues).onSuccess { values ->
                 values.forEach { value -> if (!stopped) onMessage(value) }
             }
         }

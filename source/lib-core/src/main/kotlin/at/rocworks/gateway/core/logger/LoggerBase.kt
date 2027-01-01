@@ -2,6 +2,7 @@ package at.rocworks.gateway.core.logger
 
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.EventBus
+import at.rocworks.gateway.core.data.MissedValues
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.service.Common
@@ -42,6 +43,9 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     /** The resolution of the times if the destination keeps only one value for each node and time, otherwise null. */
     protected open val uniqueTimeUnit: ChronoUnit? = null
     private val uniqueEventTimes by lazy { uniqueTimeUnit?.let { UniqueEventTimes(it) } }
+
+    /** Whether the logger takes values that a driver has missed during a connection loss. They come after newer ones. */
+    protected open val fillGaps: Boolean get() = config.getBoolean("FillGaps", true)
 
     protected val topicsWithConfig : List<Pair<Topic, JsonObject>>
     private val topics : List<Topic>
@@ -177,6 +181,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     private var busConsumerQueryHistory: MessageConsumer<JsonObject>? = null
     private var busConsumerExecuteSQL: MessageConsumer<JsonObject>? = null
+    private var busConsumerMissedValues: MessageConsumer<JsonObject>? = null
 
     private var periodicMetricCalculator: Long = 0
 
@@ -286,10 +291,11 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
         busConsumerQueryHistory = vertx.eventBus().consumer("${Common.BUS_ROOT_URI_LOG}/$id/QueryHistory", ::queryHandler)
         busConsumerExecuteSQL = vertx.eventBus().consumer("${Common.BUS_ROOT_URI_LOG}/$id/ExecuteSQL", ::sqlHandler)
+        busConsumerMissedValues = vertx.eventBus().consumer("${Common.BUS_ROOT_URI_LOG}/$id/AddMissedValues", ::missedValuesHandler)
 
         periodicMetricCalculator = vertx.setPeriodic(1000, ::metricCalculator)
         writerThread(run)
-        topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, ::subscriptionsFailed, onMessage = ::valueConsumerDataPoint).also { it.start() }
+        topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, ::subscriptionsFailed, missedValues = fillGaps, onMessage = ::valueConsumerDataPoint).also { it.start() }
     }
 
     /** The returned future completes when the writer thread has ended and the queue is closed. */
@@ -301,6 +307,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
         busConsumerQueryHistory?.unregister()
         busConsumerExecuteSQL?.unregister()
+        busConsumerMissedValues?.unregister()
         vertx.cancelTimer(periodicMetricCalculator)
         topicSubscriber?.stop()
 
@@ -388,6 +395,15 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    /** One half of the queue stays free for current values. The driver sends the values that are not accepted again later. */
+    private fun missedValuesHandler(message: Message<JsonObject>) {
+        val values = (message.body().getValue("Values") as MissedValues).values
+        val accepted = values.takeWhile { point ->
+            (writeQueue.getSize() * 2L < writeQueue.getCapacity()).also { if (it) valueConsumerDataPoint(point) }
+        }
+        message.reply(JsonObject().put("Accepted", accepted.size))
     }
 
     private fun valueConsumerJsonObject(data: JsonObject) {

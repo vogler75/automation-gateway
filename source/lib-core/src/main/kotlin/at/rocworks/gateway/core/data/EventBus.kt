@@ -54,18 +54,21 @@ class EventBus(val logger: Logger) {
     /**
      * Fails with the reason if the driver refuses the topic, then the client is not registered there.
      * With a [filter] the result contains the last values of the topic. The consumer has to be registered before.
+     * With [missedValues] the client is a logger that takes the values of [requestAddMissedValues].
      */
     fun requestSubscribeTopic(
         vertx: Vertx,
         clientId: String,
         topic: Topic,
-        filter: LastValueFilter? = null
+        filter: LastValueFilter? = null,
+        missedValues: Boolean = false
     ): Future<List<DataPoint>> {
         val address = "${topic.systemType}/${topic.systemName}/Subscribe"
         val request = JsonObject()
             .put("ClientId", clientId)
             .put("Topic", topic.encodeToJson())
             .put("LastValues", filter != null)
+            .put("MissedValues", missedValues)
         return requestLastValues(vertx, address, request, filter)
     }
 
@@ -98,6 +101,16 @@ class EventBus(val logger: Logger) {
                 else -> Future.failedFuture(body.getString("Error", "Refused by the driver"))
             }
         }
+    }
+
+    /** Returns how many of the values the logger has taken, from the first one on. */
+    fun requestAddMissedValues(
+        vertx: Vertx,
+        loggerId: String,
+        values: List<DataPoint>
+    ): Future<Int> {
+        val request = JsonObject().put("Values", MissedValues(values))
+        return vertx.eventBus().request<JsonObject>("${Common.BUS_ROOT_URI_LOG}/$loggerId/AddMissedValues", request).map { it.body().getInteger("Accepted") }
     }
 
     fun requestUnsubscribeTopic(

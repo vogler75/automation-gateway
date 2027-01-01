@@ -167,6 +167,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
             vertx.eventBus().consumer("${getUri()}/Unsubscribe") { unsubscribeHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Publish") { publishHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Read") { readHandler(it) },
+            vertx.eventBus().consumer("${getUri()}/History") { historyHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Write") { writeHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Browse") { browseHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Schema") { schemaHandler(it) },
@@ -193,6 +194,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         val clientId = request.getString("ClientId")
         val tagTopic = Topic.decodeFromJson(request.getJsonObject("Topic"))
         subscribeTopic(clientId, tagTopic).onComplete { result ->
+            if (result.succeeded() && request.getBoolean("MissedValues", false)) registry.get(tagTopic)?.loggers?.add(clientId)
             if (result.succeeded() && request.getBoolean("LastValues", false)) return@onComplete replyLastValues(message, tagTopic)
             val reply = JsonObject().put("Ok", result.succeeded())
             if (result.failed()) reply.put("Error", result.cause().message)
@@ -207,6 +209,9 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     private fun replyLastValues(message: Message<JsonObject>, topic: Topic) = registry.lastValues.read(topic.topicName) { values ->
         message.reply(JsonObject().put("Ok", true).put("LastValues", LastValues(values)))
     }
+
+    /** The clients of the topic that want to have missed values. To be called on the context of the driver. */
+    protected fun getLoggers(topic: Topic): List<String> = registry.get(topic)?.let { it.loggers.filter(it.clients::contains) }.orEmpty()
 
     private fun unsubscribeHandler(message: Message<JsonObject>) {
         val request = message.body()
@@ -392,6 +397,11 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     protected abstract fun writeHandler(message: Message<JsonObject>)
     protected abstract fun browseHandler(message: Message<JsonObject>)
     protected abstract fun schemaHandler(message: Message<JsonObject>)
+
+    /** Reads the values of a node for a time range from the device itself. */
+    protected open fun historyHandler(message: Message<JsonObject>) {
+        message.reply(JsonObject().put("Ok", false).put("Error", "The driver can't read a history"))
+    }
 
     /** Acknowledges or confirms a condition, or asks for the current state of all conditions. */
     protected open fun conditionHandler(message: Message<JsonObject>) {

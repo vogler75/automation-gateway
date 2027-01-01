@@ -95,6 +95,18 @@ Arrays are JSON arrays in `Json` and `JsonSimple`, `valueAsDouble` is then null.
 
 `BulkMessages` defaults to false. A block of queued samples can become one bulk payload. Check the broker message size limit before increasing batch sizes.
 
+## Missed values from the history
+
+An OPC UA driver can [fill the gap](opcua.md#fill-gaps-in-the-loggers) after a connection loss with the values from the history of its server. With `FillGaps` a logger decides whether it takes them. This has only an effect if the option is on in the driver.
+
+| Logger | `FillGaps` |
+| --- | --- |
+| [Databases](databases.md#values-from-the-history), OpenSearch and Imply | true by default |
+| MQTT and Kafka | false by default, because receivers often take the last message as the current value |
+| Neo4j | Not available, it has only the current value of a node |
+
+With `FillGaps: true` an MQTT or Kafka logger sends older values after newer ones. Receivers must use the source time then, so don't use the format `Raw`. With `Retained: true` or a compacted Kafka topic an old value can stay as the last one until the next change.
+
 ## Logger queues and backpressure
 
 Place `WriteParameters` inside a logger. This example uses a 64 MiB disk buffer. Create the directory and give the gateway write access first.

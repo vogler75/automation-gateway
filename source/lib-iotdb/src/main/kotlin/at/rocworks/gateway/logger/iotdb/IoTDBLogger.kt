@@ -2,6 +2,7 @@ package at.rocworks.gateway.logger.iotdb
 
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
+import at.rocworks.gateway.core.logger.LimitedLog
 import at.rocworks.gateway.core.logger.LoggerBase
 import io.vertx.core.Future
 import io.vertx.core.Promise
@@ -10,6 +11,7 @@ import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.apache.iotdb.rpc.IoTDBConnectionException
 import org.apache.iotdb.rpc.StatementExecutionException
+import org.apache.iotdb.rpc.TSStatusCode
 import org.apache.iotdb.session.Session
 import org.apache.tsfile.enums.TSDataType
 import java.sql.SQLException
@@ -26,10 +28,12 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
 
     private val unhandledTypes = mutableListOf<String>()
 
-    private val writeSession = getSession()
+    internal var writeSession = getSession()
     private val readSession = getSession()
 
     private var enabled = false
+
+    private val skippedValues = LimitedLog(logger, "values were skipped, because their series have another data type", 10)
 
     private fun getSession() = if (username == null || username == "")
             Session(host, port)
@@ -57,6 +61,7 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
         readSession.close()
         writeSession.close()
         enabled = false
+        skippedValues.flush()
         promise.complete()
         return promise.future()
     }
@@ -112,12 +117,44 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
         }
     }
 
+    /** A series keeps the type of its first value, for example a number. A text or an array can't be written to it. */
+    private fun isTypeConflict(e: StatementExecutionException) = when (e.statusCode) {
+        TSStatusCode.DATA_TYPE_MISMATCH.statusCode -> true
+        TSStatusCode.METADATA_ERROR.statusCode -> e.message?.contains("data type", ignoreCase = true) == true
+        else -> false
+    }
+
     override fun writeExecutor() {
+        skippedValues.flushAfterInterval()
         val deviceIds = mutableListOf<String>()
         val times = mutableListOf<Long>()
         val measurementList = mutableListOf<List<String>>()
         val typesList = mutableListOf<List<TSDataType>>()
         val valuesList = mutableListOf<List<Any>>()
+
+        /** Returns false if the series of the value has another type. */
+        fun writeValue(index: Int): Boolean = try {
+            writeSession.insertRecord(deviceIds[index], times[index], measurementList[index], typesList[index], valuesList[index])
+            true
+        } catch (e: StatementExecutionException) {
+            if (!isTypeConflict(e)) throw e
+            skippedValues.add { "Value of [${deviceIds[index]}] with source time [${Instant.ofEpochMilli(times[index])}] skipped, its series has another data type [${e.message}]" }
+            false
+        }
+
+        /**
+         * Returns the number of written values. The error of a block doesn't say which values were refused, so it is divided
+         * until they are found. The values that the block has already written are only replaced.
+         */
+        fun writeValues(from: Int, to: Int): Int = try {
+            writeSession.insertRecords(deviceIds.subList(from, to), times.subList(from, to), measurementList.subList(from, to), typesList.subList(from, to), valuesList.subList(from, to))
+            to - from
+        } catch (e: StatementExecutionException) {
+            logger.fine { "The server has refused values of a block [${e.message}]" }
+            val middle = (from + to) / 2
+            if (to - from == 1) { if (writeValue(from)) 1 else 0 }
+            else writeValues(from, middle) + writeValues(middle, to)
+        }
 
         fun addValue(point: DataPoint) {
             try {
@@ -143,10 +180,10 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
 
         if (deviceIds.size > 0) {
             try {
-                writeSession.insertRecords(deviceIds, times, measurementList, typesList, valuesList)
+                val written = writeValues(0, deviceIds.size)
                 commitDatapointBlock()
-                valuesWritten(deviceIds.size)
-                valuesLost(size - deviceIds.size)
+                valuesWritten(written)
+                valuesLost(size - written)
                 connectionStatus.connected()
             } catch (e: Exception) {
                 logger.severe("Error writing batch [${e.message}]")

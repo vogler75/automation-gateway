@@ -170,8 +170,9 @@ class OpcUaDriverWriteTest {
         assertRefused(write("i", "x"), "ns=2;s=i", "x", "Int32", "not a number")
         assertRefused(publishText("i", ""), "not a number")
         assertRefused(publishJson("s", """{"Value":"b"}"""), "there is no value")
-        assertRefused(publishText("array", "1"), "arrays")
-        assertRefused(publishJson("array", """{"value":[1,2]}"""), "arrays")
+        assertRefused(publishText("array", "1"), "not a JSON array")
+        assertRefused(publishJson("array", """{"value":[1,2.5]}"""), "element [1] is [2.5]", "not an integer")
+        assertRefused(publishJson("i", """{"value":[1,2]}"""), "it is an array")
         assertRefused(publishText("structure", "1"), "not supported")
         repeat(2) { assertRefused(write("missing", "1"), "Bad_NodeIdUnknown") }
         assertRefused(write("Test", "1"), "not a variable")

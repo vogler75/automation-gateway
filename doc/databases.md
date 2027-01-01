@@ -2,6 +2,12 @@
 
 Use the [application matrix](configuration.md) to select a distribution. Every example assumes a driver named `line1` and uses its OPC UA server time as a test point. Replace addresses and supply local credentials before deploying. Enable only the destinations you intend to use. See [logger queues](logging.md) for buffering.
 
+## Arrays
+
+All database loggers write an array as JSON text, for example `[1,2,3]`, to the column or field for texts. The one for numbers stays empty. Neo4j stores the arrays of MQTT drivers as lists if their elements allow it. The history in GraphQL returns the same text. To log single elements, select their nodes if the OPC UA server offers them.
+
+A large array needs much space with every change, so use a longer sampling interval or a separate logger for it. CrateDB rejects texts of more than 32,766 bytes, which are then skipped and logged.
+
 ## JDBC and SQL databases
 
 ```yaml
@@ -62,6 +68,12 @@ ALTER TABLE measurements ALTER COLUMN status SET DATA TYPE varchar(255);
 ```
 
 QuestDB, CrateDB and RisingWave have no such limits and need no change.
+
+New MySQL tables have a `longtext` column for the string value. In older tables it is `text`, which shortens texts after 64 KB, for example large [arrays](#arrays). Change it once if you need longer ones:
+
+```sql
+ALTER TABLE measurements MODIFY stringvalue longtext;
+```
 
 ### Custom JDBC statements and history
 
@@ -124,6 +136,8 @@ Loggers:
       Logging:
         - Topic: "opc/line1/node/i=2258"
 ```
+
+IoTDB keeps the data type of the first value for each series. A later value with another type, for example an [array](#arrays) after a number, can not be written. The logger skips only such values and logs the first 10 within a minute, and after that the number of the others. Delete the series to start with the new type.
 
 IoTDB uses a hierarchical database prefix, default `root.gateway`. Inspect the system subtree for value, server time and status. The history reader uses system and normalized node identifiers. Verify the device path when using browse subscriptions.
 

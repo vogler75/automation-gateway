@@ -6,10 +6,14 @@ import at.rocworks.gateway.core.data.TopicStatus
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.opcua.OpcUaServer
 import at.rocworks.gateway.core.opcua.driver.OpcUaValueConverter
+import at.rocworks.gateway.core.opcua.driver.OpcUaValueReader
+import at.rocworks.gateway.core.opcua.driver.OpcUaValueType
 import at.rocworks.gateway.core.service.ComponentLogger
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.json.JsonArray
 import org.eclipse.milo.opcua.sdk.core.AccessLevel
 import org.eclipse.milo.opcua.sdk.core.Reference
+import org.eclipse.milo.opcua.sdk.core.ValueRanks
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer as MiloOpcUaServer
 import org.eclipse.milo.opcua.sdk.server.ManagedNamespaceWithLifecycle
 import org.eclipse.milo.opcua.sdk.server.nodes.UaFolderNode
@@ -18,6 +22,7 @@ import org.eclipse.milo.opcua.sdk.server.nodes.UaVariableNode
 import org.eclipse.milo.opcua.stack.core.OpcUaDataType
 import org.eclipse.milo.opcua.stack.core.NodeIds
 import org.eclipse.milo.opcua.stack.core.types.builtin.*
+import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UNumber
 import java.time.Instant
 import java.util.UUID
 
@@ -46,8 +51,8 @@ class OpcUaGatewayNodes(
 
     fun setDataPoint(data: DataPoint)  {
         val id = data.topic.getFQN() //Integer.toHexString(data.topic.hashCode())
-        val value = getDataValue(data.value)
         val node = variableNodesID[id]
+        val value = getDataValue(data.value, node)
         if (node != null) {
             setVariableValue(id, node, value)
         } else {
@@ -127,6 +132,7 @@ class OpcUaGatewayNodes(
             setBrowseName(QualifiedName(parent.namespaceIndex, name))
             setDisplayName(LocalizedText.english(name))
             setDataType(dataTypeId)
+            setValueRank(valueRankOf(dataValue))
             setTypeDefinition(NodeIds.BaseDataVariableType)
             setMinimumSamplingInterval(100.0)
             setValue(dataValue)
@@ -150,7 +156,17 @@ class OpcUaGatewayNodes(
         dataValue: DataValue
     ) {
         variableNodesTS[id] = dataValue.serverTime // so that we know in the observer that it was set by us
+        val valueRank = valueRankOf(dataValue)
+        if (valueRank != ValueRanks.Scalar || variableNode.valueRank != ValueRanks.Scalar) { // the elements can have another type now
+            val dataTypeId = dataValue.value.dataType.orElse(OpcUaDataType.Variant).nodeId
+            if (variableNode.valueRank != valueRank) variableNode.valueRank = valueRank
+            if (variableNode.dataType != dataTypeId) variableNode.dataType = dataTypeId
+        }
         variableNode.value = dataValue
+    }
+
+    private fun valueRankOf(dataValue: DataValue): Int = dataValue.value.value.let {
+        if (it is Matrix) it.valueRank else if (it is Array<*>) ValueRanks.OneDimension else ValueRanks.Scalar
     }
 
     private fun variableHasChanged(id: String, variableNode: UaVariableNode, dataValue: DataValue)
@@ -186,12 +202,35 @@ class OpcUaGatewayNodes(
         is ExpandedNodeId -> value.toParseableString()
         is XmlElement -> value.fragment
         is StatusCode -> value.value
-        else -> value
+        is UNumber -> value.toString().toBigInteger()
+        is Variant -> toJsonValue(value.value)
+        null -> null
+        else -> OpcUaValueReader.toJsonArray(value, ::toJsonElement) ?: value
     }
 
-    private fun getDataValue(data: TopicValue): DataValue {
+    /** JSON has no infinite numbers, the driver would take them for too large ones. */
+    private fun toJsonElement(value: Any?): Any? = toJsonValue(value).let {
+        if (it is Double && it.isInfinite() || it is Float && it.isInfinite()) it.toString() else it
+    }
+
+    /** The type comes from the elements. An array that OPC UA doesn't know, for example with objects, becomes text. */
+    private fun toArray(value: JsonArray, current: DataValue?): Variant {
+        // A list of numbers keeps its type, also when all of them happen to be integers
+        val known = current?.takeIf { value.isEmpty || it.value.dataType.orElse(null) in OpcUaValueType.Number.types }
+        listOfNotNull(known, OpcUaValueConverter.NO_VALUE).forEach {
+            try {
+                return OpcUaValueConverter.toVariant(value.list, OpcUaValueType.Any, ValueRanks.Any, it)
+            } catch (_: OpcUaValueConverter.ConversionException) {
+                // the type of the current value doesn't fit
+            }
+        }
+        return Variant(value.encode())
+    }
+
+    private fun getDataValue(data: TopicValue, node: UaVariableNode?): DataValue {
         val value = when (data.value) {
             is Buffer -> Variant(data.value.toString()) // MQTT Driver with RAW Format sends a Buffer
+            is JsonArray -> toArray(data.value, node?.value)
             else -> Variant(data.value)
         }
         return DataValue(

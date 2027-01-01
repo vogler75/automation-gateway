@@ -123,7 +123,7 @@ Several types were written wrongly or rejected, for example `5` to a `Byte` node
 - **Status in JSON:** A missing status is now Good. Names such as `Bad_NotConnected` are written as they are, before they became `Bad`.
 - **GraphQL:** A failed write still returns `false`, and the response now also contains the reason in `errors`. Some client libraries report every response with `errors` as a failure. The results of `NodeValues` now have the order of the nodes also when some are invalid.
 - **Many writes at once:** Reading the types no longer slows down the clients. A burst of MQTT messages can therefore fill the write queue sooner, and what doesn't fit is not written. Increase `WriteParameters.QueueSize` (default 1000) if the log shows `Queue full`. A `NodeValues` batch counts as one entry of the queue and can have any size.
-- **OPC UA server:** A client that wrote a `DateTime` or another type without a JSON form stopped all further writes through the server. These writes now work, except for arrays and structures.
+- **OPC UA server:** A client that wrote a `DateTime` or another type without a JSON form stopped all further writes through the server. These writes now work, except for structures.
 
 See [Writing values](doc/opcua.md#writing-values) for details.
 
@@ -187,6 +187,20 @@ A failed read of a PLC4X address returned an empty value, for example after a Mo
 - **`BrowseNode` and `FindNodes`:** They also report the reason in `errors`. Before, they returned an empty list when a node could not be browsed, for example an unknown one. `FindNodes` still returns what it has found if only a part could not be browsed.
 
 See [Single reads and writes](doc/plc4x.md#single-reads-and-writes) for details.
+
+### Arrays have the same form everywhere and can be written
+
+Arrays of OPC UA nodes were an unreadable text in many places, could not be logged by some loggers, and could not be written. See [issue 23](https://github.com/vogler75/automation-gateway/issues/23).
+
+- **Form:** An array is a JSON array, and a matrix has nested arrays. With `:json` it is a real array in the value, with `:value`, in GraphQL and in the databases it is the JSON text, for example `[1,2,3]`.
+- **Writes:** MQTT and GraphQL accept a JSON array for nodes with an array. The elements are converted to the type of the node, and an error names the position of the wrong element.
+- **OPC UA server:** Its nodes now have real arrays, and clients can write them.
+- **`ByteString`:** The value is now Base64, also if it is not an array. Before, it was an internal text such as `ByteString{bytes=[1, 2, -1]}`, which could not be written back.
+- **PLC4X:** Addresses with a range, for example `holding-register:1[0..9]:INT`, now deliver all elements. Before, it was only the first one. If you need only this one, use an address without a range.
+- **IoTDB:** A series keeps the type of its first value. If it already contains numbers, for example the first elements of a PLC4X array, delete it. Otherwise the arrays are skipped, and the log shows it. Such values no longer stop the logger.
+- **MySQL:** New tables have space for long texts. In existing tables texts are cut after 64 KB, see [Column sizes](doc/databases.md#column-sizes).
+
+See [Arrays](doc/opcua.md#arrays) for details.
 
 ### The gateway stops in order, also in Docker
 

@@ -28,6 +28,7 @@ import com.serotonin.bacnet4j.type.primitive.ObjectIdentifier
 import com.serotonin.bacnet4j.type.primitive.Real
 import com.serotonin.bacnet4j.type.primitive.SignedInteger
 import com.serotonin.bacnet4j.type.primitive.UnsignedInteger
+import io.vertx.core.json.JsonArray
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,6 +42,7 @@ class BacNetGatewayObjects(
     private val objectTopics = ConcurrentHashMap<String, Topic>()
     private val oidToTopicId = ConcurrentHashMap<ObjectIdentifier, String>()
     private val usedInstanceNumbers = ConcurrentHashMap<Int, String>()
+    private val arrayTopics: MutableSet<String> = ConcurrentHashMap.newKeySet() // that were logged
     private val lastPollTime = ConcurrentHashMap<String, Long>() // address -> last poll timestamp ms
 
     // Track which updates are from us (not from external BACnet writes)
@@ -169,6 +171,8 @@ class BacNetGatewayObjects(
     private fun setPresentValue(id: String, obj: BACnetObject, objectType: ObjectType, value: TopicValue) {
         internalUpdate[id] = true
         try {
+            if (value.value is JsonArray && objectType != ObjectType.multiStateValue && arrayTopics.add(id))
+                logger.warning("The value of [$id] is an array, the BACnet object [${obj.id}] can't show it")
             when (objectType) {
                 ObjectType.analogValue -> {
                     val numValue = value.valueAsDouble() ?: 0.0

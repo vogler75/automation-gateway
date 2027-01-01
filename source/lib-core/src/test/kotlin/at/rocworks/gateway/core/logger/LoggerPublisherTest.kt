@@ -10,6 +10,7 @@ import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.eclipse.milo.opcua.stack.core.types.builtin.Matrix
 import org.eclipse.milo.opcua.stack.core.types.builtin.Variant
+import org.eclipse.tahu.message.SparkplugBPayloadDecoder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -36,7 +37,11 @@ class LoggerPublisherTest {
 
     private fun queue() = LoggerQueueDisk("test", Logger.getAnonymousLogger(), 65536, 1000, 0, directory.path)
 
-    private fun publish(format: String, bulk: Boolean): List<JsonObject> {
+    private fun publish(format: String, bulk: Boolean): List<JsonObject> = send(format, bulk, values).let { payloads ->
+        if (bulk) JsonArray(payloads.single()).map { it as JsonObject } else payloads.map { JsonObject(it) }
+    }
+
+    private fun send(format: String, bulk: Boolean, values: List<Any>): List<Buffer> {
         queue().let { queue ->
             queue.open()
             values.forEach { queue.add(DataPoint(Topic.parseTopic("opc/demo/node/i=1"), TopicValue(it))) }
@@ -59,7 +64,7 @@ class LoggerPublisherTest {
             assertEquals(0, queue.getSize(), "the block must be committed")
             queue.close()
         }
-        return if (bulk) JsonArray(logger.payloads.single()).map { it as JsonObject } else logger.payloads.map { JsonObject(it) }
+        return logger.payloads
     }
 
     @Test
@@ -70,5 +75,15 @@ class LoggerPublisherTest {
                 assertEquals(listOf(1.5, values[1].toString(), "[${Variant(1)}]", "last"), sent, "$format $bulk")
             }
         }
+    }
+
+    @Test
+    fun sendsArrays() {
+        val arrays = listOf("""[1,2.5,null,"a"]""", "[[1,2],[3,4]]", "[]").map { JsonArray(it) }
+        assertEquals(arrays, send("JSON", false, arrays).map { JsonObject(it).getJsonObject("Value").getJsonArray("value") })
+        assertEquals(arrays, send("JSONSIMPLE", false, arrays).map { JsonObject(it).getJsonArray("value") })
+        assertEquals(arrays.map { it.encode() }, send("RAW", false, arrays).map { it.toString() })
+        val metrics = send("SparkplugB", false, arrays).map { SparkplugBPayloadDecoder().buildFromByteArray(it.bytes, null).metrics.single() }
+        assertEquals(arrays.map { it.encode() }, metrics.map { it.value })
     }
 }

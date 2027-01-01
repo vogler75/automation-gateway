@@ -50,7 +50,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
             sourcetime timestamp(6) NOT NULL,
             servertime timestamp(6) NOT NULL,
             numericvalue double,
-            stringvalue text,
+            stringvalue longtext,
             status varchar(255) ,
             CONSTRAINT ${sqlTableName}_pk PRIMARY KEY (sys, nodeid, sourcetime)
         );        

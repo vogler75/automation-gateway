@@ -5,6 +5,7 @@ import at.rocworks.gateway.core.opcua.driver.OpcUaValueConverter.ConversionExcep
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
+import org.eclipse.milo.opcua.sdk.core.ValueRanks
 import org.eclipse.milo.opcua.stack.core.OpcUaDataType
 import org.eclipse.milo.opcua.stack.core.StatusCodes
 import org.eclipse.milo.opcua.stack.core.types.builtin.*
@@ -138,8 +139,6 @@ class OpcUaValueConverterTest {
         }
         listOf(OpcUaDataType.ExtensionObject, OpcUaDataType.DataValue, OpcUaDataType.DiagnosticInfo).forEach { assertFails("1", it) }
         assertThrows(ConversionException::class.java) { convert(null, OpcUaValueType.Any) }
-        val error = assertThrows(ConversionException::class.java) { OpcUaValueConverter.toVariant(1, OpcUaValueType.of(OpcUaDataType.Int32), 1) }
-        assertEquals("Can't convert [1] to Int32: writing arrays is not supported yet", error.message)
         assertTrue(assertThrows(ConversionException::class.java) { convert("x".repeat(1000), OpcUaDataType.Int32) }.message!!.length < 200)
     }
 
@@ -171,6 +170,99 @@ class OpcUaValueConverterTest {
         val unreadable = DataValue(StatusCodes.Bad_NotReadable)
         assertEquals(5, OpcUaValueConverter.toVariant(5, OpcUaValueType.Any, current = unreadable).value)
         assertThrows(ConversionException::class.java) { OpcUaValueConverter.toVariant("5", OpcUaValueType.Any, current = unreadable) }
+    }
+
+    private fun convertArray(value: Any?, type: OpcUaValueType, valueRank: Int = 1, current: Any? = null) =
+        OpcUaValueConverter.toVariant(value, type, valueRank, DataValue(Variant(current))).value
+
+    private fun assertArrayFails(value: Any?, type: OpcUaDataType, valueRank: Int, reason: String) {
+        val error = assertThrows(ConversionException::class.java, { convertArray(value, OpcUaValueType.of(type), valueRank) }) { "$value" }
+        assertEquals("Can't convert [$value] to $type array: $reason", error.message)
+    }
+
+    private fun assertElements(expected: Array<*>, actual: Any?) {
+        assertEquals(expected.javaClass, actual?.javaClass)
+        assertTrue(expected.contentEquals(actual as Array<*>)) { actual.contentToString() }
+    }
+
+    @Test
+    fun `an error names the position of the element`() {
+        assertArrayFails("[1,2,300]", OpcUaDataType.Byte, 1, "element [2] is [300], not in the range from 0 to 255")
+        assertArrayFails("[1,null]", OpcUaDataType.Int32, 1, "element [1] is [null], there is no value")
+        assertArrayFails("""[1,{"a":1}]""", OpcUaDataType.String, 1, "element [1] is [{a=1}], it is an object")
+        assertArrayFails("[[1,2],[3,4.5]]", OpcUaDataType.Int32, 2, "element [1][1] is [4.5], not an integer")
+        assertArrayFails("[[[1],[2]],[[3],[4]],[[5],[true]]]", OpcUaDataType.Int32, 3, "element [2][1][0] is [true], not a number")
+        assertArrayFails("[[1,2],[3]]", OpcUaDataType.Int32, 2, "element [1] has [1] elements, but the first one has [2]")
+        assertArrayFails("[[1,2],3]", OpcUaDataType.Int32, 2, "element [1] is not an array, but the first one is")
+        assertArrayFails("[1,[2]]", OpcUaDataType.Int32, 1, "element [1] is an array, but the first one is not")
+        assertArrayFails("[[1,2]]", OpcUaDataType.Int32, 1, "the node has an array with [1] dimensions, this one has [2]")
+        listOf("1", "[1,2", "[1] 2", "", "{}").forEach { assertArrayFails(it, OpcUaDataType.Int32, 1, "the node has an array, but this is not a JSON array") }
+        assertArrayFails("[]", OpcUaDataType.ExtensionObject, 1, "writing this type is not supported yet")
+    }
+
+    @Test
+    fun `arrays for nodes with a single value`() {
+        listOf(JsonArray("[1]"), "[1]").forEach {
+            val error = assertThrows(ConversionException::class.java) { convert(it, OpcUaDataType.Int32) }
+            assertEquals("Can't convert [[1]] to Int32: it is an array, but the node has a single value", error.message)
+        }
+        assertEquals("[1]", convert("[1]", OpcUaDataType.String)) // any text is valid
+    }
+
+    @Test
+    fun `empty arrays have the dimensions of the node`() {
+        val int32 = OpcUaValueType.of(OpcUaDataType.Int32)
+        assertElements(emptyArray<Int>(), convertArray("[]", int32))
+        listOf("[]" to listOf(0, 0), "[[],[]]" to listOf(2, 0)).forEach { (text, dimensions) ->
+            assertEquals(dimensions, (convertArray(text, int32, 2) as Matrix).dimensions.toList())
+        }
+        assertElements(emptyArray<Variant>(), convertArray("[]", OpcUaValueType.Any))
+        assertElements(emptyArray<Short>(), convertArray("[]", OpcUaValueType.Any, current = arrayOf<Short>(1)))
+    }
+
+    @Test
+    fun `elements of abstract types`() {
+        assertElements(arrayOf<Short>(1, 2), convertArray("[1,2]", OpcUaValueType.Number, current = arrayOf<Short>(5)))
+        assertElements(arrayOf(1.0, 2.5), convertArray("[1,2.5]", OpcUaValueType.Number, current = arrayOf(5)))
+        assertElements(arrayOf(1L, 5000000000L), convertArray("[1,5000000000]", OpcUaValueType.Integer))
+        assertElements(arrayOf(uint(1)), convertArray("[1]", OpcUaValueType.UInteger))
+        assertElements(arrayOf("a", null), convertArray("""["a",null]""", OpcUaValueType.Any))
+        assertElements(arrayOf(Variant(1), Variant("2"), Variant.NULL_VALUE), convertArray("""[1,"2",null]""", OpcUaValueType.Any))
+        assertElements(arrayOf(Variant(1)), convertArray("[1]", OpcUaValueType.Any, current = arrayOf(Variant("a"))))
+        val error = assertThrows(ConversionException::class.java) { convertArray("""[1,"x"]""", OpcUaValueType.Any, current = arrayOf(1)) }
+        assertTrue(error.message!!.endsWith("element [1] is [x], the current value has elements of type Int32, not a number")) { error.message }
+        assertThrows(ConversionException::class.java) { convertArray("[1,true]", OpcUaValueType.Number) }
+        // The value rank of some servers is wrong
+        assertElements(arrayOf(3), convertArray("[3]", OpcUaValueType.Any, -1, arrayOf(1, 2)))
+    }
+
+    @Test
+    fun `a single value after an array with different types`() {
+        val mixed = arrayOf(Variant(1), Variant("a"))
+        listOf<Any>(5, "5", 1.5, true).forEach {
+            assertEquals(it, OpcUaValueConverter.toVariant(it, OpcUaValueType.Any, ValueRanks.Any, DataValue(Variant(mixed))).value)
+        }
+    }
+
+    @Test
+    fun `numbers in JSON that are too large`() {
+        listOf(OpcUaValueType.of(OpcUaDataType.Double), OpcUaValueType.of(OpcUaDataType.Float), OpcUaValueType.Number, OpcUaValueType.Any).forEach { type ->
+            listOf("[1,1e400]", JsonArray("[1,-1e400]")).forEach { value ->
+                val error = assertThrows(ConversionException::class.java, { convertArray(value, type) }) { "$value to $type" }
+                assertTrue(error.message!!.contains("element [1] is ") && error.message!!.endsWith("the number is too large")) { error.message }
+            }
+        }
+        val double = OpcUaValueType.of(OpcUaDataType.Double)
+        val infinite = arrayOf(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)
+        assertElements(infinite, convertArray("""["Infinity","-Infinity"]""", double))
+        assertElements(infinite, convertArray(infinite.toList(), OpcUaValueType.Any))
+    }
+
+    @Test
+    fun `an element can be an empty ByteString`() {
+        val bytes = OpcUaValueType.of(OpcUaDataType.ByteString)
+        assertElements(arrayOf(ByteString.of(byteArrayOf()), ByteString.of(byteArrayOf(1))), convertArray("""["","AQ=="]""", bytes))
+        assertFails("", OpcUaDataType.ByteString)
     }
 
     @Test

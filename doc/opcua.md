@@ -72,19 +72,39 @@ The driver reads the data type of the node and converts every value to it. This 
 | `Float`, `Double` | Numbers, `NaN`, `Infinity` |
 | `String`, `LocalizedText` | Any text, also an empty one. Numbers and Booleans in JSON are written as text. |
 | `DateTime` | ISO 8601 with time zone, for example `2026-01-31T12:00:00Z` or `2026-01-31T14:00:00+02:00`, or the milliseconds since 1970 |
-| `ByteString` | Base64 |
+| `ByteString` | Base64. It is also read in this form. |
 | `Guid`, `NodeId`, `ExpandedNodeId`, `XmlElement` | The usual text, for example `ns=2;s=Tank` |
 | `QualifiedName` | The name, or the namespace index and the name, for example `2:Tank` |
 | `StatusCode` | The name, for example `Bad_Timeout`, or the number |
 | Enumerations | The number |
 
 - **Subtypes** such as `Duration` or `UtcTime` are written like the type that they are derived from.
-- **Abstract types:** For `Number`, `Integer`, `UInteger` and `BaseDataType` the driver uses the type of the current value. If there is none, or if a number doesn't fit, it chooses a type that suits the new value. A text for a `BaseDataType` node must always fit the type of the current value, and is not written if that value can't be read.
-- **Arrays and structures** can't be written yet.
+- **Abstract types:** For `Number`, `Integer`, `UInteger` and `BaseDataType` the driver uses the type of the current value. If there is none, or if a number doesn't fit, it chooses a type that suits the new value. This also applies to a single value after an array with different types of elements. A text for a `BaseDataType` node must always fit the type of the current value, and is not written if that value can't be read.
+- **Arrays:** See [below](#arrays).
+- **Structures** can't be written yet.
 - **Empty values:** An empty MQTT message with `:value` writes an empty text to a `String` node. For numbers and most other types it is an error.
 - **Status in JSON:** `statusCode` is optional. A missing status and everything that starts with `Good` is written as `Good`. Other names such as `Bad_NotConnected` are written as they are, and an unknown name as `Bad`. Some servers refuse values with a status that is not good.
 - **Many writes at once:** Up to `WriteParameters.QueueSize` requests wait for the server, further ones fail with an entry in the log. A batch with GraphQL `NodeValues` counts as one request. Increase the value if clients publish more messages in a burst.
 - **Time:** The driver sends no timestamp. With `WriteParameters.WithTime: true` it sends the current time of the gateway, which some servers refuse. The `sourceTime` in JSON is not used.
+
+## Arrays
+
+An array is delivered as a JSON array, for example `[1.5,2.5]`, and a matrix as nested arrays with one array for each row, for example `[[1,2],[3,4]]`. This applies to subscriptions and reads. [Topics](topics.md#arrays) shows it for the payload formats.
+
+- **Elements** are numbers, Booleans or texts. `DateTime` is ISO 8601, `Guid` and node IDs are their usual text, `ByteString` is Base64, and elements without a value are `null`. JSON has no `NaN` and `Infinity`, they are texts such as `"NaN"`.
+- **Empty arrays** are `[]`. Servers usually send an empty matrix as an empty array too. A node whose value is null has no value.
+
+Nodes with an array take a JSON array in the same form, except for three types. `QualifiedName`, `XmlElement` and `StatusCode` are delivered as an internal text such as `QualifiedName[namespaceIndex=2, name=Tank]`, also as single values. Don't write this text back: the first two types accept it as a new name or fragment, and `StatusCode` refuses it. Use the form from [Writing values](#writing-values) for them.
+
+Every element is converted like a [single value](#writing-values). If one of them doesn't fit, nothing is written, and the error names its position, for example `element [0][1] is [300], not in the range from 0 to 255`.
+
+- **Dimensions:** The number of dimensions must be the one of the node, and all rows of a matrix need the same length. The server checks the number of elements.
+- **Empty arrays:** `[]` writes an empty array. In an array of `ByteString` the element `""` is an empty value.
+- **Too large numbers** such as `1e400` are an error. For an infinite number write the text `"Infinity"`.
+- **`null` elements** are accepted for `String`, `LocalizedText`, `ByteString`, `XmlElement` and arrays of `BaseDataType`. For other types they are an error.
+- **Single values:** A node with an array refuses a single value, and a node with a single value refuses an array. Nodes with the value rank `Any` or `ScalarOrOneDimension` take both. For such a node a text that is a valid JSON array is written as an array.
+- **Parts of an array** can't be read or written, only the whole value.
+- **Size:** The MQTT server accepts messages up to `MaxMessageSizeKb`, by default 8 KiB. Increase it to write larger arrays.
 
 ## Expose data through the integrated OPC UA server
 
@@ -103,5 +123,7 @@ Servers:
 ```
 
 The defaults are port 4840, path `server`, all IPv4 interfaces and automatically discovered endpoint hostnames. Bind addresses select local interfaces. Endpoint addresses tell clients where to connect. Add [MQTT or PLC4X topics](topics.md) to the same list to aggregate sources.
+
+Arrays and matrices are real OPC UA arrays. Their type comes from the JSON elements, so it can differ from the one of the source: signed numbers, `Float` and `Double` keep their type, `Byte` and `UInt16` become `Int32`, `UInt32` and `UInt64` become `Int64`, and dates, GUIDs and binary elements are `String`. An array with different types of elements has the type `BaseDataType`, and one with JSON objects becomes a text. Clients can write arrays back, the driver converts them to the type of the source. The exceptions are `QualifiedName`, `XmlElement` and `StatusCode`, see [Arrays](#arrays).
 
 The server advertises anonymous access and includes fixed username checks and a `None` security policy. Treat it as a trusted-network service. Writes to mirrored variables can propagate upstream. Use a read-only upstream account when clients only need to observe.

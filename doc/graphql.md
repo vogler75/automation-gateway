@@ -52,7 +52,7 @@ query InspectLine {
 - `ServerInfo(System: "line1") { Namespace BuildInfo ServerStatus }` returns OPC UA server information.
 - `BrowseNode` lists children. `FindNodes` searches the hierarchy. `Filter` matches the entire browse name as a regular expression, for example `".*Speed.*"`. A node can return `Nodes`, `BrowsePath(Full: true)`, `Value` or `History`.
 - A value that can not be read is null, and `errors` in the response contains the reason. Values that could be read are returned. This also applies to `NodeValues`, where the `path` of an entry in `errors` ends with the position of the node. A bad OPC UA status is not an error, inspect `StatusCode`.
-- `NodeValues(Type: Opc, System: "line1", NodeIds: ["i=2258", "i=2259"]) { NodeId Value StatusCode }` reads several addresses. The GraphQL `Value` scalar field is a string. Inspect `DataType` before conversion.
+- `NodeValues(Type: Opc, System: "line1", NodeIds: ["i=2258", "i=2259"]) { NodeId Value StatusCode }` reads several addresses. The GraphQL `Value` scalar field is a string. Inspect `DataType` before conversion. An array is returned as its JSON text, for example `"[1,2,3]"`.
 
 ## Subscribe and write
 
@@ -76,7 +76,7 @@ mutation SetSimulator {
 }
 ```
 
-For batch writes use `NodeValues` with parallel `NodeIds` and `Values` arrays. Inspect each Boolean result, they have the order of the nodes. The `path` of an entry in `errors` ends with the position of the node, for example `["NodeValues", 1]` for the second one. OPC UA drivers convert the text to the [type of the node](opcua.md#writing-values).
+For batch writes use `NodeValues` with parallel `NodeIds` and `Values` arrays. Inspect each Boolean result, they have the order of the nodes. The `path` of an entry in `errors` ends with the position of the node, for example `["NodeValues", 1]` for the second one. OPC UA drivers convert the text to the [type of the node](opcua.md#writing-values). For a node with an [array](opcua.md#arrays) the text is a JSON array, for example `Value: "[1,2,3]"`.
 
 ## Query logged history
 

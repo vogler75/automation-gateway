@@ -259,6 +259,19 @@ class JdbcLoggerTest {
         assertTrue(log.any { it.startsWith("[490] more values were skipped") }, log.toString())
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["MEMORY", "DISK"])
+    fun writesArraysAsJsonText(queueType: String, @TempDir directory: File) {
+        createTable(30)
+        val arrays = listOf(JsonArray("""[1.5,null,"a"]"""), JsonArray("[[1,2],[3,4]]"), JsonArray(), JsonArray((1..20000).toList()))
+        start(arrays.mapIndexed { index, array -> point(index, array) } + point(4),
+            JsonObject().put("WriteParameters", JsonObject().put("QueueType", queueType).put("QueueSize", 1000000).put("DiskPath", directory.path)))
+        waitFor("values") { texts().size == 5 }
+        assertEquals(arrays.map { it.encode() } + "v4", texts())
+        assertEquals(listOf<String?>(null), query("SELECT DISTINCT numericvalue FROM history"))
+        assertEquals(0, skipped().size)
+    }
+
     @Test
     fun createsATableForLongNames() {
         val status = "s".repeat(255)

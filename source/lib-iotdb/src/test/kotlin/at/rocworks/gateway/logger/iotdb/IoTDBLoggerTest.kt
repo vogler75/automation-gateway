@@ -8,6 +8,10 @@ import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
+import org.apache.iotdb.common.rpc.thrift.TSStatus
+import org.apache.iotdb.rpc.StatementExecutionException
+import org.apache.iotdb.rpc.TSStatusCode
+import org.apache.iotdb.session.Session
 import org.apache.tsfile.enums.TSDataType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -46,26 +50,78 @@ class IoTDBLoggerTest {
 
     @Test
     fun doesNotRepeatABlockWithoutWritableValues() {
+        assertEquals(0, write(listOf(point(intArrayOf(1, 2)), point(Double.NaN))))
+    }
+
+    /** A database whose series have the type INT32 */
+    private class NumberSession(private val code: TSStatusCode) : Session("127.0.0.1", 1) {
+        val written = mutableListOf<Any>()
+        var requests = 0
+
+        override fun open() {}
+        override fun close() {}
+
+        override fun insertRecords(ids: List<String>, times: List<Long>, names: List<List<String>>, types: List<List<TSDataType>>, values: List<List<Any>>) {
+            requests++
+            ids.indices.forEach { insert(ids[it], types[it], values[it]) }
+        }
+
+        override fun insertRecord(id: String, time: Long, names: List<String>, types: List<TSDataType>, values: List<Any>) {
+            requests++
+            insert(id, types, values)
+        }
+
+        private fun insert(id: String, types: List<TSDataType>, values: List<Any>) {
+            if (types.first() != TSDataType.INT32)
+                throw StatementExecutionException(TSStatus(code.statusCode).setMessage("data type of $id.value is not consistent"))
+            written.add(values.first())
+        }
+    }
+
+    private val mixed = listOf(point(1), point(JsonArray("[1,2]")), point(2))
+
+    @Test
+    fun skipsOnlyValuesWithAnotherTypeThanTheirSeries() {
+        val session = NumberSession(TSStatusCode.METADATA_ERROR)
+        assertEquals(0, write(mixed, session))
+        assertEquals(listOf<Any>(1, 1, 2), session.written)
+    }
+
+    @Test
+    fun findsASkippedValueWithFewRequests() {
+        val session = NumberSession(TSStatusCode.METADATA_ERROR)
+        val points = (0 until 100).map { point(if (it == 60) JsonArray("[1,2]") else it) }
+        assertEquals(0, write(points, session))
+        assertEquals((0 until 100).toSet() - 60, session.written.toSet())
+        assertTrue(session.requests <= 20) { "${session.requests} requests" }
+    }
+
+    @Test
+    fun repeatsTheBlockAfterOtherErrors() {
+        assertTrue(write(mixed, NumberSession(TSStatusCode.SYSTEM_READ_ONLY)) > 0)
+    }
+
+    /** Returns the size of the queue afterwards. */
+    private fun write(points: List<DataPoint>, session: Session? = null): Int {
         queue().let { queue ->
             queue.open()
-            queue.add(point(intArrayOf(1, 2)))
-            queue.add(point(Double.NaN))
+            points.forEach { queue.add(it) }
             assertTrue(queue.getSize() > 0)
             queue.close()
         }
         val vertx = Vertx.vertx()
         try {
             val logger = IoTDBLogger(config())
+            if (session != null) logger.writeSession = session
             val id = vertx.deployVerticle(logger).get()
             logger.writeExecutor() // the writer thread waits for the connection
             vertx.undeploy(id).get()
         } finally {
             vertx.close().get()
         }
-        queue().let { queue ->
+        return queue().let { queue ->
             queue.open()
-            assertEquals(0, queue.getSize())
-            queue.close()
+            queue.getSize().also { queue.close() }
         }
     }
 }

@@ -35,6 +35,18 @@ JSON subscriptions return a data point with lowercase `topic` and `value` object
 
 Topic metadata also includes `topicName`, `systemType`, `topicType`, `topicPath`, `dataFormat` and `browsePath`. The value envelope includes `dataType`, `serverTime`, `sourceTimeMs` and `serverTimeMs`. Distinguish the source timestamp from the server timestamp when comparing delivery times.
 
+## Arrays
+
+Arrays of [OPC UA](opcua.md#arrays) and [PLC4X](plc4x.md) are JSON arrays, also nested ones for matrices.
+
+| Output | Form |
+| --- | --- |
+| `:json` and the default | A real array in the value object, `{"value":[1,2,3],...}` |
+| `:value` | Only the JSON text, `[1,2,3]` |
+| [GraphQL](graphql.md) | The JSON text in the string field `Value` |
+| [Publisher loggers](logging.md#mqtt-and-kafka-payload-formats) | An array in `Json` and `JsonSimple`, the JSON text in `Raw` and in `SparkplugB` |
+| [Database loggers](databases.md#arrays) | The JSON text in the column or field for texts |
+
 ## The first value of a subscription
 
 The first client of a topic gets its value from the device, as soon as the driver delivers one. Further clients get the last value that the driver has received:
@@ -61,7 +73,7 @@ An OPC UA server can report a bad status without a value, for example when its d
 
 ## MQTT writes to a driver
 
-Publishing to a driver topic requests a write. Use a single writable test address. With JSON send the inner value object, for example `{"value":42.5}`. With `:value` the driver receives a raw buffer. OPC UA drivers convert both to the [type of the node](opcua.md#writing-values). Confirm the result by reading the source independently. MQTT delivery alone cannot confirm a device write. With QoS 1 or 2 the acknowledgement means that the gateway has accepted the message, also when the driver can not write the value.
+Publishing to a driver topic requests a write. Use a single writable test address. With JSON send the inner value object, for example `{"value":42.5}`. With `:value` the driver receives a raw buffer. OPC UA drivers convert both to the [type of the node](opcua.md#writing-values). Nodes with an [array](opcua.md#arrays) take a JSON array, `{"value":[1,2,3]}` or with `:value` only `[1,2,3]`. Confirm the result by reading the source independently. MQTT delivery alone cannot confirm a device write. With QoS 1 or 2 the acknowledgement means that the gateway has accepted the message, also when the driver can not write the value.
 
 A message that the gateway can not read, for example invalid JSON, is acknowledged too. It is not written, and the log shows the reason.
 

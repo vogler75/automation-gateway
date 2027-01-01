@@ -1,8 +1,10 @@
 package at.rocworks.gateway.core.opcua.driver
 
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.json.DecodeException
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
+import org.eclipse.milo.opcua.sdk.core.ValueRanks
 import org.eclipse.milo.opcua.stack.core.OpcUaDataType
 import org.eclipse.milo.opcua.stack.core.StatusCodes
 import org.eclipse.milo.opcua.stack.core.types.builtin.*
@@ -23,7 +25,10 @@ object OpcUaValueConverter {
     /** The message names the value, the type and the reason. */
     class ConversionException(message: String) : Exception(message)
 
-    private class Mismatch(message: String) : Exception(message)
+    private open class Mismatch(message: String) : Exception(message)
+
+    /** The [index] is the position of the element without the dimensions. */
+    private class ElementMismatch(val index: Int, message: String) : Mismatch(message)
 
     private val MIN_TIME = Instant.parse("1601-01-01T00:00:00Z")
     private val MAX_TIME = DateTime.MAX_ISO_8601_INSTANT
@@ -35,6 +40,9 @@ object OpcUaValueConverter {
 
     val NO_VALUE = DataValue(Variant.NULL_VALUE)
 
+    private val NUMBER_TYPES = listOf(OpcUaDataType.Int32, OpcUaDataType.Int64, OpcUaDataType.UInt32, OpcUaDataType.UInt64, OpcUaDataType.Double)
+    private const val NOT_SUPPORTED = "writing this type is not supported yet"
+    private const val TOO_LARGE = "the number is too large"
     private val NOT_WRITABLE = setOf(OpcUaDataType.ExtensionObject, OpcUaDataType.DataValue, OpcUaDataType.Variant, OpcUaDataType.DiagnosticInfo)
 
     private val statusCodes: Map<String, StatusCode> by lazy {
@@ -56,15 +64,133 @@ object OpcUaValueConverter {
     /**
      * Never returns a null value, throws a [ConversionException] instead.
      * For an abstract type the type of the [current] value is used, or a type that suits the new value.
+     * With a [valueRank] for arrays the value is a JSON array, or the text of one. A [List] has Java values, they can be infinite.
      */
-    fun toVariant(value: Any?, type: OpcUaValueType, valueRank: Int = -1, current: DataValue = NO_VALUE): Variant {
+    fun toVariant(value: Any?, type: OpcUaValueType, valueRank: Int = ValueRanks.Scalar, current: DataValue = NO_VALUE): Variant {
+        val input = if (value is Buffer) value.toString() else value
+        val hasArray = current.value.value.let { it is Matrix || it?.javaClass?.isArray == true }
+        val takesArray = valueRank != ValueRanks.Scalar || hasArray
+        val takesSingleValue = if (hasArray) valueRank < ValueRanks.Scalar else valueRank < ValueRanks.OneOrMoreDimensions
         try {
-            if (valueRank >= 0 || current.value.value?.javaClass?.isArray == true || current.value.value is Matrix)
-                throw Mismatch("writing arrays is not supported yet")
-            return Variant(toScalar(if (value is Buffer) value.toString() else value, type, current))
+            val elements = if (takesArray) toListOrNull(input) else null
+            return Variant(when {
+                elements != null -> toArray(elements, type, valueRank, current, isJson = input !is List<*>)
+                !takesSingleValue -> throw Mismatch("the node has an array, but this is not a JSON array")
+                else -> toScalar(input, type, current)
+            })
         } catch (e: Mismatch) {
-            throw ConversionException("Can't convert [${shorten(value)}] to $type: ${e.message}")
+            val reason = if (!takesArray && toListOrNull(input) != null) "it is an array, but the node has a single value" else e.message
+            throw ConversionException("Can't convert [${shorten(value)}] to $type${if (takesSingleValue) "" else " array"}: $reason")
         }
+    }
+
+    private fun toListOrNull(value: Any?): List<Any?>? = when (value) {
+        is JsonArray -> value.list
+        is List<*> -> value
+        is String -> if (value.trimStart().startsWith("[")) try { JsonArray(value).list } catch (_: DecodeException) { null } else null
+        else -> null
+    }
+
+    private fun toArray(list: List<Any?>, type: OpcUaValueType, valueRank: Int, current: DataValue, isJson: Boolean): Any {
+        val sizes = dimensionsOf(list)
+        // Below an empty array the other dimensions are unknown
+        val dimensions = if (sizes.last() == 0 && sizes.size < valueRank) sizes.copyOf(valueRank) else sizes
+        val expected = if (valueRank == ValueRanks.ScalarOrOneDimension) 1 else valueRank
+        if (expected > 0 && dimensions.size != expected) throw Mismatch("the node has an array with [$expected] dimensions, this one has [${dimensions.size}]")
+        val values = ArrayList<Any?>()
+        flatten(list, sizes, 0, "", values)
+        try {
+            // The JSON parser turns a number like 1e400 into an infinite one
+            val tooLarge = if (isJson) values.indexOfFirst { it is Double && it.isInfinite() || it is Float && it.isInfinite() } else -1
+            if (tooLarge >= 0) throw ElementMismatch(tooLarge, TOO_LARGE)
+            val elementType = if (type.isAbstract) null else type.types.single()
+            val (array, arrayType) = if (elementType != null) Pair(toElements(values, elementType), elementType) else toElements(values, type, current)
+            return if (dimensions.size == 1) array else Matrix(array, dimensions, arrayType)
+        } catch (e: ElementMismatch) {
+            throw Mismatch("element ${positionOf(e.index, dimensions)} is [${shorten(values[e.index])}], ${e.message}")
+        }
+    }
+
+    private fun dimensionsOf(list: List<Any?>): IntArray =
+        generateSequence(list) { nestedListOrNull(it.firstOrNull()) }.map { it.size }.toList().toIntArray()
+
+    private fun nestedListOrNull(value: Any?): List<Any?>? = if (value is String) null else toListOrNull(value)
+
+    private fun flatten(list: List<Any?>, dimensions: IntArray, depth: Int, position: String, result: MutableList<Any?>) {
+        if (list.size != dimensions[depth]) throw Mismatch("element $position has [${list.size}] elements, but the first one has [${dimensions[depth]}]")
+        list.forEachIndexed { index, element ->
+            val nested = nestedListOrNull(element)
+            when {
+                depth == dimensions.lastIndex -> if (nested == null) result.add(element) else throw Mismatch("element $position[$index] is an array, but the first one is not")
+                nested == null -> throw Mismatch("element $position[$index] is not an array, but the first one is")
+                else -> flatten(nested, dimensions, depth + 1, "$position[$index]", result)
+            }
+        }
+    }
+
+    private fun positionOf(index: Int, dimensions: IntArray): String {
+        var rest = index
+        return dimensions.foldRight("") { size, text -> "[${rest % size}]$text".also { rest /= size } }
+    }
+
+    private fun toElements(values: List<Any?>, type: OpcUaDataType): Array<Any?> {
+        if (type != OpcUaDataType.Variant && type in NOT_WRITABLE) throw Mismatch(NOT_SUPPORTED)
+        @Suppress("UNCHECKED_CAST")
+        val result = java.lang.reflect.Array.newInstance(type.backingClass, values.size) as Array<Any?>
+        values.forEachIndexed { index, value ->
+            try {
+                result[index] = if (type.backingClass.isInstance(value)) value else toElement(value, type)
+            } catch (e: Mismatch) {
+                throw ElementMismatch(index, e.message!!)
+            }
+        }
+        return result
+    }
+
+    private fun toElement(value: Any?, type: OpcUaDataType): Any? = when {
+        type == OpcUaDataType.Variant -> if (value == null) Variant.NULL_VALUE else Variant(toScalar(value, OpcUaValueType.Any, NO_VALUE))
+        value == null -> when (type) {
+            OpcUaDataType.String -> null
+            OpcUaDataType.ByteString -> ByteString.NULL_VALUE
+            OpcUaDataType.XmlElement -> XmlElement(null)
+            OpcUaDataType.LocalizedText -> LocalizedText.NULL_VALUE
+            else -> throw Mismatch("there is no value")
+        }
+        type == OpcUaDataType.ByteString && value == "" -> ByteString.of(ByteArray(0))
+        value is JsonObject || value is Map<*, *> -> throw Mismatch("it is an object")
+        else -> toBuiltin(value, type)
+    }
+
+    /** All elements get the same type. Only an array of any type can have different ones. */
+    private fun toElements(values: List<Any?>, type: OpcUaValueType, currentValue: DataValue): Pair<Array<Any?>, OpcUaDataType> {
+        val current = currentValue.value.dataType.orElse(null)
+        val hasText = values.any { it is String }
+        if (type === OpcUaValueType.Any && hasText && current == null) checkReadable(currentValue)
+        if (current != null && current in type.types) {
+            try {
+                return Pair(toElements(values, current), current)
+            } catch (e: Mismatch) {
+                if (type === OpcUaValueType.Any && (hasText || current in NOT_WRITABLE)) {
+                    val reason = "the current value has elements of type $current, ${e.message}"
+                    throw if (e is ElementMismatch) ElementMismatch(e.index, reason) else Mismatch(reason)
+                }
+            }
+        }
+        val isAny = type === OpcUaValueType.Any
+        val ownType = values.filterNotNull().map { it.javaClass }.distinct().singleOrNull()?.let(OpcUaDataType::fromBackingClass)
+        val types = ArrayList<OpcUaDataType>()
+        if (ownType != null) types.add(ownType)
+        if (!isAny || values.isNotEmpty() && values.all { it is Number }) types.addAll(NUMBER_TYPES)
+        if (isAny) types.add(OpcUaDataType.Variant)
+        var error: Mismatch? = null
+        types.filter { it in type.types }.forEach {
+            try {
+                return Pair(toElements(values, it), it)
+            } catch (e: Mismatch) {
+                error = e
+            }
+        }
+        throw error!!
     }
 
     fun shorten(value: Any?) = value.toString().let { if (it.length > MAX_TEXT_LENGTH) it.take(MAX_TEXT_LENGTH) + "..." else it }
@@ -77,9 +203,9 @@ object OpcUaValueConverter {
             else -> if (value.javaClass.isArray && value !is ByteArray) throw Mismatch("it is an array")
         }
         if (!type.isAbstract) return toBuiltin(value, type.types.single())
-        val current = currentValue.value.dataType.orElse(null)
-        if (type === OpcUaValueType.Any && value is String && current == null && !currentValue.statusCode.isGood)
-            throw Mismatch("can't read the current value, ${OpcUaVariableTypes.statusText(currentValue.statusCode)}")
+        // An array with different types of elements says nothing about the type of a single value
+        val current = currentValue.value.dataType.orElse(null).takeIf { it != OpcUaDataType.Variant }
+        if (type === OpcUaValueType.Any && value is String && current == null) checkReadable(currentValue)
         if (current != null && current in type.types) {
             try {
                 return toBuiltin(value, current)
@@ -94,10 +220,14 @@ object OpcUaValueConverter {
         return toNumber(value, type)
     }
 
+    private fun checkReadable(current: DataValue) {
+        if (!current.statusCode.isGood) throw Mismatch("can't read the current value, ${OpcUaVariableTypes.statusText(current.statusCode)}")
+    }
+
     /** The first type that has room for the value */
     private fun toNumber(value: Any, type: OpcUaValueType): Any {
         var error: Mismatch? = null
-        listOf(OpcUaDataType.Int32, OpcUaDataType.Int64, OpcUaDataType.UInt32, OpcUaDataType.UInt64, OpcUaDataType.Double).filter { it in type.types }.forEach {
+        NUMBER_TYPES.filter { it in type.types }.forEach {
             try {
                 return toBuiltin(value, it)
             } catch (e: Mismatch) {
@@ -129,7 +259,7 @@ object OpcUaValueConverter {
         OpcUaDataType.NodeId -> value as? NodeId ?: NodeId.parseOrNull(toNotEmptyText(value)) ?: throw Mismatch("not a valid node id")
         OpcUaDataType.ExpandedNodeId -> value as? ExpandedNodeId ?: toExpandedNodeId(toNotEmptyText(value))
         OpcUaDataType.StatusCode -> value as? StatusCode ?: statusCodes[normalize(value.toString())] ?: StatusCode(toInteger(value, 0, UInteger.MAX_VALUE).toLong())
-        else -> throw Mismatch("writing this type is not supported yet")
+        else -> throw Mismatch(NOT_SUPPORTED)
     }
 
     private fun toBoolean(value: Any): Boolean = when {
@@ -167,7 +297,7 @@ object OpcUaValueConverter {
     }
 
     private fun checkOverflow(value: Any, infinite: Boolean) {
-        if (infinite && !value.toString().contains("Infinity")) throw Mismatch("the number is too large")
+        if (infinite && !value.toString().contains("Infinity")) throw Mismatch(TOO_LARGE)
     }
 
     private fun toText(value: Any): String = when (value) {

@@ -7,6 +7,7 @@ import at.rocworks.gateway.core.data.Topic
 
 import io.vertx.core.Future
 import io.vertx.core.Vertx
+import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.apache.plc4x.java.api.PlcDriverManager
 import org.junit.jupiter.api.AfterEach
@@ -66,6 +67,13 @@ class Plc4xDriverTest {
         return vertx.eventBus().request<JsonObject>("Plc/test/$operation", body).get().body().getBoolean("Ok")
     }
 
+    private fun collectValues(address: String): List<Any?> {
+        val values = CopyOnWriteArrayList<Any?>()
+        vertx.eventBus().consumer<DataPoint>("plc/test/node/$address") { values.add(it.body().value.value) }
+        assertTrue(request("Subscribe", address, "client")) { "Subscribe to $address was refused" }
+        return values
+    }
+
     private fun collect(address: String): List<Int> {
         val values = CopyOnWriteArrayList<Int>()
         vertx.eventBus().consumer<DataPoint>("plc/test/node/$address") { values.add((it.body().value.value as? Number)?.toInt() ?: NOT_A_NUMBER) }
@@ -84,6 +92,18 @@ class Plc4xDriverTest {
             assertTrue(System.nanoTime() < end) { "Timeout: $what" }
             Thread.sleep(10)
         }
+    }
+
+    @Test
+    fun `an array is published when one of its elements changes`() {
+        (1..3).forEach { modbus.registers[it] = it }
+        startModbus()
+        val values = collectValues("holding-register:1[0..2]:INT")
+        waitFor("first value") { values.lastOrNull() == JsonArray("[1,2,3]") }
+        modbus.registers[3] = 7
+        waitFor("changed value") { values.lastOrNull() == JsonArray("[1,2,7]") }
+        Thread.sleep(300)
+        assertEquals(2, values.size) { "$values" }
     }
 
     // S7
@@ -116,8 +136,8 @@ class Plc4xDriverTest {
         s7.blocks[1] = IntArray(300) { it }
         startS7()
         val large = subscribe("%DB1.DBW10[0..199]:INT")
-        val small = subscribe("%DB1.DBW10[0..9]:INT")
-        waitFor("first element of the small array") { small.lastOrNull() == 5 }
+        val small = collectValues("%DB1.DBW10[0..9]:INT")
+        waitFor("small array") { small.lastOrNull() == JsonArray((5..14).toList()) }
         Thread.sleep(500)
         assertTrue(large.isEmpty()) { "$large" }
     }

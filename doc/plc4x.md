@@ -72,12 +72,17 @@ query ReadRegisters {
 - If a Modbus unit does not answer, the connection is blocked until `request-timeout-ms` is over. Reads and writes that follow wait for it and fail if it takes longer than their timeout. A `NodeValues` request continues with the other units afterwards. Set a lower `request-timeout-ms` in the URL if units are often switched off.
 - A write without an answer in time is reported as failed, but the device may still execute it later. This can also happen if polling or a request sent at the same time waits for a Modbus unit that does not answer. A write that fails with `still waiting for the answer to an earlier request` was not sent and is not executed later.
 
+## Arrays
+
+An address with a range such as `holding-register:1[0..9]:INT` or `%DB1.DBW0[0..9]:INT` delivers all elements as a [JSON array](topics.md#arrays). A range with only one element is a single value. S7 `BYTE` arrays are one Base64 text with the URL alphabet. With `Polling.OldNew` the array is published when one of its elements changes. Arrays can't be written.
+
+`holding-register:1[10]:INT` without a range is not an array, but the single element with the index 10.
+
 ## Limits
 
 PLC4X 1.0 has these limits:
 
 - Modbus strings with a length such as `STRING(20)` can not be read. With polling the driver refuses them.
 - S7 arrays and strings that do not fit into one PDU, 240 bytes on many controllers, can not be read. The driver logs them as an error. `BYTE` arrays are not affected.
-- For other arrays only the first element is published.
 
 Inspect driver logs for read, write and subscription support. Use a simulator for write tests. See [topics](topics.md) for payload selection and [BACnet](bacnet.md) to expose a register as a building automation object.

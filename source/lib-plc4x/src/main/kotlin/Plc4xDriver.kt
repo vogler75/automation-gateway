@@ -18,6 +18,7 @@ import org.apache.plc4x.java.api.messages.*
 import org.apache.plc4x.java.api.model.PlcSubscriptionHandle
 import org.apache.plc4x.java.api.types.PlcResponseCode
 import org.apache.plc4x.java.api.value.PlcValue
+import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import kotlin.concurrent.thread
 
@@ -293,11 +294,17 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
                 value.struct[value.keys.first()]?.`object`
             }
             value.isList && value.list.isNotEmpty() -> {
-                value.getIndex(0).`object`
+                val first = value.getIndex(0).`object`
+                // A list with one element can also be a single value, depending on the protocol
+                if (first is ByteArray || value.list.size == 1) first else value.list.map { it.`object` }
             }
             else -> value.`object`
         }
-        return TopicValue(value = data)
+        return when (data) {
+            is ByteArray -> TopicValue(value = Base64.getUrlEncoder().withoutPadding().encodeToString(data)) // the same text as in JSON
+            is List<*> -> TopicValue(value = data).withJsonValue()
+            else -> TopicValue(value = data)
+        }
     }
 
     private fun valueConsumer(topic: Topic, data: PlcValue) {
@@ -413,7 +420,7 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
 
     private fun encodeValue(value: PlcValue): JsonObject {
         val result = toValue(value)
-        if (result.hasNoValue() || (result.value as? Collection<*>)?.isEmpty() == true) throw Exception("no value")
+        if (result.hasNoValue() || (result.value as? JsonArray)?.isEmpty == true) throw Exception("no value")
         return result.withJsonValue().encodeToJson()
     }
 

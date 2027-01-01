@@ -10,6 +10,7 @@ import at.rocworks.gateway.core.driver.MonitoredItem
 import at.rocworks.gateway.core.driver.WriteException
 import at.rocworks.gateway.core.opcua.driver.OpcUaMonitoredItem
 import at.rocworks.gateway.core.opcua.driver.OpcUaValueConverter
+import at.rocworks.gateway.core.opcua.driver.OpcUaValueReader
 import at.rocworks.gateway.core.opcua.driver.OpcUaVariableTypes
 import at.rocworks.gateway.core.service.SubscribeRetry
 import com.google.common.cache.CacheBuilder
@@ -926,30 +927,9 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     private fun fromDataValue(v: DataValue): TopicValue {
-        val result = if (v.value.isNull) null
-        else when (val value = v.value.value) {
-            is UInteger -> value.toLong()
-            is ULong -> value.toLong()
-            is UByte -> value.toInt()
-            is UShort -> value.toInt()
-            is UNumber -> value.toLong()
-            is DateTime -> value.javaDate
-            is NodeId -> value.toParseableString()
-            is ExpandedNodeId -> value.toParseableString()
-            is LocalizedText -> value.text
-            is Variant -> value.toString()
-            is QualifiedName -> value.toString()
-            is StatusCode -> value.toString()
-            is ExtensionObject -> value.toString()
-            is ByteString -> value.toString()
-            is DiagnosticInfo -> value.toString()
-            is XmlElement -> value.toString()
-            is DataValue -> value.toString()
-            else -> value
-        }
         val statusCode = StatusCodes.lookup(v.statusCode.value).map { it.first() }.orElse(if (v.statusCode.isGood) TopicStatus.GOOD else TopicStatus.BAD)
         return TopicValue(
-            value = result,
+            value = OpcUaValueReader.toValue(v.value.value),
             statusCode = statusCode,
             sourceTime = v.sourceTime?.javaInstant ?: Instant.EPOCH,
             serverTime = v.serverTime?.javaInstant ?: Instant.EPOCH,

@@ -238,6 +238,14 @@ class Plc4xRequestTest {
     }
 
     @Test
+    fun `arrays are returned with all elements`() {
+        s7.blocks[1] = intArrayOf(1, -2, 300)
+        startS7()
+        val response = read(listOf("%DB1.DBW0[0..2]:INT", "%DB1.DBW0[0..0]:INT", "%DB1.DBB0[0..3]:USINT", "%DB1.DBB0[0..3]:BYTE"))
+        assertEquals(listOf("[1,-2,300]", "1", "[0,1,255,254]", "AAH__g"), values(response)) { "$response" }
+    }
+
+    @Test
     fun `values without a JSON form are returned as text`() {
         s7.blocks[1] = intArrayOf(10000, 0, 0, 1500)
         startS7()

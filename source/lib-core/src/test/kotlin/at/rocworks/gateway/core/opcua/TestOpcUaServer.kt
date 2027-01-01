@@ -10,16 +10,20 @@ import org.eclipse.milo.opcua.sdk.core.types.codec.DynamicCodecFactory
 import org.eclipse.milo.opcua.sdk.core.typetree.DataType
 import org.eclipse.milo.opcua.sdk.server.AddressSpace
 import org.eclipse.milo.opcua.sdk.server.AddressSpace.RevisedDataItemParameters
+import org.eclipse.milo.opcua.sdk.server.AddressSpace.RevisedEventItemParameters
 import org.eclipse.milo.opcua.sdk.server.EndpointConfig
 import org.eclipse.milo.opcua.sdk.server.ManagedNamespaceWithLifecycle
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfig
 import org.eclipse.milo.opcua.sdk.server.OpcUaServerConfigLimits
+import org.eclipse.milo.opcua.sdk.server.conditions.AlarmCondition
 import org.eclipse.milo.opcua.sdk.server.dtd.BinaryDataTypeDictionaryManager
 import org.eclipse.milo.opcua.sdk.server.items.DataItem
 import org.eclipse.milo.opcua.sdk.server.items.MonitoredItem
+import org.eclipse.milo.opcua.sdk.server.methods.MethodInvocationHandler
 import org.eclipse.milo.opcua.sdk.server.nodes.UaDataTypeNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaFolderNode
+import org.eclipse.milo.opcua.sdk.server.nodes.UaMethodNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaObjectNode
 import org.eclipse.milo.opcua.sdk.server.nodes.UaVariableNode
@@ -29,7 +33,9 @@ import org.eclipse.milo.opcua.stack.core.NodeIds
 import org.eclipse.milo.opcua.stack.core.StatusCodes
 import org.eclipse.milo.opcua.stack.core.security.DefaultCertificateManager
 import org.eclipse.milo.opcua.stack.core.types.UaStructuredType
+import org.eclipse.milo.opcua.stack.core.types.builtin.ByteString
 import org.eclipse.milo.opcua.stack.core.types.builtin.DataValue
+import org.eclipse.milo.opcua.stack.core.types.builtin.DateTime
 import org.eclipse.milo.opcua.stack.core.types.builtin.ExtensionObject
 import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText
 import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId
@@ -39,8 +45,10 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.Variant
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.ubyte
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint
+import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.ushort
 import org.eclipse.milo.opcua.stack.core.types.enumerated.StructureType
 import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn
+import org.eclipse.milo.opcua.stack.core.types.structured.CallMethodResult
 import org.eclipse.milo.opcua.stack.core.types.structured.EnumDefinition
 import org.eclipse.milo.opcua.stack.core.types.structured.EnumDescription
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId
@@ -52,6 +60,7 @@ import org.eclipse.milo.opcua.stack.core.types.structured.WriteValue
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransport
 import org.eclipse.milo.opcua.stack.transport.server.tcp.OpcTcpServerTransportConfig
 import java.nio.file.Path
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -92,6 +101,12 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
     /** The ids and values of all requests to write */
     val written = CopyOnWriteArrayList<Pair<String, DataValue>>()
 
+    /** The number of requests to subscribe to events that fail */
+    @Volatile var refusedEventItems = 0
+
+    /** The size of the event queue of a node that a client gets at most */
+    @Volatile var eventQueueSize = 100_000
+
     private val server = OpcUaServer(
         OpcUaServerConfig.builder()
             .setApplicationUri("urn:test:server")
@@ -115,8 +130,8 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             lifecycleManager.addLifecycle(subscriptions)
         }
 
-        fun addFolder(name: String, id: String, parent: NodeId) =
-            add(UaFolderNode(nodeContext, newNodeId(id), newQualifiedName(name), LocalizedText(name)), parent, NodeIds.HasComponent)
+        fun addFolder(name: String, id: String, parent: NodeId): UaFolderNode =
+            UaFolderNode(nodeContext, newNodeId(id), newQualifiedName(name), LocalizedText(name)).also { add(it, parent, NodeIds.HasComponent) }
 
         fun addFolder(name: String, id: String, parent: String) = addFolder(name, id, newNodeId(parent))
 
@@ -229,6 +244,34 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
             return super.onCreateDataItem(item, interval, queueSize)
         }
 
+        override fun onCreateEventItem(item: ReadValueId, queueSize: UInteger): RevisedEventItemParameters {
+            check(refusedEventItems-- <= 0)
+            return RevisedEventItemParameters(uint(minOf(queueSize.toInt(), eventQueueSize)))
+        }
+
+        fun addArea(name: String) = registerEventNotifier(addFolder(name, name, "Test"))
+
+        fun addAlarm(name: String, area: String): AlarmCondition = AlarmCondition.create(nodeContext) {
+            it.nodeId(newNodeId(name)).browseName(newQualifiedName(name)).severity(ushort(700)).withConfirm()
+                .conditionSource(nodeManager.getNode(newNodeId(area)).get())
+        }.also(server.conditionManager::register)
+
+        fun fireEvents(source: String, type: NodeId, time: Instant, messages: Iterable<String>) {
+            val event = server.eventInstantiator.createEvent(newNodeId("event" + System.nanoTime()), type)
+            event.eventType = type
+            event.sourceNode = newNodeId(source)
+            event.sourceName = source
+            event.time = DateTime(time)
+            event.receiveTime = DateTime(time.plusMillis(5))
+            event.severity = ushort(500)
+            messages.forEach {
+                event.eventId = ByteString.of(it.toByteArray())
+                event.message = LocalizedText(it)
+                server.eventNotifier.fire(event)
+            }
+            event.delete()
+        }
+
         override fun onDataItemsCreated(items: List<DataItem>) = subscriptions.onDataItemsCreated(items)
         override fun onDataItemsModified(items: List<DataItem>) = subscriptions.onDataItemsModified(items)
         override fun onDataItemsDeleted(items: List<DataItem>) = subscriptions.onDataItemsDeleted(items)
@@ -268,6 +311,26 @@ class TestOpcUaServer(port: Int) : AutoCloseable {
     fun encode(value: UaStructuredType): ExtensionObject = ExtensionObject.encode(server.encodingContext, value)
 
     fun addFolder(name: String, id: String = name, parent: String = "Test") = nodes.addFolder(name, id, parent)
+
+    /** A folder with events */
+    fun addArea(name: String) = nodes.addArea(name)
+
+    fun addAlarm(name: String, area: String) = nodes.addAlarm(name, area)
+
+    fun removeNode(nodeId: NodeId) = server.addressSpaceManager.getManagedNode(nodeId).get().delete()
+
+    /** Calls of the method get the result of the [handler], or the one of the server if it is null. */
+    fun interceptMethod(nodeId: NodeId, handler: () -> StatusCode?) {
+        val node = server.addressSpaceManager.getManagedNode(nodeId).get() as UaMethodNode
+        val original = node.invocationHandler
+        node.invocationHandler = MethodInvocationHandler { context, request ->
+            handler()?.let { CallMethodResult(it, null, null, null) } ?: original.invoke(context, request)
+        }
+    }
+
+    /** The message of an event is also its id. */
+    fun fireEvents(source: String, messages: Iterable<String>, type: NodeId = NodeIds.BaseEventType, time: Instant = Instant.now()) =
+        nodes.fireEvents(source, type, time, messages)
 
     fun addReference(parent: String, id: String, reference: NodeId = NodeIds.Organizes) = nodes.addReference(parent, id, reference)
 

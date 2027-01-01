@@ -213,6 +213,19 @@ See [Arrays](doc/opcua.md#arrays) for details.
 
 See [Structures](doc/opcua.md#structures) for details.
 
+### Events and alarms of OPC UA servers
+
+The OPC UA driver can now subscribe to events and alarms, and alarms can be acknowledged and confirmed. See [issue 23](https://github.com/vogler75/automation-gateway/issues/23).
+
+- **Topics:** `opc/line1/event/i=2253` delivers the events of the server, and other nodes work in the same way. MQTT, GraphQL, loggers and `SubscribeOnStartup` use the same topic. Every event is a JSON object with the names from the OPC UA specification, for example `Message`, `Severity` and `ActiveState`.
+- **Active alarms:** After a new subscription and after a new session the driver asks the server for the current state of its alarms. So events can be repeated, with the same `EventId`.
+- **GraphQL:** The subscription `NodeEvents` and the mutations `AcknowledgeCondition`, `ConfirmCondition` and `RefreshConditions` are new. Everyone who can write with GraphQL can also acknowledge alarms.
+- **Loggers:** Events of a node with the same time are all stored. For this JDBC, InfluxDB and IoTDB loggers move the source time of the further ones by microseconds or milliseconds. Existing tables need no change. Neo4j keeps only the last event.
+- **OPC UA and BACnet servers:** They show the last event as text. They don't forward it as an event.
+- **Names of MQTT topics:** A topic such as `opc/line1/event/x` was an ordinary name until now, and clients could exchange messages on it. Now it belongs to the driver. Use another name for your own messages.
+
+Additional fields of your own event types, filters and wildcards are not supported. See [Events and alarms](doc/opcua.md#events-and-alarms) for details.
+
 ### The gateway stops in order, also in Docker
 
 `docker stop` had no effect, and Docker killed the container after 10 seconds. See [issue 1](https://github.com/vogler75/automation-gateway/issues/1).

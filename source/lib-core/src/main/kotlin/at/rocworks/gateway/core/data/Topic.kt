@@ -28,13 +28,15 @@ data class BrowsePath (
 
  Topic(topicName=opc/demo1/path/Objects/Dynamic/#, systemType=Opc, systemName=demo1, topicType=Path, topicPath=Objects/Dynamic/#, topicNode=ns=2;s=Dynamic/RandomInt32, dataFormat=Json, browsePath=Objects/Dynamic/RandomInt32)
 
+ Topic(topicName=opc/demo1/event/i=2253, systemType=Opc, systemName=demo1, topicType=Event, topicPath=, topicNode=i=2253, dataFormat=Json, browsePath=)
+
  Topic(topicName=mqtt/home/path/Original/PV/Hoymiles1/Inverter/GridFrequency, systemType=Mqtt, systemName=home, topicType=Path, topicPath=Original/PV/Hoymiles1/Inverter/GridFrequency, topicNode=, dataFormat=Json, browsePath=Original/PV/Hoymiles1/Inverter/GridFrequency)
 
  Topic(topicName=mqtt/home/path/Original/Govee/#, systemType=Mqtt, systemName=home, topicType=Path, topicPath=Original/Govee/#, topicNode=, dataFormat=Json, browsePath=Original/Govee/GVH5075_12DB/Temperature)
  */
 
 data class Topic (
-    val topicName: String, // <SystemType> / <SystemName> / <Node|Path> ...
+    val topicName: String, // <SystemType> / <SystemName> / <Node|Path|Event> ...
     val systemType: SystemType,
     val systemName: String,
     val topicType: TopicType,
@@ -54,7 +56,8 @@ data class Topic (
     enum class TopicType {
         Unknown,
         Node,
-        Path
+        Path,
+        Event
     }
 
     enum class Format {
@@ -76,12 +79,14 @@ data class Topic (
     fun getMetricName() = when (topicType) {
         TopicType.Path -> browsePath.getLast()
         TopicType.Node -> topicNode
+        TopicType.Event -> if (hasBrowsePath) browsePath.getLast() else topicNode
         TopicType.Unknown -> ""
     }
 
     fun getBrowsePathOrNode() = when (topicType) {
         TopicType.Path -> browsePath
         TopicType.Node -> BrowsePath(listOf(topicNode))
+        TopicType.Event -> if (hasBrowsePath) browsePath else BrowsePath(listOf(topicNode))
         TopicType.Unknown -> BrowsePath(emptyList())
     }
 
@@ -92,6 +97,9 @@ data class Topic (
     companion object {
         // The value of the released versions, disk queues of the loggers can contain serialized objects
         private const val serialVersionUID = -8404404903792322834L
+
+        /** An event topic that starts with one of these names is a browse path, a node id always contains a "=". */
+        private val EVENT_PATH_ROOTS = listOf("Root", "Objects", "Types", "Views")
 
         fun splitTopic(address: String)
             = address.split(Regex("""(?<!\\)/""")).map { it.replace("\\/", "/") }
@@ -164,6 +172,20 @@ data class Topic (
                     dataFormat = getFmt(it.destructured.component2()),
                     topicPath = it.destructured.component3(),
                     topicNode = ""
+                )
+            }
+            // --- OPC events, after all others so that their topics keep their meaning ---
+            ?: """^${opcUri}/(\w+)/Event$optFmt/(.+)$""".toRegex(RegexOption.IGNORE_CASE).find(topic)?.let {
+                val address = it.destructured.component3()
+                val isPath = EVENT_PATH_ROOTS.any { root -> address.startsWith("$root/") }
+                Topic(
+                    topic,
+                    systemType = SystemType.Opc,
+                    topicType = TopicType.Event,
+                    systemName = it.destructured.component1(),
+                    dataFormat = getFmt(it.destructured.component2()),
+                    topicPath = if (isPath) address else "",
+                    topicNode = if (isPath) "" else address
                 )
             }
             // --- SYS ---

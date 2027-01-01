@@ -91,6 +91,8 @@ To verify delivery, set the Kafka logger's `LogLevel` to `FINE` and check for `K
 
 Arrays are JSON arrays in `Json` and `JsonSimple`, `valueAsDouble` is then null. `Raw` sends the JSON text, and `SparkplugB` a metric of the type String with this text. The same applies to [structures](opcua.md#structures), which are JSON objects.
 
+[Events](opcua.md#events-and-alarms) are JSON objects too, one for each event. See [Databases](databases.md#events) for the other loggers.
+
 `BulkMessages` defaults to false. A block of queued samples can become one bulk payload. Check the broker message size limit before increasing batch sizes.
 
 ## Logger queues and backpressure

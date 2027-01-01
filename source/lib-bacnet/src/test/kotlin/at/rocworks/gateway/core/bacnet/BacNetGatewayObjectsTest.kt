@@ -8,7 +8,10 @@ import com.serotonin.bacnet4j.npdu.ip.IpNetworkBuilder
 import com.serotonin.bacnet4j.transport.DefaultTransport
 import com.serotonin.bacnet4j.type.enumerated.ObjectType
 import com.serotonin.bacnet4j.type.enumerated.PropertyIdentifier
+import com.serotonin.bacnet4j.type.primitive.CharacterString
+import com.serotonin.bacnet4j.type.primitive.ObjectIdentifier
 import com.serotonin.bacnet4j.type.primitive.Real
+import com.serotonin.bacnet4j.type.primitive.UnsignedInteger
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -52,5 +55,17 @@ class BacNetGatewayObjectsTest {
         assertEquals(Real(0f), gatewayObject().readProperty(PropertyIdentifier.presentValue))
         assertEquals(1, warnings.size) { "$warnings" }
         assertTrue(warnings.single().contains("a structure")) { "$warnings" }
+    }
+
+    @Test
+    fun `an event is shown as text`() {
+        val events = Topic.parseTopic("opc/demo/event/i=2253")
+        objects.preRegisterTopics(listOf(events to 5))
+        val event = JsonObject().put("Message", "x")
+        repeat(2) { objects.setDataPoint(DataPoint(events, TopicValue(event.put("Severity", it)))) }
+        assertEquals(ObjectIdentifier(ObjectType.multiStateValue, 5), gatewayObject().id)
+        assertEquals(UnsignedInteger(1), gatewayObject().readProperty(PropertyIdentifier.presentValue))
+        assertEquals(CharacterString("""{"Message":"x","Severity":1}"""), gatewayObject().readProperty(PropertyIdentifier.description))
+        assertEquals(emptyList<String>(), warnings)
     }
 }

@@ -108,17 +108,22 @@ class BacNetGatewayObjects(
                 explicitObjectId
             } else allocateInstanceNumber(id)
             val name = "${topic.systemName}/${topic.getMetricName()}"
-            val obj = BACnetObject(localDevice, ObjectType.analogValue, instanceNumber, name)
+            val objectType = if (topic.topicType == Topic.TopicType.Event) ObjectType.multiStateValue else ObjectType.analogValue
+            val obj = BACnetObject(localDevice, objectType, instanceNumber, name)
             obj.writePropertyInternal(PropertyIdentifier.description, CharacterString(id))
             obj.writePropertyInternal(PropertyIdentifier.statusFlags, StatusFlags(false, false, false, false))
             obj.writePropertyInternal(PropertyIdentifier.eventState, EventState.normal)
-            obj.writePropertyInternal(PropertyIdentifier.units, EngineeringUnits.noUnits)
-            obj.writePropertyInternal(PropertyIdentifier.presentValue, Real(0f))
+            if (objectType == ObjectType.analogValue) {
+                obj.writePropertyInternal(PropertyIdentifier.units, EngineeringUnits.noUnits)
+                obj.writePropertyInternal(PropertyIdentifier.presentValue, Real(0f))
+            } else {
+                obj.writePropertyInternal(PropertyIdentifier.presentValue, UnsignedInteger(1))
+            }
             localDevice.addObject(obj)
             bacnetObjects[id] = obj
             objectTopics[id] = topic
             oidToTopicId[obj.id] = id
-            logger.fine("Pre-registered BACnet object [analog-value:$instanceNumber] for topic [$id]")
+            logger.fine("Pre-registered BACnet object [$objectType:$instanceNumber] for topic [$id]")
         }
     }
 

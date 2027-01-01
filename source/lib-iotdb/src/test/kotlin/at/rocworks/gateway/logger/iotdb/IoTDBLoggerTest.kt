@@ -1,9 +1,11 @@
 package at.rocworks.gateway.logger.iotdb
 
+import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.logger.LoggerQueueDisk
+import at.rocworks.gateway.core.service.ServiceHandler
 import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
@@ -19,6 +21,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.net.ServerSocket
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 
@@ -99,6 +104,35 @@ class IoTDBLoggerTest {
     @Test
     fun repeatsTheBlockAfterOtherErrors() {
         assertTrue(write(mixed, NumberSession(TSStatusCode.SYSTEM_READ_ONLY)) > 0)
+    }
+
+    @Test
+    fun writesEventsWithTheSameTimeToDifferentTimes() {
+        val events = Topic.parseTopic("opc/demo/event/i=2253")
+        val start = Instant.parse("2026-01-01T00:00:00Z")
+        val written = LinkedBlockingQueue<Pair<Long, Any>>()
+        val session = object : Session("127.0.0.1", 1) {
+            override fun open() {}
+            override fun close() {}
+            override fun insertRecords(ids: List<String>, times: List<Long>, names: List<List<String>>, types: List<List<TSDataType>>, values: List<List<Any>>) {
+                times.indices.forEach { written.add(times[it] to values[it].first()) }
+            }
+        }
+        val vertx = Vertx.vertx()
+        try {
+            val subscribed = CompletableFuture<Unit>()
+            vertx.eventBus().registerDefaultCodec(DataPoint::class.java, CodecDataPoint())
+            vertx.eventBus().consumer<JsonObject>("Opc/demo/Subscribe") { it.reply(JsonObject().put("Ok", true)); subscribed.complete(Unit) }
+            ServiceHandler(vertx, Logger.getAnonymousLogger()).registerService("Opc", "demo", "Opc/demo").get()
+            val config = config().put("WriteParameters", JsonObject()).put("Logging", JsonArray().add(JsonObject().put("Topic", events.topicName)))
+            vertx.deployVerticle(IoTDBLogger(config).also { it.writeSession = session; it.readSession = session }).get()
+            subscribed.get(20, TimeUnit.SECONDS)
+            val values = (0 until 10).map { JsonObject().put("EventId", "$it") }
+            values.forEach { vertx.eventBus().publish(events.topicName, DataPoint(events, TopicValue(it, sourceTime = start))) }
+            assertEquals(values.mapIndexed { index, value -> start.toEpochMilli() + index to value.encode() }, values.map { written.poll(20, TimeUnit.SECONDS) })
+        } finally {
+            vertx.close().get()
+        }
     }
 
     /** Returns the size of the queue afterwards. */

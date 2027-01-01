@@ -8,10 +8,12 @@ import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.driver.DriverBase
 import at.rocworks.gateway.core.driver.MonitoredItem
 import at.rocworks.gateway.core.driver.WriteException
+import at.rocworks.gateway.core.opcua.driver.OpcUaEvents
 import at.rocworks.gateway.core.opcua.driver.OpcUaMonitoredItem
 import at.rocworks.gateway.core.opcua.driver.OpcUaStructures
 import at.rocworks.gateway.core.opcua.driver.OpcUaValueConverter
 import at.rocworks.gateway.core.opcua.driver.OpcUaValueReader
+import at.rocworks.gateway.core.opcua.driver.OpcUaValueType
 import at.rocworks.gateway.core.opcua.driver.OpcUaVariableTypes
 import at.rocworks.gateway.core.service.SubscribeRetry
 import com.google.common.cache.CacheBuilder
@@ -39,6 +41,7 @@ import org.eclipse.milo.opcua.sdk.client.model.objects.ServerTypeNode
 import org.eclipse.milo.opcua.sdk.client.nodes.UaNode
 import org.eclipse.milo.opcua.stack.core.*
 import org.eclipse.milo.opcua.stack.core.Stack as MiloStack
+import org.eclipse.milo.opcua.stack.core.UaServiceFaultException
 import org.eclipse.milo.opcua.stack.core.security.SecurityPolicy
 import org.eclipse.milo.opcua.stack.core.types.builtin.*
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.*
@@ -55,10 +58,12 @@ import java.util.*
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Predicate
 import kotlin.concurrent.thread
 
@@ -68,6 +73,8 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         private const val MIN_REPEATED_LIMIT = 100_000
         private const val REPEATED_PER_NODE = 10
         private const val STRUCTURE_RETRY_MS = 500L
+        private const val MIN_EVENT_QUEUE_SIZE = 10_000
+        private const val MAX_NOTIFICATIONS_WITH_EVENTS = 200
     }
 
     override fun getType() = Topic.SystemType.Opc
@@ -209,7 +216,8 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         }
 
         override fun onNotificationDataLost(subscription: OpcUaSubscription) {
-            logger.warning("onNotificationDataLost")
+            logger.warning("Notifications of the server are lost, values and events can be missing")
+            subscription.monitoredItems.forEach { item -> (item.userObject.orElse(null) as? RequiredRefresh)?.request(item) }
         }
 
         override fun onTransferFailed(subscription: OpcUaSubscription, statusCode: StatusCode) {
@@ -415,7 +423,11 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             }).onFailure { e -> topics.forEach { promises.getValue(it).tryFail(e) } }
         }
 
-        val (nodes, paths) = topics.partition { it.topicType == Topic.TopicType.Node }
+        val (events, values) = topics.partition { it.topicType == Topic.TopicType.Event }
+        events.forEach { topic ->
+            subscribe(listOf(topic)) { subscribeEvents(it, topic, promises.getValue(topic)) }
+        }
+        val (nodes, paths) = values.partition { it.topicType == Topic.TopicType.Node }
         if (nodes.isNotEmpty()) subscribe(nodes) { subscribeNodes(it, nodes, promises) }
         paths.forEach { topic ->
             subscribe(listOf(topic)) { promises.getValue(topic).complete(subscribePath(it, topic)) }
@@ -443,11 +455,20 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         request.promise.fail(WriteException(message))
     }
 
-    override fun publishTopic(topic: Topic, value: Buffer): Future<Boolean> = writeValue(topic.topicNode, value)
+    override fun publishTopic(topic: Topic, value: Buffer): Future<Boolean> =
+        if (topic.topicType == Topic.TopicType.Event) refuseWrite(topic) else writeValue(topic.topicNode, value)
 
     override fun publishTopic(topic: Topic, value: TopicValue): Future<Boolean> {
+        if (topic.topicType == Topic.TopicType.Event) return refuseWrite(topic)
         val status = if (value.isStatusGood()) StatusCode.GOOD else OpcUaValueConverter.toStatusCode(value.statusCode)
         return writeValue(topic.topicNode, value.value, status)
+    }
+
+    private fun refuseWrite(topic: Topic): Future<Boolean> {
+        val message = "Write to [${topic.topicName}] failed: Events can't be written"
+        logger.warning(message)
+        countWrite(false)
+        return Future.failedFuture(WriteException(message))
     }
 
     private class WriteRequest(val nodeId: NodeId, val value: Any?, val status: StatusCode, val time: DateTime?, val promise: Promise<Boolean>)
@@ -668,7 +689,11 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         val results = createMonitoredItems(current, resolved)
         // Browse again the next time, otherwise a node that appears later is never found
         if (resolved.isEmpty() || results.errors.isNotEmpty()) pathNodeIdCache.invalidate(topic.topicPath)
-        if (resolved.isEmpty()) throw Exception("No nodes found")
+        return itemsOfPath(topic, results)
+    }
+
+    private fun itemsOfPath(topic: Topic, results: MonitoredItemResults): List<MonitoredItem> {
+        if (results.items.isEmpty() && results.errors.isEmpty()) throw Exception("No nodes found")
         val errors = results.errors.map { (node, error) -> "[${node.topicNode}] ($error)" }
         if (results.items.isEmpty()) throw Exception("No node works: " + SubscribeRetry.describe(errors))
         if (errors.isNotEmpty()) logger.warning("Failed to monitor nodes of [${topic.topicName}]: " + SubscribeRetry.describe(errors))
@@ -679,7 +704,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
     private fun createMonitoredItems(current: OpcUaSubscription, topics: List<Topic>): MonitoredItemResults {
         val filter = DataChangeFilter(dataChangeTrigger, uint(DeadbandType.None.value), 0.0)
-        val requested = topics.associateBy { topic ->
+        return createMonitoredItems(current, topics) { topic ->
             MiloMonitoredItem.newDataItem(NodeId.parse(topic.topicNode)).apply {
                 setSamplingInterval(monitoringParametersSamplingInterval)
                 setQueueSize(monitoringParametersBufferSize)
@@ -688,6 +713,10 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                 setDataValueListener { _, data -> valueConsumer(topic, data) }
             }
         }
+    }
+
+    private fun createMonitoredItems(current: OpcUaSubscription, topics: List<Topic>, createItem: (Topic) -> MiloMonitoredItem): MonitoredItemResults {
+        val requested = topics.associateBy(createItem)
         val results = try {
             current.addMonitoredItems(requested.keys.toList())
             current.createMonitoredItems { it in requested }.associateBy { it.monitoredItem() }
@@ -707,6 +736,188 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             }
         }
         return MonitoredItemResults(items, errors)
+    }
+
+    private fun subscribeEvents(current: OpcUaSubscription, topic: Topic, promise: Promise<List<MonitoredItem>>) {
+        if (Topic.splitTopic(topic.topicPath.ifEmpty { topic.topicNode }).any { it == "#" || it == "+" }) throw Exception("Wildcards are not supported for events")
+        val items = if (topic.topicPath.isEmpty()) {
+            if (NodeId.parseOrNull(topic.topicNode) == null) throw Exception("Invalid node id")
+            val results = createEventItems(current, listOf(topic))
+            results.errors.firstOrNull()?.let { throw Exception(it.second) }
+            results.items.map { it.second }
+        } else {
+            val nodes = browsePath(topic.topicPath, NodeClass.Object).map { (nodeId, path) ->
+                topic.copy(topicNode = nodeId.toParseableString(), browsePath = BrowsePath(path))
+            }
+            itemsOfPath(topic, createEventItems(current, nodes))
+        }
+        promise.complete(items)
+        // Conditions that have changed without a subscription send no event, for example during an outage
+        context.runOnContext { items.forEach { refreshConditions(current, (it as OpcUaMonitoredItem).item) } }
+    }
+
+    private fun createEventItems(current: OpcUaSubscription, topics: List<Topic>): MonitoredItemResults {
+        fun create(topics: List<Topic>, withConditions: Boolean) = createMonitoredItems(current, topics) { topic ->
+            val refresh = RequiredRefresh(current)
+            MiloMonitoredItem.newEventItem(NodeId.parse(topic.topicNode), OpcUaEvents.createFilter(withConditions)).apply {
+                setQueueSize(uint(maxOf(monitoringParametersBufferSize.toLong(), MIN_EVENT_QUEUE_SIZE.toLong())))
+                setDiscardOldest(monitoringParametersDiscardOldest)
+                setUserObject(refresh)
+                setEventValueListener { item, fields -> eventConsumer(topic, item, fields, refresh) }
+            }
+        }
+
+        val errors = topics.associateWith(::checkEventNotifier)
+        val valid = topics.filter { errors[it] == null }
+        if (valid.isNotEmpty()) limitNotifications(current)
+        val results = create(valid, withConditions = true)
+        // Servers without conditions can refuse a filter with fields of types that they don't know
+        val simple = create(results.errors.map { it.first }, withConditions = false)
+        simple.items.forEach { (topic, _) ->
+            logger.warning("The server refuses the fields of conditions for [${topic.topicName}], its events have only the common fields: ${results.errors.find { it.first == topic }?.second}")
+        }
+        return MonitoredItemResults(results.items + simple.items, errors.mapNotNull { (topic, error) -> error?.let { Pair(topic, it) } } + simple.errors)
+    }
+
+    /**
+     * A server can lose all events of a message that is larger than the limit of 2 MB, so a message must not contain a whole queue.
+     * Without events the subscription keeps the default, because many small messages are slower for values.
+     */
+    private fun limitNotifications(current: OpcUaSubscription) {
+        val limit = uint(MAX_NOTIFICATIONS_WITH_EVENTS)
+        if (current.maxNotificationsPerPublish != limit) current.setMaxNotificationsPerPublish(limit)
+        try {
+            current.modify() // does nothing if the server has the limit already
+        } catch (e: UaException) {
+            logger.warning("Cannot limit the size of the messages with events, large bursts can get lost: ${e.message}")
+        }
+    }
+
+    /** Returns the reason if the node has no events. Some servers accept the subscription nevertheless. */
+    private fun checkEventNotifier(topic: Topic): String? {
+        val attribute = ReadValueId(NodeId.parse(topic.topicNode), AttributeId.EventNotifier.uid(), null, QualifiedName.NULL_VALUE)
+        val value = client!!.read(0.0, TimestampsToReturn.Neither, listOf(attribute)).results.orEmpty().single()
+        val notifier = value.value.value
+        return when {
+            value.statusCode.isBad && value.statusCode.value != StatusCodes.Bad_AttributeIdInvalid -> OpcUaVariableTypes.statusText(value.statusCode)
+            notifier is UByte && notifier.toInt() and 1 != 0 -> null
+            else -> "The node does not support events"
+        }
+    }
+
+    private fun eventConsumer(topic: Topic, item: MiloMonitoredItem, fields: Array<Variant>, refresh: RequiredRefresh) {
+        try {
+            val event = OpcUaEvents.read(fields)
+            logger.finest { "Got event $topic ${event.value}" }
+            when (event.type) {
+                NodeIds.RefreshStartEventType, NodeIds.RefreshEndEventType -> return
+                NodeIds.RefreshRequiredEventType -> return refresh.request(item)
+                NodeIds.EventQueueOverflowEventType -> logger.warning("The server has lost events of [${topic.topicName}], its queue was full")
+            }
+            publishEvent(DataPoint(topic, event.value))
+        } catch (e: Exception) {
+            logger.severe("Exception at event of [${topic.topicName}]: $e")
+        }
+    }
+
+    /** The shortest time in milliseconds between two refreshes that the server requires for a topic. Each can overflow its queue again. */
+    internal var minRefreshInterval = 60_000L
+
+    /** The conditions have to be refreshed, because the server demands it with an event or because notifications are lost. */
+    private inner class RequiredRefresh(private val current: OpcUaSubscription) {
+        private val pending = AtomicBoolean()
+        @Volatile private var last: Long? = null
+
+        fun request(item: MiloMonitoredItem) {
+            if (!pending.compareAndSet(false, true)) return
+            val elapsed = last?.let { (System.nanoTime() - it) / 1_000_000 } ?: minRefreshInterval
+            vertx.setTimer(maxOf(minRefreshInterval - elapsed, 1)) {
+                last = System.nanoTime()
+                pending.set(false)
+                context.runOnContext { refreshConditions(current, item) }
+            }
+        }
+    }
+
+    /** The last one of the refreshes, they run one after the other because a server refuses several at the same time. */
+    private var refreshes: Future<*> = Future.succeededFuture<Any>()
+
+    /** The server sends the current state of all conditions that need attention. To be called on the context of the driver. */
+    private fun refreshConditions(current: OpcUaSubscription, item: MiloMonitoredItem) {
+        refreshes = refreshes.transform { _ ->
+            val subscriptionId = current.subscriptionId.orElse(null)
+            val itemId = item.monitoredItemId.orElse(null)
+            if (stopped || subscription !== current || subscriptionId == null || itemId == null) return@transform Future.succeededFuture()
+            callMethod(NodeIds.ConditionType, NodeIds.ConditionType_ConditionRefresh2, subscriptionId, itemId).recover {
+                // For all topics, older servers have only this one. Without an answer the first call can still be running.
+                if (it is MethodException && !it.isRefreshInProgress) callMethod(NodeIds.ConditionType, NodeIds.ConditionType_ConditionRefresh, subscriptionId)
+                else Future.failedFuture(it)
+            }.onFailure {
+                logger.info("The server can't send the current state of its conditions: ${it.message}")
+                if (it is MethodException && it.isRefreshInProgress) (item.userObject.orElse(null) as? RequiredRefresh)?.request(item)
+            }
+        }
+    }
+
+    private fun refreshAllConditions(): Future<Boolean> {
+        val result = Promise.promise<Boolean>()
+        context.runOnContext {
+            refreshes = refreshes.transform { _ ->
+                val subscriptionId = subscription?.subscriptionId?.orElse(null)
+                if (subscriptionId == null) Future.failedFuture("no subscription")
+                else callMethod(NodeIds.ConditionType, NodeIds.ConditionType_ConditionRefresh, subscriptionId)
+            }.onComplete(result)
+        }
+        return result.future()
+    }
+
+    override fun conditionHandler(message: Message<JsonObject>) {
+        val request = message.body()
+        val operation = request.getString("Operation")
+        val condition = request.getString("ConditionId", "")
+        val result = if (!connectionStatus.isConnected) Future.failedFuture("not connected") else when (operation) {
+            "Acknowledge" -> callCondition(condition, NodeIds.AcknowledgeableConditionType_Acknowledge, request)
+            "Confirm" -> callCondition(condition, NodeIds.AcknowledgeableConditionType_Confirm, request)
+            "Refresh" -> refreshAllConditions()
+            else -> Future.failedFuture("Invalid operation")
+        }
+        result.onSuccess {
+            message.reply(JsonObject().put("Ok", true))
+        }.onFailure {
+            val error = (if (operation == "Refresh") "Refresh of the conditions" else "$operation of [$condition]") + " failed: ${it.message}"
+            logger.warning(error)
+            message.reply(JsonObject().put("Ok", false).put("Error", error))
+        }
+    }
+
+    private fun callCondition(condition: String, method: NodeId, request: JsonObject): Future<Boolean> = try {
+        val conditionId = NodeId.parseOrNull(condition) ?: throw Exception("Invalid node id")
+        val eventId = OpcUaValueConverter.toVariant(request.getString("EventId"), OpcUaValueType.of(OpcUaDataType.ByteString)).value!!
+        val comment = request.getString("Comment")?.let { LocalizedText(it) } ?: LocalizedText.NULL_VALUE
+        callMethod(conditionId, method, eventId, comment)
+    } catch (e: Exception) {
+        Future.failedFuture(e)
+    }
+
+    /** The server has refused the call */
+    private class MethodException(status: StatusCode) : Exception(OpcUaVariableTypes.statusText(status)) {
+        val isRefreshInProgress = status.value == StatusCodes.Bad_RefreshInProgress
+    }
+
+    private fun callMethod(objectId: NodeId, methodId: NodeId, vararg arguments: Any): Future<Boolean> {
+        val call = CallMethodRequest(objectId, methodId, arguments.map { Variant(it) }.toTypedArray())
+        val response = client!!.callAsync(listOf(call)).orTimeout(requestTimeout + 1000L, TimeUnit.MILLISECONDS)
+        return Future.fromCompletionStage(response, context).transform {
+            val status = it.result()?.results?.singleOrNull()?.statusCode
+            val error = it.cause().let { cause -> if (cause is CompletionException) cause.cause else cause }
+            when {
+                status?.isGood == true -> Future.succeededFuture(true)
+                status != null -> Future.failedFuture(MethodException(status))
+                error is UaServiceFaultException -> Future.failedFuture(MethodException(error.statusCode))
+                error is TimeoutException -> Future.failedFuture("no answer, the server can still execute it")
+                else -> Future.failedFuture(error?.message ?: "no result")
+            }
+        }
     }
 
     private fun getRootNodeIdOfName(item: String) = when (item) {
@@ -923,7 +1134,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
         return root.item.getJsonArray("Nodes")
     }
 
-    private fun browsePath(path: String): List<Pair<NodeId, String>> {
+    private fun browsePath(path: String, resultClass: NodeClass = NodeClass.Variable): List<Pair<NodeId, String>> {
         val tStart = Instant.now()
         val items = Topic.splitTopic(path)
         logger.finest { "Browse address [$path] [${items.joinToString("|")}]" }
@@ -955,7 +1166,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             val queue = ArrayDeque(steps)
             while (queue.isNotEmpty()) {
                 find(queue.removeFirst(), item).forEach { (child, nodeClass) ->
-                    if (index == end && nodeClass === NodeClass.Variable) resolvedNodeIds.add(Pair(child.nodeId, child.path))
+                    if (index == end && nodeClass === resultClass) resolvedNodeIds.add(Pair(child.nodeId, child.path))
                     if (item == "#") queue.add(child) else next.add(child)
                 }
             }

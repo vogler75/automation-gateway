@@ -290,11 +290,19 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             | type Mutation {
             |   NodeValue(Type: Type, System: String, NodeId: ID!, Value: String!): Boolean
             |   NodeValues(Type: Type, System: String, NodeIds: [ID!]!, Values: [String!]!): [Boolean]
+            |
+            |   "The ids are in the fields ConditionId and EventId of an event."
+            |   AcknowledgeCondition(System: String, ConditionId: ID!, EventId: String!, Comment: String): Boolean
+            |   ConfirmCondition(System: String, ConditionId: ID!, EventId: String!, Comment: String): Boolean
+            |   "The subscriptions of events get the current state of all conditions again."
+            |   RefreshConditions(System: String): Boolean
             | }
             | 
             | type Subscription {
             |   NodeValue(Type: Type, System: String, NodeId: ID!): Value
             |   NodeValues(Type: Type, System: String, NodeIds: [ID!]!): Value
+            |   "The events of OPC UA nodes, for example of the server i=2253. The value is a JSON object."
+            |   NodeEvents(System: String, NodeIds: [ID!]!): Value
             | }
             | 
             | type Value {
@@ -366,11 +374,15 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                 TypeRuntimeWiring.newTypeWiring("Mutation")
                     .dataFetcher("NodeValue", setNodeValue())
                     .dataFetcher("NodeValues", setNodeValues())
+                    .dataFetcher("AcknowledgeCondition", callCondition("Acknowledge"))
+                    .dataFetcher("ConfirmCondition", callCondition("Confirm"))
+                    .dataFetcher("RefreshConditions", callCondition("Refresh"))
             )
             .type(
                 TypeRuntimeWiring.newTypeWiring("Subscription")
                     .dataFetcher("NodeValue", this::subNodeValue)
                     .dataFetcher("NodeValues", this::subNodeValues)
+                    .dataFetcher("NodeEvents", this::subNodeEvents)
             )
             .type(
                 TypeRuntimeWiring.newTypeWiring("Node")
@@ -550,13 +562,25 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             request.put("Value", value)
 
             logger.finest { "setNodeValue $type $system $nodeId $value" }
-            requestDriver(type, system, "Write", request) { reply, error ->
-                val result = DataFetcherResult.newResult<Boolean>().data(reply?.getValue("Ok") == true)
-                (error ?: reply?.getValue("Error"))?.let { result.error(requestError(env, it)) }
-                result.build()
-            }
+            requestChange(env, type, system, "Write", request)
         }
     }
+
+    private fun callCondition(operation: String): DataFetcher<CompletableFuture<DataFetcherResult<Boolean>>> {
+        return DataFetcher<CompletableFuture<DataFetcherResult<Boolean>>> { env ->
+            val (type, system) = getEnvTypeAndSystem(env)
+            val request = JsonObject().put("Operation", operation)
+            listOf("ConditionId", "EventId", "Comment").forEach { request.put(it, env.getArgument<String>(it)) }
+            requestChange(env, type, system, "Condition", request)
+        }
+    }
+
+    private fun requestChange(env: DataFetchingEnvironment, type: String, system: String, operation: String, request: JsonObject): CompletableFuture<DataFetcherResult<Boolean>> =
+        requestDriver(type, system, operation, request) { reply, error ->
+            val result = DataFetcherResult.newResult<Boolean>().data(reply?.getValue("Ok") == true)
+            (error ?: reply?.getValue("Error"))?.let { result.error(requestError(env, it)) }
+            result.build()
+        }
 
     private fun setNodeValues(): DataFetcher<CompletableFuture<DataFetcherResult<List<Boolean>>>> {
         return DataFetcher<CompletableFuture<DataFetcherResult<List<Boolean>>>> { env ->
@@ -706,15 +730,19 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         return subscribeNodes(env, env.getArgument("NodeIds") ?: listOf())
     }
 
+    private fun subNodeEvents(env: DataFetchingEnvironment): Flowable<Map<String, Any?>> {
+        return subscribeNodes(env, env.getArgument("NodeIds") ?: listOf(), selector = "event")
+    }
+
     private class NodeSubscription(val nodeId: String, val topic: Topic) {
         val filter = LastValueFilter()
     }
 
-    private fun subscribeNodes(env: DataFetchingEnvironment, nodeIds: List<String>): Flowable<Map<String, Any?>> {
+    private fun subscribeNodes(env: DataFetchingEnvironment, nodeIds: List<String>, selector: String = "node"): Flowable<Map<String, Any?>> {
         val uuid = UUID.randomUUID().toString()
 
         val (type, system) = getEnvTypeAndSystem(env)
-        val nodes = nodeIds.map { NodeSubscription(it, Topic.parseTopic("$type/$system/node:json/$it")) }
+        val nodes = nodeIds.map { NodeSubscription(it, Topic.parseTopic("$type/$system/$selector:json/$it")) }
 
         return Flowable.create(FlowableOnSubscribe<Map<String, Any?>> { emitter ->
             fun send(node: NodeSubscription, data: DataPoint) {

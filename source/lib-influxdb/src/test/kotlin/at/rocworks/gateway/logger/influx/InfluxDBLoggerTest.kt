@@ -163,7 +163,7 @@ class InfluxDBLoggerTest {
     private fun names(numbers: Iterable<Int>) = numbers.map { "v$it" }.toSet()
 
     private fun publish(points: List<DataPoint>) {
-        points.forEach { vertx.eventBus().publish(topic.topicName, it) }
+        points.forEach { vertx.eventBus().publish(it.topic.topicName, it) }
         val received = CountDownLatch(1)
         val consumer = vertx.eventBus().consumer<DataPoint>("end") { received.countDown() }
         vertx.eventBus().publish("end", points.first())
@@ -385,6 +385,20 @@ class InfluxDBLoggerTest {
         waitFor("values") { influx.texts().containsAll(names(listOf(0, 2))) }
         publish(points(3..3))
         waitFor("next value") { influx.texts().containsAll(names(listOf(0, 2, 3))) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun keepsAllEventsWithTheSameTime(version: Int) {
+        val events = Topic.parseTopic("opc/demo/event/i=2253")
+        start(version, JsonObject().put("Logging", JsonArray().add(JsonObject().put("Topic", events.topicName))))
+        publish((0 until 100).map { DataPoint(events, TopicValue(JsonObject().put("EventId", "$it"), "Good", startTime.plusNanos(it * 1000L), startTime)) })
+        waitFor("events") { influx.lines.size == 100 }
+        val times = influx.lines.associate { line ->
+            val (event, time) = Regex("EventId\\W+(\\d+).* (\\d+)$").find(line)!!.destructured
+            event.toInt() to time.take(13).toLong() // some requests have nanoseconds
+        }
+        assertEquals((0 until 100).associateWith { startTime.toEpochMilli() + it }, times)
     }
 
     @Test

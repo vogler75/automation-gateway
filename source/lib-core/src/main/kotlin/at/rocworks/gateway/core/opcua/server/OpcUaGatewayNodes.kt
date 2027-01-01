@@ -69,7 +69,8 @@ class OpcUaGatewayNodes(
                 name,
                 dataTypeId = dataTypeId,
                 dataValue = dataValue,
-                nodeId = NodeId(namespaceIndex, id)
+                nodeId = NodeId(namespaceIndex, id),
+                accessLevel = if (topic.topicType == Topic.TopicType.Event) AccessLevel.READ_ONLY else AccessLevel.READ_WRITE
             )
 
             variableTopics[id] = topic
@@ -98,6 +99,12 @@ class OpcUaGatewayNodes(
                 topic.systemName
             ) + topic.getBrowsePathOrNode().toList()
 
+            Topic.TopicType.Event -> listOf(
+                topic.systemType.toString(),
+                topic.systemName,
+                "Events"
+            ) + topic.getBrowsePathOrNode().toList()
+
             Topic.TopicType.Unknown -> TODO()
         }
         return if (parts.size < 3)
@@ -124,12 +131,13 @@ class OpcUaGatewayNodes(
         dataTypeId: NodeId,
         dataValue: DataValue,
         nodeId: NodeId = NodeId(namespaceIndex, parent.identifier.toString()+"/"+name),
-        referenceTypeId: NodeId = NodeIds.HasComponent
+        referenceTypeId: NodeId = NodeIds.HasComponent,
+        accessLevel: Set<AccessLevel> = AccessLevel.READ_WRITE
     ): UaVariableNode {
         val variableNode = UaVariableNode.UaVariableNodeBuilder(nodeContext).run {
             setNodeId(nodeId)
-            setAccessLevel(AccessLevel.toValue(AccessLevel.READ_WRITE))
-            setUserAccessLevel(AccessLevel.toValue(AccessLevel.READ_WRITE))
+            setAccessLevel(AccessLevel.toValue(accessLevel))
+            setUserAccessLevel(AccessLevel.toValue(accessLevel))
             setBrowseName(QualifiedName(parent.namespaceIndex, name))
             setDisplayName(LocalizedText.english(name))
             setDataType(dataTypeId)

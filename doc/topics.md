@@ -11,6 +11,8 @@ A gateway topic identifies the driver and the address to monitor. Use the same s
 | `opc/line1/node/2/Tank.Level` | Shorthand for the first example. Use the full NodeId for multi-digit namespaces. |
 | `opc/line1/path/Objects/Tank/+` | Browse below Tank by name |
 | `opc/line1/path/ns=2;s=Tank/#` | Recursively browse from a specified NodeId |
+| `opc/line1/event/i=2253` | [Events and alarms](#events) of an OPC UA node, here of the server |
+| `opc/line1/event/Objects/Tank` | The same with the path of the node, without wildcards |
 | `plc/line1/node/holding-register:1:INT` | Single PLC4X address |
 | `mqtt/plant/path/area/+/temperature` | Subscribe to an external MQTT filter through driver `plant` |
 
@@ -51,6 +53,16 @@ Arrays of [OPC UA](opcua.md#arrays) and [PLC4X](plc4x.md) are JSON arrays, also 
 
 [Structures](opcua.md#structures) of OPC UA are JSON objects with the names of their fields. They have the same form as arrays in all outputs: a real object with `:json`, for example `{"value":{"Low":0.5,"High":10.0},...}`, and the JSON text with `:value`, in GraphQL and in the databases. They can't be written yet.
 
+## Events
+
+`opc/<driver>/event/<node>` delivers the [events and alarms](opcua.md#events-and-alarms) of an OPC UA node. The address is a node ID, or a path that starts with `Root`, `Objects`, `Types` or `Views`. The value is one JSON object for each event, and it has the same form as a [structure](#structures) in all outputs. `event:json` and `event:value` work as for nodes.
+
+An event is not a state, so some things are different:
+
+- Every event is delivered, in the order of the server, also if it has the same content as the one before.
+- New clients don't get the last event. Instead the driver asks the server for the current state of its alarms, see [Active alarms](opcua.md#active-alarms).
+- Events can't be written. Alarms are acknowledged with [GraphQL](graphql.md#events-and-alarms).
+
 ## The first value of a subscription
 
 The first client of a topic gets its value from the device, as soon as the driver delivers one. Further clients get the last value that the driver has received:
@@ -60,6 +72,8 @@ The first client of a topic gets its value from the device, as soon as the drive
 - **Wildcards:** The last value of every topic that the driver has received a value for.
 - **OPC UA and BACnet servers of the gateway:** They get the last value too, so their nodes and objects are not empty.
 - **Loggers:** They don't get it, because they could write the same value twice.
+
+[Events](#events) have no last value.
 
 If a live value arrives while the client is subscribing, the client gets only the live value.
 

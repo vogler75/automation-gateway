@@ -127,6 +127,12 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         registry.lastValues.publish(value) { eventBus.publishDataPoint(vertx, it) }
     }
 
+    /** For values that each count on their own, like events. New clients don't get them as the last value. */
+    protected fun publishEvent(value: DataPoint) {
+        metrics.valuesIn.incrementAndGet()
+        eventBus.publishDataPoint(vertx, value)
+    }
+
     /** To be called when the device reports a new status of a topic, but no value. Only new clients see it. */
     protected fun changeLastStatus(topic: Topic, status: String) = registry.lastValues.changeStatus(topic, status)
 
@@ -164,6 +170,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
             vertx.eventBus().consumer("${getUri()}/Write") { writeHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Browse") { browseHandler(it) },
             vertx.eventBus().consumer("${getUri()}/Schema") { schemaHandler(it) },
+            vertx.eventBus().consumer("${getUri()}/Condition") { conditionHandler(it) },
         )
     }
 
@@ -385,4 +392,9 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     protected abstract fun writeHandler(message: Message<JsonObject>)
     protected abstract fun browseHandler(message: Message<JsonObject>)
     protected abstract fun schemaHandler(message: Message<JsonObject>)
+
+    /** Acknowledges or confirms a condition, or asks for the current state of all conditions. */
+    protected open fun conditionHandler(message: Message<JsonObject>) {
+        message.reply(JsonObject().put("Ok", false).put("Error", "The driver has no conditions"))
+    }
 }

@@ -5,6 +5,7 @@ import at.rocworks.gateway.core.logger.LimitedLog
 import at.rocworks.gateway.core.logger.LoggerBase
 import io.vertx.core.Future
 import io.vertx.core.json.JsonObject
+import java.time.temporal.ChronoUnit
 
 /** Writes the values as line protocol. [T] is the client of the InfluxDB version. */
 abstract class InfluxDBLoggerBase<T : Any>(config: JsonObject) : LoggerBase(config) {
@@ -22,6 +23,8 @@ abstract class InfluxDBLoggerBase<T : Any>(config: JsonObject) : LoggerBase(conf
     private var connection: Connection<T>? = null
     @Volatile
     private var connecting: InfluxDBHttp? = null
+
+    override val uniqueTimeUnit = ChronoUnit.MILLIS
 
     protected val session: T? get() = connection?.client
 

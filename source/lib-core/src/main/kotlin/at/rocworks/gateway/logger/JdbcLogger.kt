@@ -9,12 +9,15 @@ import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import java.sql.*
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 
 
 class JdbcLogger(config: JsonObject) : LoggerBase(config) {
     private val url = config.getString("Url", "jdbc:postgresql://localhost:5432/postgres")
     private val username = config.getString("Username", "")
     private val password = config.getString("Password", "")
+
+    override val uniqueTimeUnit = if (url.startsWith("jdbc:crate")) ChronoUnit.MILLIS else ChronoUnit.MICROS
 
     private val sqlDbType = config.getString("SqlDbType", "")
     private val sqlTableName = config.getString("SqlTableName", "frankenstein")

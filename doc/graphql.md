@@ -78,6 +78,31 @@ mutation SetSimulator {
 
 For batch writes use `NodeValues` with parallel `NodeIds` and `Values` arrays. Inspect each Boolean result, they have the order of the nodes. The `path` of an entry in `errors` ends with the position of the node, for example `["NodeValues", 1]` for the second one. OPC UA drivers convert the text to the [type of the node](opcua.md#writing-values). For a node with an [array](opcua.md#arrays) the text is a JSON array, for example `Value: "[1,2,3]"`.
 
+## Events and alarms
+
+`NodeEvents` delivers the [events](opcua.md#events-and-alarms) of OPC UA nodes. `Value` is the text of a JSON object with the fields of the event.
+
+```graphql
+subscription WatchAlarms {
+  NodeEvents(System: "line1", NodeIds: ["i=2253"]) {
+    NodeId Value SourceTime
+  }
+}
+```
+
+Acknowledge or confirm an alarm with the fields `ConditionId` and `EventId` of its event. `Comment` is optional.
+
+```graphql
+mutation AcknowledgeAlarm {
+  AcknowledgeCondition(System: "line1", ConditionId: "ns=7;s=Tank.High", EventId: "Xn2CI3j8mGhAOd7FRAn4xA==", Comment: "Checked")
+}
+```
+
+- `ConfirmCondition` has the same arguments. Use the `EventId` of the newest event of the alarm, because an acknowledgement creates a new one.
+- `RefreshConditions(System: "line1")` asks the server to send the [active alarms](opcua.md#active-alarms) again. They go to all clients of the event topics of this driver. It fails if there is no such subscription.
+
+The mutations return `true` when the server has accepted the call. Otherwise they return `false`, and `errors` contains the reason, for example `Bad_EventIdUnknown` or `Bad_ConditionBranchAlreadyAcked`. They need the same sign-in as writes. Every user who can write can also acknowledge. The server sees the user of the driver, not the one of GraphQL, so put a name into the comment if you need it.
+
 ## Query logged history
 
 Configure a [history-capable logger](databases.md) with ID `history` and log this node first. `Log` defaults to `default` if omitted.

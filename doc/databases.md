@@ -8,6 +8,19 @@ All database loggers write an array as JSON text, for example `[1,2,3]`, to the 
 
 A large array needs much space with every change, so use a longer sampling interval or a separate logger for it. CrateDB rejects texts of more than 32,766 bytes, which are then skipped and logged.
 
+## Events
+
+Loggers write an [event](opcua.md#events-and-alarms) like a structure, as JSON text in the column or field for texts. Use the event topic in `Logging`, for example `opc/line1/event/i=2253`.
+
+Several events of a node can have the same time, but JDBC tables, InfluxDB and IoTDB keep only one value for each node and time. So the logger moves the source time of the further events to the next free microsecond, and with InfluxDB, IoTDB and CrateDB to the next free millisecond. The order is kept, and `Time` in the JSON text stays exact. An event that the server [repeats](opcua.md#active-alarms) keeps its time, so it is stored only once.
+
+- **High rates:** With more events of a node than free times, for example more than 1,000 per second with InfluxDB, the stored times run ahead of the real ones. Use `Time` in the JSON text then.
+- **Limits:** A logger remembers the last 10,000 events. If the server repeats an older event, or after a restart of the gateway, an event can meet another one with the same time. JDBC databases then mostly ignore the new one, InfluxDB, IoTDB and QuestDB replace the old one.
+- **Your own JDBC tables:** The column for the source time needs a resolution of microseconds, for example `timestamp(6)` with MySQL. Otherwise events with nearly the same time can still collide. The tables that the logger creates have it.
+- **Neo4j** keeps only the last value of a node, so only the last event. Use another logger for a history of events.
+- **OpenSearch, Kafka and MQTT** keep all events, and also the repeated ones.
+- **Imply** keeps them if the data source has no rollup.
+
 ## JDBC and SQL databases
 
 ```yaml

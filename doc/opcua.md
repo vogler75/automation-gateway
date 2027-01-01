@@ -130,6 +130,63 @@ This happens if the server doesn't describe the type, if the value is shorter or
 - **Changed types:** After each new session, for example after a download to the PLC with a restart of its server, the types are read again. If a server changes a type without closing the session, the driver notices it only if the length of the values doesn't fit anymore. Otherwise the fields can have wrong values, so restart the gateway.
 - **Connection loss:** If the connection is lost while a type is read, and the server opens a new session, the waiting values are delivered with `EncodingId` and `Body`. The type can be another one in the new session.
 
+## Events and alarms
+
+Subscribe to `opc/line1/event/i=2253` to get the events of the server. By the OPC UA specification this node reports all events of the server. A node of a machine or an area reports only its own ones and those below it. MQTT, [GraphQL](graphql.md#events-and-alarms), loggers and `SubscribeOnStartup` use the same topic.
+
+| Topic | Node |
+| --- | --- |
+| `opc/line1/event/i=2253` | The server |
+| `opc/line1/event/ns=2;s=Tank` | A node ID |
+| `opc/line1/event/Objects/Tank` | A path that starts with `Root`, `Objects`, `Types` or `Views` |
+
+The node must be an object that supports events, its attribute `EventNotifier` shows this. Otherwise the subscription fails with `The node does not support events`. Wildcards are not supported. The shorthand `2/Tank` for a node ID doesn't work here.
+
+Every event is a JSON object with the names from the OPC UA specification:
+
+```json
+{
+  "EventId": "Xn2CI3j8mGhAOd7FRAn4xA==",
+  "EventType": "i=9764",
+  "SourceNode": "ns=7;s=Tank",
+  "SourceName": "Tank",
+  "Time": "2026-01-31T12:00:00.123Z",
+  "ReceiveTime": "2026-01-31T12:00:00.128Z",
+  "Message": "The level is high",
+  "Severity": 700,
+  "ConditionId": "ns=7;s=Tank.High",
+  "ConditionName": "High",
+  "Retain": true,
+  "EnabledState": {"Id":true,"Text":"Enabled"},
+  "ActiveState": {"Id":true,"Text":"Active"},
+  "AckedState": {"Id":false,"Text":"Unacknowledged"},
+  "ConfirmedState": {"Id":false,"Text":"Unconfirmed"},
+  "Quality": "Good"
+}
+```
+
+- **Missing fields:** Fields that the server doesn't send are left out. Simple events have no fields from `ConditionId` on. `BranchId` appears only for older states of an alarm that still need an acknowledgement, and `Comment` only if there is one.
+- **States:** Use `Id` in programs. `Text` depends on the server and its language.
+- **IDs:** `EventId` is Base64. `EventType` is the node ID of the type. The gateway doesn't add its name.
+- **Times:** `Time` is also the source time of the value, and `ReceiveTime` the server time.
+- **Not supported:** Additional fields of your own event types, and filters, for example by severity. Filter in the client.
+
+### Active alarms
+
+After each new subscription, also after a connection loss with a new session, the driver asks the server to send the current state of its alarms again (`ConditionRefresh`). So a client learns about alarms that came before it or during an outage. It does the same when the server demands it or when messages of the server are lost, at most once a minute for each topic. Further clients of the same topic don't start a refresh. They can do it with the mutation [`RefreshConditions`](graphql.md#events-and-alarms).
+
+- **Repeated events:** They look like ordinary events and go to all clients of the topic. They have the same `EventId` as the original if the server follows the specification. `Retain` is `true` as long as an alarm needs attention.
+- **Which alarms:** The server sends those with `Retain` `true`. Alarms that have ended during an outage are not reported, so replace your list after a reconnect.
+- **Servers without alarms** refuse the refresh. The log shows this as information, and events work nevertheless.
+
+### Many events at once
+
+The driver asks for a queue of 10,000 events on the server for each node, or of `MonitoringParameters.BufferSize` if this is larger. The server can reduce it. If the queue overflows, the log shows a warning and the clients get the event of the type `i=3035` from the server. The order of the events is kept.
+
+With an event topic the driver asks the server to send at most 200 values and events in one message, because a message can't be larger than 2 MB. If the events are still too large, on average more than 10 KB each, a server can lose whole messages. The log then shows `Notifications of the server are lost`, and the driver asks for the active alarms again. Other events of these messages are gone.
+
+The queues of the [loggers](logging.md#logger-queues-and-backpressure) and of the MQTT server have their own limits.
+
 ## Expose data through the integrated OPC UA server
 
 `Servers.OpcUa` listens for downstream clients. Combine this fragment with the driver above. Connect to `opc.tcp://localhost:4841/server` and browse after the first update.
@@ -149,5 +206,7 @@ Servers:
 The defaults are port 4840, path `server`, all IPv4 interfaces and automatically discovered endpoint hostnames. Bind addresses select local interfaces. Endpoint addresses tell clients where to connect. Add [MQTT or PLC4X topics](topics.md) to the same list to aggregate sources.
 
 Arrays and matrices are real OPC UA arrays. Their type comes from the JSON elements, so it can differ from the one of the source: signed numbers, `Float` and `Double` keep their type, `Byte` and `UInt16` become `Int32`, `UInt32` and `UInt64` become `Int64`, and dates, GUIDs and binary elements are `String`. An array with different types of elements has the type `BaseDataType`, and one with JSON objects becomes a text. A [structure](#structures) is a `String` with the JSON text too. Clients can write arrays back, the driver converts them to the type of the source. The exceptions are `QualifiedName`, `XmlElement` and `StatusCode`, see [Arrays](#arrays).
+
+[Events](#events-and-alarms) are not forwarded as OPC UA events. For an event topic the server has a variable with the JSON text of the last event, which clients can't write. Use MQTT, GraphQL or a logger if every event counts.
 
 The server advertises anonymous access and includes fixed username checks and a `None` security policy. Treat it as a trusted-network service. Writes to mirrored variables can propagate upstream. Use a read-only upstream account when clients only need to observe.

@@ -19,6 +19,7 @@ import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.Callable
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -37,6 +38,10 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
 
     /** False if [open] does not show whether the destination is reachable. Then the logger has to report it. */
     protected open val isConnectedWhenOpen = true
+
+    /** The resolution of the times if the destination keeps only one value for each node and time, otherwise null. */
+    protected open val uniqueTimeUnit: ChronoUnit? = null
+    private val uniqueEventTimes by lazy { uniqueTimeUnit?.let { UniqueEventTimes(it) } }
 
     protected val topicsWithConfig : List<Pair<Topic, JsonObject>>
     private val topics : List<Topic>
@@ -378,7 +383,8 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
             val value = data.value
             if (value.hasNoValue()) return
             logger.finest { "Got value $topic $value" }
-            writeQueue.add(data)
+            val times = if (topic.topicType == Topic.TopicType.Event) uniqueEventTimes else null
+            writeQueue.add(times?.apply(data) ?: data)
         } catch (e: Exception) {
             e.printStackTrace()
         }

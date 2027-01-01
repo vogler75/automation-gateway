@@ -31,6 +31,8 @@ For a new resolved topic the gateway chooses the object type from its first valu
 
 BACnet objects can't show [arrays](topics.md#arrays) and [structures](topics.md#structures). The Present Value of a numeric object is then 0, and the log shows one warning for the topic.
 
+[Events](topics.md#events) of OPC UA nodes become Multi-state Value objects with state 1. Description contains the JSON text of the last event. A BACnet client can miss events that follow quickly.
+
 Automatic allocation hashes the fully qualified topic and probes for a free instance on collision. Changing driver IDs or paths can change the instance. Check mappings after configuration changes.
 
 ## BACnet write-back

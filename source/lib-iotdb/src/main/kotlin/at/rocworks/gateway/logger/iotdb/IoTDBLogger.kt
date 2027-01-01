@@ -16,6 +16,7 @@ import org.apache.iotdb.session.Session
 import org.apache.tsfile.enums.TSDataType
 import java.sql.SQLException
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.*
 
 
@@ -26,10 +27,12 @@ class IoTDBLogger(config: JsonObject) : LoggerBase(config) {
     private val password = config.getString("Password", "root")
     private val database = config.getString("Database", "root.gateway")
 
+    override val uniqueTimeUnit = ChronoUnit.MILLIS
+
     private val unhandledTypes = mutableListOf<String>()
 
     internal var writeSession = getSession()
-    private val readSession = getSession()
+    internal var readSession = getSession()
 
     private var enabled = false
 

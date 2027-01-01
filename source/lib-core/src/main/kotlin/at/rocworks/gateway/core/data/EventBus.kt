@@ -1,5 +1,6 @@
 package at.rocworks.gateway.core.data
 
+import at.rocworks.gateway.core.service.Common
 import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
@@ -113,7 +114,7 @@ class EventBus(val logger: Logger) {
         topic: String,
         value: Buffer
     ) {
-        vertx.eventBus().publish(topic, value)
+        vertx.eventBus().publish(rawTopicAddress(topic), value)
     }
 
     fun publishJsonValue(
@@ -121,6 +122,14 @@ class EventBus(val logger: Logger) {
         topic: String,
         value: JsonObject
     ) {
-        vertx.eventBus().publish(topic, value)
+        vertx.eventBus().publish(rawTopicAddress(topic), value)
+    }
+
+    companion object {
+        /**
+         * The address of a topic that does not belong to a driver. MQTT clients can choose any name for such a topic,
+         * without the prefix they could reach the internal addresses, for example the one for writing to a driver.
+         */
+        fun rawTopicAddress(topic: String) = "${Common.BUS_ROOT_URI_RAW}/$topic"
     }
 }

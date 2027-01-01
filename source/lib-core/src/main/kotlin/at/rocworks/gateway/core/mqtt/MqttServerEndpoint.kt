@@ -4,7 +4,9 @@ import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.EventBus
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
+import io.netty.handler.codec.mqtt.MqttProperties
 import io.netty.handler.codec.mqtt.MqttQoS
+import io.netty.handler.codec.mqtt.MqttVersion
 import io.vertx.core.AbstractVerticle
 import io.vertx.core.Future
 import io.vertx.core.Promise
@@ -15,20 +17,33 @@ import io.vertx.core.eventbus.ReplyFailure
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.mqtt.MqttEndpoint
-import io.vertx.mqtt.MqttTopicSubscription
 import io.vertx.mqtt.messages.MqttPublishMessage
 import io.vertx.mqtt.messages.MqttSubscribeMessage
 import io.vertx.mqtt.messages.MqttUnsubscribeMessage
+import io.vertx.mqtt.messages.codes.MqttUnsubAckReasonCode
 import java.util.logging.Logger
 
 class MqttServerEndpoint(
     private val logger: Logger,
-    private val endpoint: MqttEndpoint
+    private val endpoint: MqttEndpoint,
+    maxInflightMessages: Int,
+    private val maxQueuedMessages: Int
 ): AbstractVerticle() {
     private val eventBus = EventBus(logger)
 
-    private val topicConsumer = mutableMapOf<String, MessageConsumer<*>>()
-    private val pendingResults = mutableMapOf<String, Future<Boolean>>() // of topics where the driver didn't answer yet
+    private val publisher = MqttServerPublisher(logger, endpoint, maxInflightMessages, maxQueuedMessages)
+
+    private class Subscription(val topic: Topic, var requestedQos: MqttQoS) {
+        lateinit var consumer: MessageConsumer<*>
+        lateinit var result: Future<Subscription> // pending until the driver has answered
+        var qos: MqttQoS? = null // of the values to the client, they are held back as long as it is null
+        val heldBack = ArrayList<Pair<String, Buffer>>()
+    }
+
+    private val subscriptions = mutableMapOf<String, Subscription>()
+    private var heldBackCount = 0 // of all subscriptions
+
+    private val receivedMessages = HashSet<Int>() // with QoS 2, the client has not released them yet
 
     private var unsubscribeAllDone = false
 
@@ -65,6 +80,8 @@ class MqttServerEndpoint(
 
             // handling publish messages
             endpoint.publishHandler(::publishHandler)
+            endpoint.publishReleaseHandler(::publishReleaseHandler)
+            publisher.start()
 
             // handling requests for subscriptions
             endpoint.subscribeHandler(::subscribeHandler)
@@ -95,82 +112,84 @@ class MqttServerEndpoint(
 
     @Synchronized private fun unsubscribeAll() {
         if (!unsubscribeAllDone) {
-            logger.fine { "Unsubscribe all [${this.topicConsumer.keys.size}]" }
+            logger.fine { "Unsubscribe all [${this.subscriptions.size}]" }
             unsubscribeAllDone = true
-            unsubscribeTopics(this.topicConsumer.keys.toList())
+            unsubscribeTopics(this.subscriptions.keys.toList())
+            publisher.logDropped()
         }
     }
 
     private fun subscribeHandler(message: MqttSubscribeMessage) {
-        try {
-            val xs = message.topicSubscriptions().map {
-                subscribeTopic(it)
-            }
-            Future.all(xs).onComplete {
-                // ack the subscriptions request
-                val grantedQosLevels = xs.map {
-                    if (it.succeeded() && it.result()) MqttQoS.AT_MOST_ONCE else MqttQoS.FAILURE
-                }
-
-                if (endpoint.isConnected) endpoint.subscribeAcknowledge(message.messageId(), grantedQosLevels)
-
-                // specifying handlers for handling QoS 1 and 2
-                /*
-                endpoint.publishAcknowledgeHandler(messageId -> {
-                    System.out.println("publishAcknowledgeHandler = " + messageId);
-                });
-
-                endpoint.publishReceivedHandler(messageId -> {
-                    System.out.println("publishReceivedHandler = " + messageId);
-                    endpoint.publishRelease(messageId);
-                });
-
-                endpoint.publishCompletionHandler(messageId -> {
-                    System.out.println("publishCompletionHandler = " + messageId);
-                });
-                */
-            }
-        } catch (e: Exception) {
-            logger.severe(e.stackTraceToString())
+        val requests = message.topicSubscriptions().map {
+            Pair(it.qualityOfService(), subscribeTopic(it.topicName(), it.qualityOfService()))
         }
+        Future.join(requests.map { it.second }).onComplete {
+            if (endpoint.isConnected) {
+                // ack the subscriptions request
+                endpoint.subscribeAcknowledge(message.messageId(), requests.map { (qos, result) ->
+                    if (result.succeeded()) qos else MqttQoS.FAILURE
+                })
+                requests.forEach { (_, result) -> if (result.succeeded()) sendValues(result.result()) }
+            }
+        }
+    }
+
+    /** Uses the QoS of the latest request, an older one with several topics can be answered after it. */
+    private fun sendValues(subscription: Subscription) {
+        subscription.qos = subscription.requestedQos
+        val values = subscription.heldBack.toList()
+        clearHeldBack(subscription)
+        values.forEach { (topicName, payload) -> publishValue(subscription, topicName, payload) }
+    }
+
+    private fun clearHeldBack(subscription: Subscription) {
+        heldBackCount -= subscription.heldBack.size
+        subscription.heldBack.clear()
     }
 
     private fun unsubscribeHandler(message: MqttUnsubscribeMessage) {
         logger.fine { "Unsubscribe Handler [${message.topics().size}]" }
+        val reasonCodes = message.topics().map {
+            if (it in subscriptions) MqttUnsubAckReasonCode.SUCCESS else MqttUnsubAckReasonCode.NO_SUBSCRIPTION_EXISTED
+        }
         unsubscribeTopics(message.topics())
+        if (endpoint.isConnected) {
+            // Only MQTT 5 has a result for each topic
+            if (endpoint.protocolVersion() >= MqttVersion.MQTT_5.protocolLevel())
+                endpoint.unsubscribeAcknowledge(message.messageId(), reasonCodes, MqttProperties.NO_PROPERTIES)
+            else
+                endpoint.unsubscribeAcknowledge(message.messageId())
+        }
     }
 
-    private fun subscribeTopic(mqttTopicSubscription: MqttTopicSubscription): Future<Boolean> {
-        pendingResults[mqttTopicSubscription.topicName()]?.let { return it }
-        val ret = Promise.promise<Boolean>()
-        if (!topicConsumer.contains(mqttTopicSubscription.topicName())) {
-            val t = Topic.parseTopic(mqttTopicSubscription.topicName())
-            val qos = mqttTopicSubscription.qualityOfService()
-            logger.fine { "Subscribe request [${t}] with QoS [${qos}]" }
-            when (t.systemType) {
-                Topic.SystemType.Mqtt,
-                Topic.SystemType.Opc,
-                Topic.SystemType.Plc -> subscribeDriverTopic(t, qos, ret)
-                Topic.SystemType.Unknown -> subscribeMqttTopic(t, qos, ret)
-                else -> {
-                    logger.warning("Invalid topic [${t}]")
-                    ret.complete(false)
-                }
-            }
-        } else {
-            logger.warning("Client [${endpoint.clientIdentifier()}] is already subscribed to topic [${mqttTopicSubscription.topicName()}]!")
-            ret.complete(true)
+    /** The QoS of a topic that is already subscribed changes with the acknowledgement. */
+    private fun subscribeTopic(topicName: String, qos: MqttQoS): Future<Subscription> {
+        subscriptions[topicName]?.let {
+            it.requestedQos = qos
+            return it.result
         }
-        return ret.future()
+        val t = Topic.parseTopic(topicName)
+        logger.fine { "Subscribe request [${t}] with QoS [${qos}]" }
+        return when (t.systemType) {
+            Topic.SystemType.Mqtt,
+            Topic.SystemType.Opc,
+            Topic.SystemType.Plc -> subscribeDriverTopic(t, qos)
+            Topic.SystemType.Unknown -> subscribeMqttTopic(t, qos)
+            else -> {
+                logger.warning("Invalid topic [${t}]")
+                Future.failedFuture("Invalid topic")
+            }
+        }
     }
 
     private fun unsubscribeTopics(names: List<String>) {
-        val topics = names.map { Topic.parseTopic(it) }
-        names.forEach { // a driver answers pending requests of these topics with an error
-            topicConsumer.remove(it)?.unregister()
-            pendingResults.remove(it)
+        // a driver answers pending requests of these topics with an error
+        val removed = names.mapNotNull { subscriptions.remove(it) }
+        removed.forEach {
+            it.consumer.unregister()
+            clearHeldBack(it)
         }
-        topics.filter {
+        removed.map { it.topic }.filter {
             it.systemType == Topic.SystemType.Mqtt ||
             it.systemType == Topic.SystemType.Plc ||
             it.systemType == Topic.SystemType.Opc
@@ -181,42 +200,62 @@ class MqttServerEndpoint(
         }
     }
 
-    private fun subscribeMqttTopic(t: Topic, qos: MqttQoS, ret: Promise<Boolean>) {
+    private fun subscribeMqttTopic(t: Topic, qos: MqttQoS): Future<Subscription> {
         logger.finest { "Register [${t.topicName}]" }
-        val consumer = vertx.eventBus().consumer(t.topicName) {
-            valueConsumerMqttTopic(t, qos, it.body())
+        val subscription = Subscription(t, qos)
+        subscription.consumer = vertx.eventBus().consumer<Any>(EventBus.rawTopicAddress(t.topicName)) {
+            valueConsumerMqttTopic(subscription, it.body())
         }
-        this.topicConsumer[t.topicName] = consumer as MessageConsumer<*>
-        ret.complete(true)
+        subscription.result = Future.succeededFuture(subscription)
+        subscriptions[t.topicName] = subscription
+        return subscription.result
     }
 
-    private fun subscribeDriverTopic(topic: Topic, qos: MqttQoS, ret: Promise<Boolean>) {
+    private fun subscribeDriverTopic(topic: Topic, qos: MqttQoS): Future<Subscription> {
         val clientId = endpoint.clientIdentifier()
-        val consumer = vertx.eventBus().consumer<DataPoint>(topic.topicName) { valueConsumer(topic, qos, it.body()) }
-        topicConsumer[topic.topicName] = consumer
-        pendingResults[topic.topicName] = ret.future()
+        val ret = Promise.promise<Subscription>()
+        val subscription = Subscription(topic, qos)
+        subscription.consumer = vertx.eventBus().consumer<DataPoint>(topic.topicName) { valueConsumer(subscription, it.body()) }
+        subscription.result = ret.future()
+        subscriptions[topic.topicName] = subscription
         eventBus.requestSubscribeTopic(vertx, clientId, topic).onComplete {
-            pendingResults.remove(topic.topicName, ret.future())
             // Not found if the client has unsubscribed in the meantime
-            if (it.failed() && topicConsumer.remove(topic.topicName, consumer)) {
+            if (it.failed() && subscriptions.remove(topic.topicName, subscription)) {
                 logger.warning("Client [$clientId] can't subscribe to [${topic.topicName}] (${it.cause().message})")
-                consumer.unregister()
+                subscription.consumer.unregister()
+                clearHeldBack(subscription)
                 // The driver can still be working on the request
                 if ((it.cause() as? ReplyException)?.failureType() == ReplyFailure.TIMEOUT)
                     eventBus.requestUnsubscribeTopic(vertx, clientId, topic) { }
             }
-            ret.complete(it.succeeded())
+            if (it.succeeded()) ret.complete(subscription) else ret.fail(it.cause())
+        }
+        return ret.future()
+    }
+
+    private fun publishValue(subscription: Subscription, topicName: String, payload: Buffer) {
+        // The event bus can still deliver values after the client has unsubscribed
+        if (subscriptions[subscription.topic.topicName] !== subscription) return
+        // MQTT allows values before the acknowledgement, that is better than losing them
+        if (subscription.qos == null && heldBackCount >= maxQueuedMessages) sendValues(subscription)
+        val qos = subscription.qos
+        if (qos != null) {
+            publisher.publish(topicName, payload, qos)
+        } else {
+            subscription.heldBack.add(Pair(topicName, payload))
+            heldBackCount++
         }
     }
 
-    private fun valueConsumer(topic: Topic, qos: MqttQoS, value: Any) {
+    private fun valueConsumer(subscription: Subscription, value: Any) {
         when (value) {
-            is DataPoint -> valueConsumerDataPoint(topic, qos, value)
+            is DataPoint -> valueConsumerDataPoint(subscription, value)
             else -> throw Exception("Unhandled message format!")
         }
     }
 
-    private fun valueConsumerDataPoint(topic: Topic, qos: MqttQoS, value: DataPoint) {
+    private fun valueConsumerDataPoint(subscription: Subscription, value: DataPoint) {
+        val topic = subscription.topic
         try {
             if (endpoint.isConnected) {
                 val payload = when (topic.dataFormat) {
@@ -228,7 +267,7 @@ class MqttServerEndpoint(
                     }
                 }
                 logger.finest { "Publish [${value.topic.getFQN()}]" }
-                endpoint.publish(value.topic.getFQN(), payload, qos, false /*isDup*/, false /* isRetain */)
+                publishValue(subscription, value.topic.getFQN(), payload)
             } else {
                 logger.warning("Topic [${topic}] to client [${endpoint.clientIdentifier()}] which is not connected anymore!")
             }
@@ -237,17 +276,12 @@ class MqttServerEndpoint(
         }
     }
 
-    private fun valueConsumerMqttTopic(topic: Topic, qos: MqttQoS, value: Any) {
+    private fun valueConsumerMqttTopic(subscription: Subscription, value: Any) {
+        val topic = subscription.topic
         try {
             logger.finest { "Publish [${value}]" }
             if (endpoint.isConnected) {
-                fun publish(buffer: Buffer) = endpoint.publish(
-                    topic.topicName,
-                    buffer,
-                    qos,
-                    false /*isDup*/,
-                    false /* isRetain */
-                )
+                fun publish(buffer: Buffer) = publishValue(subscription, topic.topicName, buffer)
                 when (value) {
                     is Buffer -> publish(value)
                     is String -> publish(Buffer.buffer(value))
@@ -264,6 +298,18 @@ class MqttServerEndpoint(
     }
 
     private fun publishHandler(message: MqttPublishMessage) {
+        // Without a release of the client it is still the same message
+        val repeated = message.qosLevel() == MqttQoS.EXACTLY_ONCE && !receivedMessages.add(message.messageId())
+        if (!repeated) publishMessage(message)
+        if (endpoint.isConnected) message.ack()
+    }
+
+    private fun publishReleaseHandler(messageId: Int) {
+        receivedMessages.remove(messageId)
+        endpoint.publishComplete(messageId)
+    }
+
+    private fun publishMessage(message: MqttPublishMessage) {
         try {
             logger.finest { "Publish message [${message.topicName()}]" }
             val topic = Topic.parseTopic(message.topicName())
@@ -286,8 +332,8 @@ class MqttServerEndpoint(
                 }
                 else -> logger.severe("Unhandled system type [${topic}]")
             }
-        } catch (e: java.lang.Exception) {
-            e.printStackTrace()
+        } catch (e: Exception) {
+            logger.warning("Client [${endpoint.clientIdentifier()}] sent an invalid message to [${message.topicName()}] (${e.message})")
         }
     }
 }

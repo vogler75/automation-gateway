@@ -402,6 +402,8 @@
                 "Port": { "type": "integer", "default": 1883 },
                 "Host": { "type": "string", "deafult": "0.0.0.0" },
                 "MaxMessageSizeKb": { "type": "integer" },
+                "MaxInflightMessages": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 10 },
+                "MaxQueuedMessages": { "type": "integer", "minimum": 1, "default": 10000 },
                 "Username": { "type": "string" },
                 "Password": { "type": "string" },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },

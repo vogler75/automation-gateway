@@ -18,6 +18,7 @@ import java.util.logging.Logger
 
 object Common {
     const val BUS_ROOT_URI_LOG = "Log"
+    const val BUS_ROOT_URI_RAW = "Raw"
 
     private val logger = Logger.getLogger(javaClass.simpleName)
 

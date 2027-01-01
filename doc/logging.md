@@ -46,8 +46,6 @@ With `Qos` 1 or 2 every value is delivered at least once. Duplicates are possibl
 
 A higher `MaxInflightMessages` gives more throughput on connections with a long delay: the limit is about `MaxInflightMessages` divided by the round trip time in seconds. Mosquitto logs a warning for each message above its own `max_inflight_messages`, which is 20 by default, when `Qos` is 2.
 
-`Qos` 1 and 2 need a broker that acknowledges messages. Otherwise the logger sends the same messages again and again.
-
 Set `AckTimeout` higher than the time that the largest message needs on your network. After each timeout the logger waits twice as long for the messages of the same block, up to 16 times `AckTimeout`. Each of these attempts can create a duplicate.
 
 Messages that can never be sent are skipped, and the log shows the reason and the number of values:
@@ -56,6 +54,10 @@ Messages that can never be sent are skipped, and the log shows the reason and th
 - With `Qos` 1 or 2, a message that the broker refuses by closing the connection. The usual reason is the size limit of the broker. The logger skips it after five attempts if the broker accepts other messages in the meantime, and after two attempts if a message with the same topic, or one of the same size or smaller, was skipped before. To find out, it can send one later message first. If there is no other message to send, the attempts must also last at least as long as `AckTimeout`, and new values wait in the queue until then.
 
 A skipped bulk message contains all values of the block. With `Qos` 0 the logger does not notice which message was refused, and other values that are on their way at that moment are lost.
+
+### Metrics of a logger
+
+Every logger publishes its throughput once per second on the topic `logger/<id>/metrics` of the [integrated MQTT server](mqtt.md#integrated-mqtt-server), for example `{"Input v/s":120,"Output v/s":120,"Queue Size":0}`.
 
 ## Publish to Apache Kafka
 

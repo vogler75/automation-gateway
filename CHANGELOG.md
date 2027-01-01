@@ -126,3 +126,17 @@ Several types were written wrongly or rejected, for example `5` to a `Byte` node
 - **OPC UA server:** A client that wrote a `DateTime` or another type without a JSON form stopped all further writes through the server. These writes now work, except for arrays and structures.
 
 See [Writing values](doc/opcua.md#writing-values) for details.
+
+### The MQTT server acknowledges messages and unsubscribe requests
+
+Clients that published with QoS 1 or 2 stopped after a few messages, and clients that subscribed with QoS 2 received nothing. Writes could get lost when a client used a topic with an internal name. See [issue 21](https://github.com/vogler75/automation-gateway/issues/21).
+
+- **Publish:** QoS 1 and 2 are acknowledged when the gateway has accepted the message, also when the driver can not write the value. A repeated QoS 2 message is processed once.
+- **Subscribe:** The server now grants the QoS that the client asks for, before it always answered with 0. The first value normally follows after the acknowledgement. Subscribing again changes the QoS.
+- **Unsubscribe:** It is always acknowledged.
+- **MQTT logger:** It can now write to the MQTT server of a gateway with `Qos` 1 and 2.
+- **Slow clients:** With QoS 1 and 2 up to 10 messages wait for an acknowledgement and 10000 more are kept for each client, then new messages are dropped with a warning in the log. The new options `MaxInflightMessages` and `MaxQueuedMessages` change these limits.
+- **Internal names:** Topics such as `Opc/line1/Write` no longer reach the internal requests of the gateway. The topics that clients see are unchanged, also `logger/<id>/metrics`.
+- **Own extensions:** Code that uses the event bus of the gateway finds topics without a driver now under `Raw/<topic>`.
+
+See [Delivery to and from clients](doc/mqtt.md#delivery-to-and-from-clients) for details.

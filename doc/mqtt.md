@@ -77,4 +77,22 @@ When the TLS connection fails, the log shows `SSLHandshakeException: Failed to c
 
 `Servers.Mqtt` defaults to `0.0.0.0` on port 1883. Set `Host` explicitly for local testing. Use a separate listener with `Websocket: true` and a different port for WebSocket clients. Each nonempty `Username` or `Password` is checked independently. Configure both if using this check.
 
+### Delivery to and from clients
+
+- **Publish:** QoS 1 and 2 are acknowledged when the gateway has accepted the message. This does not confirm a [device write](topics.md#mqtt-writes-to-a-driver). A message with QoS 2 that is repeated on the same connection is processed once.
+- **Subscribe:** The server grants the QoS that the client asks for and sends with it. Topics that can't be subscribed get the failure code. The first value follows after the acknowledgement, unless more than `MaxQueuedMessages` values arrive before the driver has answered. Subscribing again to the same topic changes its QoS.
+- **Unsubscribe:** It is always acknowledged, also for topics without a subscription.
+- **Sessions:** The server does not keep sessions. After a new connection clients have to subscribe again, and messages without an acknowledgement are lost. A message that a client repeats on a new connection is processed again, also with QoS 2.
+
+With QoS 1 and 2 the server waits for the acknowledgements of each client.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `MaxInflightMessages` | 10 | Messages to one client that can wait for an acknowledgement at the same time. An MQTT 5 client can request a lower limit |
+| `MaxQueuedMessages` | 10000 | Further messages that are kept for one client. When this limit is reached, new messages for this client are dropped |
+
+The log shows a warning when the first message is dropped, and the number of dropped messages when the client has caught up or disconnects. Set `MaxQueuedMessages` higher than the number of nodes when a client subscribes with QoS 1 or 2 to a wildcard with very many nodes, because all of them send their first value at once. A higher `MaxInflightMessages` gives more throughput on connections with a long delay. Some clients close the connection when they get more QoS 2 messages at once than they expect, for example the MQTT driver of this gateway with more than 10.
+
+### Access
+
 The server routes virtual topics and can forward writes. Restrict its network access. Review [operational precautions](operations.md) before sharing it with clients. Avoid looping output topics back into a subscribed broker filter.

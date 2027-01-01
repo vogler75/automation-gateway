@@ -37,6 +37,16 @@ Topic metadata also includes `topicName`, `systemType`, `topicType`, `topicPath`
 
 ## MQTT writes to a driver
 
-Publishing to a driver topic requests a write. Use a single writable test address. With JSON send the inner value object, for example `{"value":42.5}`. With `:value` the driver receives a raw buffer. OPC UA drivers convert both to the [type of the node](opcua.md#writing-values). Confirm the result by reading the source independently. MQTT delivery alone cannot confirm a device write.
+Publishing to a driver topic requests a write. Use a single writable test address. With JSON send the inner value object, for example `{"value":42.5}`. With `:value` the driver receives a raw buffer. OPC UA drivers convert both to the [type of the node](opcua.md#writing-values). Confirm the result by reading the source independently. MQTT delivery alone cannot confirm a device write. With QoS 1 or 2 the acknowledgement means that the gateway has accepted the message, also when the driver can not write the value.
+
+A message that the gateway can not read, for example invalid JSON, is acknowledged too. It is not written, and the log shows the reason.
 
 The external [MQTT driver](mqtt.md) and [publisher loggers](logging.md) have their own `Format` settings. A logger subscription must use the JSON topic format even when the outgoing message is raw.
+
+## Other topics
+
+A topic that doesn't match one of the driver patterns is passed on to all clients of the integrated MQTT servers that have subscribed to exactly this name, for example `plant/message`. Wildcards don't work for these topics, and messages are not retained. Topics that start with `$SYS/` are refused.
+
+These topics are separate from the internal requests of the gateway. A topic such as `Opc/line1/Write` is an ordinary name without a special meaning.
+
+Loggers publish their [metrics](logging.md#metrics-of-a-logger) on such a topic.

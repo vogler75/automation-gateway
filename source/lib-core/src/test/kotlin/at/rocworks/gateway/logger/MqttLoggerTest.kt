@@ -2,6 +2,7 @@ package at.rocworks.gateway.logger
 
 import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
+import at.rocworks.gateway.core.data.EventBus
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
 import at.rocworks.gateway.core.service.ServiceHandler
@@ -367,7 +368,7 @@ class MqttLoggerTest {
     @Test
     fun countsOnlyValuesThatWereSent() {
         val output = AtomicInteger()
-        vertx.eventBus().consumer<Any>("logger/test/metrics") { message ->
+        vertx.eventBus().consumer<Any>(EventBus.rawTopicAddress("logger/test/metrics")) { message ->
             val text = message.body().let { if (it is DataPoint) it.value.value.toString() else it.toString() }
             output.addAndGet(JsonObject(text).getInteger("Output v/s"))
         }

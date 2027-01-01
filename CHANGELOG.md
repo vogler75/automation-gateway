@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Check before upgrading
+
+These changes can need an action from you:
+
+- **Java:** Without Docker you have to [install Java 21](#java-21-is-required).
+- **Disk queues:** An older version [can't read them anymore](#the-disk-queue-of-the-loggers-no-longer-gets-stuck-or-loses-values), this matters for a downgrade.
+- **OPC UA topics with `+` and `#`:** They [deliver other topics](#opc-ua-wildcards-deliver-other-topics-than-before).
+- **OPC UA writes:** Values that don't fit to the type of the node, for example `off` for a `Boolean`, [are not written anymore](#opc-ua-writes-convert-values-to-the-type-of-the-node).
+- **Arrays and `ByteString`:** They [have another form](#arrays-have-the-same-form-everywhere-and-can-be-written), also in the databases.
+- **Structures:** They [are JSON objects](#opc-ua-structures-are-json-objects).
+- **MQTT topics below `opc/<driver>/event/`:** They [belong to the driver](#events-and-alarms-of-opc-ua-servers) and can't be used for other messages.
+- **New subscriptions:** MQTT and GraphQL clients [get the current value first](#new-mqtt-and-graphql-clients-get-the-current-value).
+- **`/ready`:** It [returns 503](#ready-now-returns-503-when-a-driver-or-logger-is-not-connected) while a driver or logger is not connected.
+- **GraphQL:** Failed [reads](#graphql-reads-and-writes-are-always-answered) and [writes](#opc-ua-writes-convert-values-to-the-type-of-the-node) have the reason in `errors`.
+
 ### Java 21 is required
 
 The gateway now needs Java 21. PLC4X 1.0 requires it, and both applications use the same version. See [issue 25](https://github.com/vogler75/automation-gateway/issues/25) for the background.
@@ -27,7 +42,7 @@ A logger with `QueueType: DISK` could stop writing for good, and values that wer
 - **Full queue:** New values are discarded and nothing is overwritten. The log shows how many values were discarded.
 - **Less space:** A typical value needs 100 to 300 bytes instead of about 1200. JSON, raw MQTT payloads and OPC UA arrays can be stored too.
 - **JSON values:** The IoTDB logger writes JSON objects and arrays as text. The Neo4j logger does the same with everything that can not be a property, for example JSON objects. Such values no longer block these loggers.
-- **Other values:** The MQTT and Kafka loggers send OPC UA values without a JSON form, such as matrices, as text. For PostgreSQL the JDBC logger replaces zero characters of binary payloads, which the database refuses.
+- **Zero characters:** For PostgreSQL the JDBC logger replaces zero characters of binary payloads, which the database refuses.
 - **`QueueSize`:** Changing it no longer discards the values in the queue.
 - **Same `Id`:** Two loggers can not use the same queue file. The second one logs an error and waits. Give them different IDs or a different `DiskPath`.
 - **Start:** All loggers now count as started before they are connected, so they can also be disabled or deleted while their destination is not reachable. The log message `started successfully` no longer means that the connection works.

@@ -1,6 +1,8 @@
 package at.rocworks.gateway.logger.opensearch
 
+import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.data.Topic
+import at.rocworks.gateway.core.logger.LimitedLog
 import at.rocworks.gateway.core.logger.LoggerBase
 import io.vertx.core.Future
 import io.vertx.core.Promise
@@ -15,6 +17,7 @@ import org.opensearch.client.ResponseException
 import org.opensearch.client.RestClient
 import org.opensearch.client.json.jackson.JacksonJsonpMapper
 import org.opensearch.client.opensearch.OpenSearchClient
+import org.opensearch.client.opensearch._types.OpenSearchException
 import org.opensearch.client.opensearch.core.BulkRequest
 import org.opensearch.client.opensearch.core.bulk.BulkOperation
 import org.opensearch.client.opensearch.core.bulk.IndexOperation
@@ -109,6 +112,7 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
         val promise = Promise.promise<Unit>()
         client?._transport()?.close()
         client = null
+        skippedValues.flush()
         promise.complete()
         return promise.future()
     }
@@ -117,8 +121,20 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
         return client != null
     }
 
+    private val skippedValues = LimitedLog(logger, "values were skipped, because they are too large for OpenSearch", 10)
+
+    // Both belong to the writer thread
+    private var finished = 0 // values of the current block that are written or skipped, they must not be sent again
+    private var requestSize = maxOf(writeParameterBlockSize, 1) // smaller after a request was too large
+
+    private fun isTooLarge(error: Throwable) = generateSequence(error) { it.cause }.any {
+        it is ResponseException && it.response.statusLine.statusCode == 413 || it is OpenSearchException && it.status() == 413
+    }
+
     override fun writeExecutor() {
+        skippedValues.flushAfterInterval()
         val indexCurrent = index+"-"+YearMonth.now().format(DateTimeFormatter.ofPattern("yyyy-MM"))
+        val points = mutableListOf<DataPoint>()
         val bulkOperations : MutableList<BulkOperation> = mutableListOf()
 
         pollDatapointBlock { point ->
@@ -138,25 +154,29 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
                 point.value.serverTime.toEpochMilli()
             )
             val indexOperation = IndexOperation.Builder<IndexData>().index(indexCurrent).document(data).build()
+            points.add(point)
             bulkOperations.add(BulkOperation.Builder().index(indexOperation).build())
         }
         if (bulkOperations.size > 0) {
             try {
                 client?.let { session ->
-                    val result = session.bulk(BulkRequest.Builder().operations(bulkOperations).build())
-                    if (result.errors()) {
-                        logger.severe("Bulk had some errors...")
-                        for (item in result.items()) {
-                            if (item.error() != null) {
-                                logger.fine(item.error()!!.reason())
+                    while (finished < bulkOperations.size) {
+                        val operations = bulkOperations.subList(finished, minOf(finished + requestSize, bulkOperations.size))
+                        try {
+                            writeOperations(session, operations)
+                            finished += operations.size
+                            requestSize = minOf(requestSize * 2, maxOf(writeParameterBlockSize, 1))
+                        } catch (e: Exception) {
+                            if (!isTooLarge(e)) throw e
+                            if (operations.size > 1) requestSize = operations.size / 2 else {
+                                skip(points[finished], e)
+                                finished++
                             }
                         }
+                        connectionStatus.connected()
                     }
                     commitDatapointBlock()
-                    val rejected = result.items().count { it.error() != null }
-                    valuesWritten(bulkOperations.size - rejected)
-                    valuesLost(rejected)
-                    connectionStatus.connected()
+                    finished = 0
                 }
             } catch (e: Exception) {
                 logger.severe("Error writing batch [${e.message}]")
@@ -164,6 +184,25 @@ class OpenSearchLogger(config: JsonObject) : LoggerBase(config) {
                 connectionStatus.disconnected(e)
             }
         }
+    }
 
+    private fun writeOperations(session: OpenSearchClient, operations: List<BulkOperation>) {
+        val result = session.bulk(BulkRequest.Builder().operations(operations).build())
+        if (result.errors()) {
+            logger.severe("Bulk had some errors...")
+            for (item in result.items()) {
+                if (item.error() != null) {
+                    logger.fine(item.error()!!.reason())
+                }
+            }
+        }
+        val rejected = result.items().count { it.error() != null }
+        valuesWritten(operations.size - rejected)
+        valuesLost(rejected)
+    }
+
+    private fun skip(point: DataPoint, error: Exception) {
+        valuesLost(1)
+        skippedValues.add { "Value of [${point.topic.topicName}] with source time [${point.value.sourceTimeAsISO()}] skipped, it is too large [${error.message}]" }
     }
 }

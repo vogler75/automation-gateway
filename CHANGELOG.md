@@ -198,6 +198,7 @@ Arrays of OPC UA nodes were an unreadable text in many places, could not be logg
 - **`ByteString`:** The value is now Base64, also if it is not an array. Before, it was an internal text such as `ByteString{bytes=[1, 2, -1]}`, which could not be written back.
 - **PLC4X:** Addresses with a range, for example `holding-register:1[0..9]:INT`, now deliver all elements. Before, it was only the first one. If you need only this one, use an address without a range.
 - **IoTDB:** A series keeps the type of its first value. If it already contains numbers, for example the first elements of a PLC4X array, delete it. Otherwise the arrays are skipped, and the log shows it. Such values no longer stop the logger.
+- **OpenSearch:** A request that is too large for the server, for example with large arrays, is sent in smaller parts. Before, it was repeated forever.
 - **MySQL:** New tables have space for long texts. In existing tables texts are cut after 64 KB, see [Column sizes](doc/databases.md#column-sizes).
 
 See [Arrays](doc/opcua.md#arrays) for details.

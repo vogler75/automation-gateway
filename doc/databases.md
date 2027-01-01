@@ -200,6 +200,8 @@ Loggers:
 
 Use a host including the scheme and supply `Port` separately. Configure `Username` and `Password` as required. The logger uses bulk indexing and appends the current year and month to `Index`. Look for `plant-YYYY-MM`. Account for rollover when configuring permissions and searches.
 
+Values with large [arrays](#arrays) can make a request larger than OpenSearch or a proxy allows. If it answers with the status 413, the logger sends the block in smaller parts, and skips and logs a value that is too large on its own. Reduce `BlockSize` if this happens often, or if the connection is closed without an answer.
+
 ### Imply event ingestion
 
-Supply the API hostname without the scheme. The logger builds HTTPS URLs under the project and uses the connections, jobs and events APIs. Verify the connection name, target data source and API key permissions before enabling it. Check ingestion on the destination using the source timestamp.
+Supply the API hostname without the scheme. The logger builds HTTPS URLs under the project and uses the connections, jobs and events APIs. Verify the connection name, target data source and API key permissions before enabling it. Check ingestion on the destination using the source timestamp. Reduce `BlockSize` when you log large arrays, because the logger repeats a block that the API refuses.

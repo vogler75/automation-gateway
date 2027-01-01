@@ -116,7 +116,7 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
 
         current.closeHandler {
             if (client !== current) return@closeHandler
-            logger.severe("Connection closed!")
+            if (!stopped) logger.severe("Connection closed!")
             if (connectionStatus.isConnected) connectionStatus.disconnected("Connection closed")
             pendingSubscriptions.toList().forEach { it.tryFail("Connection closed") }
             connectMqttClient(current, Promise.promise<Boolean>())
@@ -166,10 +166,6 @@ class MqttDriver(config: JsonObject) : DriverBase(config) {
             promise.complete(it.succeeded())
         } ?: promise.fail("Client is null!")
         return promise.future()
-    }
-
-    override fun shutdown() {
-        disconnect()
     }
 
     private fun compareTopic(actualTopic: String, subscribedNode: String): Boolean {

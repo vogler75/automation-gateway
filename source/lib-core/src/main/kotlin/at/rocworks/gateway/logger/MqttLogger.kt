@@ -152,16 +152,19 @@ class MqttLogger (config: JsonObject) : LoggerPublisher(config) {
 
     override fun close(): Future<Unit> {
         val promise = Promise.promise<Unit>()
+        var connected = false
         val client = lock.withLock {
             enabled = false
+            connected = connection != null
             connection = null
             newSession = true
             changed.signalAll()
             this.client.also { this.client = null }
         }
-        if (client == null) promise.complete()
-        else client.disconnect().onComplete {
-            promise.complete()
+        // While the client is still connecting, the disconnect only ends together with the connection attempt
+        if (!connected) promise.complete()
+        client?.disconnect()?.onComplete {
+            promise.tryComplete()
             logger.info("Mqtt client disconnect [${it.succeeded()}]")
         }
         return promise.future()

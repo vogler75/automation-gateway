@@ -21,6 +21,8 @@ class LoggerQueueMemory(
     override fun getCapacity(): Int = writeParameterQueueSize
     override fun getSize(): Int = writeValueQueue.size
     override val isSizeInBytes get() = false
+    override val isPersistent get() = false
+    override fun getUnsavedCount(): Int = writeValueQueue.size + outputBlock.size
 
     override fun add(dp: DataPoint) {
         try {

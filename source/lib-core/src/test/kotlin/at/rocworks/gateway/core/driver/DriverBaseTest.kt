@@ -41,7 +41,6 @@ class DriverBaseTest {
         override fun getComponentGroup() = ComponentGroup.Driver
         override fun connect(): Future<Boolean> = Future.succeededFuture(true)
         override fun disconnect(): Future<Boolean> = Future.succeededFuture(true)
-        override fun shutdown() {}
 
         private fun name(topic: Topic) = topic.topicName.substringAfterLast('/')
 

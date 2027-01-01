@@ -45,6 +45,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     protected open val connectRetryTime = 5000L
     private val queueRetryWaitTime = 1000L
     private val writerStopWaitTime = 5000L
+    internal var writerDrainTime = 3000L // part of the stop time
 
     private val writeParameterQueueTypeDefault = "MEMORY"
     private val writeParameterDiskPathDefault = "."
@@ -113,6 +114,10 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         return ComponentGroup.Logger
     }
 
+    @Volatile
+    final override var isConnecting = false
+        private set
+
     abstract fun open(): Future<Unit>
     abstract fun close(): Future<Unit>
 
@@ -125,7 +130,9 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
                     connectPromise.fail("Logger is stopped")
                     return@Callable
                 }
+                isConnecting = true
                 open().onComplete { result ->
+                    isConnecting = false
                     if (run?.stopped == true) {
                         if (result.succeeded()) closeConnection()
                         connectPromise.fail("Logger is stopped")
@@ -139,6 +146,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
                     }
                 }
             } catch (e: Exception) {
+                isConnecting = false
                 logger.warning("Error in connect [${e.message}]")
                 if (run?.stopped != true) connectionStatus.disconnected(e)
                 connectPromise.fail(e)
@@ -171,6 +179,7 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     private class Run {
         @Volatile var stopped = false
         @Volatile var active = false // the queue is open and the writer thread is running
+        @Volatile var draining = false // stops as soon as there is nothing that would get lost
         var lastQueueError: String? = null
         val writerEnded: Promise<Void> = Promise.promise()
         val ended: Promise<Void> = Promise.promise()
@@ -185,12 +194,14 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     /** Called when the logger is stopped, before it waits for the writer thread. */
     protected open fun onStop() {}
 
+    private fun isWriterDone(run: Run) = run.stopped || run.draining && writeQueue.getUnsavedCount() == 0
+
     private fun writerThread(run: Run) = thread(start = true) {
         try {
-            while (!run.stopped && !isEnabled()) Thread.sleep(1000)
-            if (!run.stopped) logger.info("Writer thread started with queue size [${writeQueue.getCapacity()}]")
+            while (!isWriterDone(run) && !isEnabled()) Thread.sleep(100)
+            if (!isWriterDone(run)) logger.info("Writer thread started with queue size [${writeQueue.getCapacity()}]")
             lastActivity = System.nanoTime()
-            while (!run.stopped) {
+            while (!isWriterDone(run)) {
                 writeExecutor()
                 checkIdleConnection(run)
             }
@@ -279,15 +290,16 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     /** The returned future completes when the writer thread has ended and the queue is closed. */
     private fun stopRun(run: Run?): Future<Void> {
         if (run == null) return Future.succeededFuture()
-        if (run.stopped) return run.ended.future()
-        run.stopped = true
-        onStop()
+        if (run.stopped || run.draining) return run.ended.future()
+        if (isFinalStop && run.active && !writeQueue.isPersistent) run.draining = true else stopWriter(run)
         if (!run.active) return run.ended.future() // completed by openQueue
 
         busConsumerQueryHistory?.unregister()
         busConsumerExecuteSQL?.unregister()
         vertx.cancelTimer(periodicMetricCalculator)
         topicSubscriber?.stop()
+
+        val drainTimer = if (run.draining) vertx.setTimer(writerDrainTime) { stopWriter(run) } else null
 
         // Let the writer finish its block, but a closed connection can be the only way to end it
         val context = vertx.getOrCreateContext()
@@ -299,6 +311,9 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         run.writerEnded.future().onComplete {
             context.runOnContext {
                 vertx.cancelTimer(timer)
+                drainTimer?.let(vertx::cancelTimer)
+                stopWriter(run)
+                if (isFinalStop) reportUnsavedValues()
                 // The queue does not wait for the connection, another logger can be waiting for the file
                 val queueClosed = vertx.executeBlocking(Callable { writeQueue.close() }, false)
                 Future.join(connectionClosed ?: closeConnection(), queueClosed).onComplete { run.ended.complete() }
@@ -307,12 +322,29 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
         return run.ended.future()
     }
 
+    private fun stopWriter(run: Run) {
+        if (run.stopped) return
+        run.stopped = true
+        onStop()
+    }
+
+    private fun reportUnsavedValues() {
+        val count = writeQueue.getUnsavedCount()
+        if (count == 0) return
+        logger.warning("[$count] values of the memory queue could not be written and are lost")
+        valuesLost(count)
+    }
+
     private fun closeQueue(run: Run) {
         vertx.executeBlocking(Callable { writeQueue.close() }, false).onComplete { run.ended.tryComplete() }
     }
 
-    private fun closeConnection(): Future<*> = vertx.executeBlocking(Callable { close() }).onFailure {
-        logger.warning("Error closing the connection [$it]")
+    private fun closeConnection(): Future<*> {
+        val closed = vertx.executeBlocking(Callable { close() })
+        // The client can still be busy with the last values
+        return (if (isFinalStop) closed.compose { it } else closed).onFailure {
+            logger.warning("Error closing the connection [$it]")
+        }
     }
 
     abstract fun writeExecutor()

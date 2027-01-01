@@ -100,6 +100,8 @@ object Common {
             vertx.eventBus().registerDefaultCodec(TopicValue::class.java,CodecTopicValue())
             vertx.eventBus().registerDefaultCodec(DataPoint::class.java,CodecDataPoint())
 
+            val shutdown = GatewayShutdown(vertx).also { it.register() }
+
             // Config Filename
             configFileName = if (args.isNotEmpty()) args[0] else System.getenv("GATEWAY_CONFIG") ?: "config"
 
@@ -123,9 +125,11 @@ object Common {
                 retrieveConfig(vertx, result.second)?.let { config ->
                     // Go through the configuration file
                     config.getConfig().onComplete { cfg ->
+                        if (shutdown.isRunning) return@onComplete
                         logger.info("Loading Configuration...")
                         if (cfg.succeeded()) {
-                            val componentHandler = ComponentHandler(vertx, cfg.result(), factory)
+                            val componentHandler = ComponentHandler(vertx, cfg.result(), shutdown, factory)
+                            if (shutdown.isRunning) return@onComplete
                             val envConfigName = "GATEWAY_CONFIG_PORT"
                             val envConfigPort = System.getenv(envConfigName) ?: "empty"
                             val port = envConfigPort.toIntOrNull()

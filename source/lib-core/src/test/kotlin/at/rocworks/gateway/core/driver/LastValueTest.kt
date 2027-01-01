@@ -56,7 +56,6 @@ class LastValueTest {
         override fun getComponentGroup() = ComponentGroup.Driver
         override fun connect(): Future<Boolean> = Future.succeededFuture(true).onSuccess { connectionStatus.connected() }
         override fun disconnect(): Future<Boolean> = Future.succeededFuture(true)
-        override fun shutdown() {}
 
         fun receive(topic: Topic, value: TopicValue) = publishDataPoint(DataPoint(topic, value))
 

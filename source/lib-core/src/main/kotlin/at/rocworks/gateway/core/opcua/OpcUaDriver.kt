@@ -54,7 +54,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Predicate
 import kotlin.concurrent.thread
 
@@ -218,7 +217,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
             client!!.addSessionActivityListener(sessionListener(client!!))
             connectClientAsync()
         }.compose {
-            client!!.addFaultListener { fault -> logger.warning("Service Fault: $fault") }
+            client!!.addFaultListener { fault -> if (!stopped) logger.warning("Service Fault: $fault") }
             createSubscription()
         }
 
@@ -253,11 +252,6 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     override fun disconnect(): Future<Boolean> {
         val current = client ?: return Future.succeededFuture(true)
         return Future.fromCompletionStage(current.disconnectAsync()).map(true)
-    }
-
-    override fun shutdown() {
-        writeValueStop.set(true)
-        disconnect()
     }
 
     private fun createSubscription(): Future<Boolean> {
@@ -452,14 +446,12 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
 
     private class WriteRequest(val nodeId: NodeId, val value: Any?, val status: StatusCode, val time: DateTime?, val promise: Promise<Boolean>)
 
-    private val writeValueStop = AtomicBoolean(false)
     private val writeValueQueue = ArrayBlockingQueue<List<WriteRequest>>(writeParameterQueueSize) // a batch is one entry
     private val variableTypes = OpcUaVariableTypes()
 
     private val writeValueThread =
-        thread {
-            writeValueStop.set(false)
-            while (!writeValueStop.get()) {
+        thread(isDaemon = true) {
+            while (true) {
                 val requests = ArrayList<WriteRequest>()
                 var got = writeValueQueue.poll(1, TimeUnit.SECONDS)?.let(requests::addAll) ?: false
                 while (got && requests.size < writeParametersBlockSize) {

@@ -186,6 +186,7 @@ class LoggerQueueDisk(
         generateSequence(1) { it + 1 }.map { File("$bufferFile.unreadable-$it") }.first { !it.exists() }
 
     override val isSizeInBytes get() = true
+    override val isPersistent get() = true
 
     override fun isQueueFull(): Boolean = lock.withLock { rejectedSize > 0 }
 

@@ -46,6 +46,12 @@ abstract class Component(val config: JsonObject) : AbstractVerticle() {
     open val connectionStatus: ConnectionStatus? get() = null
     open val metrics: ComponentMetrics? get() = null
 
+    /** True if the process ends after the stop, then everything that is only in the memory gets lost. */
+    @Volatile internal var isFinalStop = false
+
+    /** An attempt to connect can still be going on after the stop. */
+    internal open val isConnecting get() = false
+
     override fun start() {
         super.start()
         ComponentHandler.componentStarted(this) // TODO: do this via message bus?

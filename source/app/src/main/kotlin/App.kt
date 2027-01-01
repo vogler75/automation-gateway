@@ -2,6 +2,7 @@ import at.rocworks.gateway.core.bacnet.BacNetServer
 import at.rocworks.gateway.core.opcua.KeyStoreLoader
 import at.rocworks.gateway.core.service.Common
 import at.rocworks.gateway.core.service.Component
+import at.rocworks.gateway.core.service.GatewayLogManager
 import at.rocworks.gateway.logger.ImplyLogger
 import at.rocworks.gateway.logger.influx.InfluxDBLogger
 import at.rocworks.gateway.logger.JdbcLogger
@@ -19,6 +20,7 @@ object App {
     @Throws(Exception::class)
     @JvmStatic
     fun main(args: Array<String>) {
+        System.setProperty("java.util.logging.manager", GatewayLogManager.CLASS_NAME)
         val options = VertxOptions()
         options.warningExceptionTime = 2
         options.warningExceptionTimeUnit = TimeUnit.SECONDS

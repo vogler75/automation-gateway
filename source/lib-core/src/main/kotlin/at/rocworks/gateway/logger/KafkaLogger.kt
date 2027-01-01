@@ -13,6 +13,7 @@ import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.errors.AuthenticationException
 import org.apache.kafka.common.errors.AuthorizationException
 import org.apache.kafka.common.errors.RetriableException
+import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.logging.Level
 
@@ -76,6 +77,7 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
     }
 
     override fun close(): Future<Unit> {
+        if (isFinalStop) return closeFinally()
         val promise = Promise.promise<Unit>()
         producer?.close()
         producer = null
@@ -85,6 +87,18 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
         }
         promise.complete()
         return promise.future()
+    }
+
+    /**
+     * The sent values are not in the queue anymore, so this waits until the brokers have them. The close method of the
+     * producer itself does not wait.
+     */
+    private fun closeFinally(): Future<Unit> {
+        synchronized(this) {
+            check?.client?.unwrap()?.close(Duration.ZERO) // has no values
+            check = null
+        }
+        return (producer?.asStream()?.close() ?: Future.succeededFuture()).mapEmpty()
     }
 
     /**

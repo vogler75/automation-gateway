@@ -166,10 +166,6 @@ class Plc4xDriver(config: JsonObject): DriverBase(config) {
         return Future.succeededFuture(connected)
     }
 
-    override fun shutdown() {
-        disconnect()
-    }
-
     override fun subscribeTopics(topics: List<Topic>): Map<Topic, Future<List<MonitoredItem>>> =
         topics.associateWith(::subscribeTopic)
 

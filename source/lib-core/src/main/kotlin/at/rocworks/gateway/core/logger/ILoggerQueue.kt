@@ -16,6 +16,15 @@ interface ILoggerQueue {
     /** The size and the capacity are numbers of bytes, otherwise of values */
     val isSizeInBytes: Boolean
 
+    /** The values are still there when the process is started again */
+    val isPersistent: Boolean
+
+    /**
+     * Number of values that get lost when the process ends, because they are neither written nor on disk.
+     * To be called by the thread that polls the values, or after it has ended.
+     */
+    fun getUnsavedCount(): Int = 0
+
     fun add(dp: DataPoint)
 
     fun pollBlock(handler: (DataPoint)->Unit): Int

@@ -115,4 +115,19 @@ class KafkaLoggerTest {
         vertx.undeploy(logger.deploymentID()).get()
         assertEquals(State.Stopped, logger.connectionStatus.current.state)
     }
+
+    @Test
+    fun `the last stop waits for the values that are on their way`() {
+        val configs = JsonObject().put("bootstrap.servers", "127.0.0.1:${startBroker().actualPort()}").put("linger.ms", 0)
+            .put("request.timeout.ms", 200).put("delivery.timeout.ms", 300)
+        val logger = KafkaLogger(
+            JsonObject().put("Id", "kafka" + System.nanoTime()).put("TopicName", "values").put("Configs", configs)
+        )
+        vertx.deployVerticle(logger).get()
+        waitFor("connection") { logger.connectionStatus.isConnected }
+        logger.publish(Topic.parseTopic("opc/demo/node/i=1"), Buffer.buffer("1"))
+        logger.isFinalStop = true
+        vertx.undeploy(logger.deploymentID()).get()
+        assertEquals(1, logger.metrics.valuesLost.get()) // the server never confirms it
+    }
 }

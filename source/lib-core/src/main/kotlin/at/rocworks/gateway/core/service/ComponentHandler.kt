@@ -1,5 +1,7 @@
 package at.rocworks.gateway.core.service
 
+import io.vertx.core.Future
+import io.vertx.core.Promise
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
@@ -7,11 +9,15 @@ import java.time.Instant
 import java.util.*
 import java.util.logging.Logger
 
-class ComponentHandler(
+class ComponentHandler internal constructor(
     private val vertx : Vertx,
     private val config: JsonObject,
+    shutdown: GatewayShutdown?,
     private val factory: (Component.ComponentType, JsonObject) -> Component?)
 {
+    constructor(vertx: Vertx, config: JsonObject, factory: (Component.ComponentType, JsonObject) -> Component?) :
+        this(vertx, config, null, factory)
+
     data class ComponentRecord(
         val id: String,
         val type: Component.ComponentType,
@@ -24,6 +30,8 @@ class ComponentHandler(
 
         internal var deploymentId: String? = null // null if it is not running
         internal var isDeploymentPending = false // the start or stop has not ended
+        internal var owner: ComponentHandler? = null // the list is shared by all handlers
+        internal val finalStop: Promise<Void> = Promise.promise()
 
         private val created = Instant.now()
 
@@ -58,6 +66,9 @@ class ComponentHandler(
                 Component.ComponentType.None -> Component.ComponentGroup.None
             }
     }
+
+    /** The process ends, nothing is started anymore. */
+    @Volatile private var isStopping = false
 
     companion object {
         private val logger = Logger.getLogger(ComponentHandler::class.java.simpleName)
@@ -104,9 +115,13 @@ class ComponentHandler(
                         }
                 }
         }
-        records.forEach {
-            if (it.isEnabled()) it.component = factory(it.type, it.config)
-            deployRecord(it)
+        // The process can already end while the components are created
+        shutdown?.componentHandler = this
+        if (shutdown?.isRunning == true) isStopping = true
+        for (record in records) {
+            if (isStopping) break
+            if (record.isEnabled()) record.component = factory(record.type, record.config)
+            deployRecord(record)
         }
     }
 
@@ -148,7 +163,7 @@ class ComponentHandler(
         val componentId = config.getString("Id", UUID.randomUUID().toString())
         config.put("Id", componentId)
 
-        return if (type != Component.ComponentType.None) ComponentRecord(componentId, type, config, null) else null
+        return if (type != Component.ComponentType.None) ComponentRecord(componentId, type, config, null).also { it.owner = this } else null
     }
 
     private fun addRecord(record: ComponentRecord) {
@@ -176,16 +191,42 @@ class ComponentHandler(
     }
 
     private fun deployRecord(record: ComponentRecord) {
-        if (record.component != null) {
+        synchronized(record) {
+            if (record.component == null || isStopping) return
             record.isActive = true
-            adjustDeployment(record)
         }
+        adjustDeployment(record)
     }
 
     fun undeployComponent(type: Component.ComponentType, id: String) {
         components["$type/$id"]?.let {
             it.isActive = false
             adjustDeployment(it)
+        }
+    }
+
+    /** To be used when the process ends. The returned future completes when all components of the group are stopped. */
+    fun stopComponents(group: Component.ComponentGroup): Future<Void> {
+        isStopping = true
+        val stops = getAllComponents().filter { it.owner === this && it.group == group }.map(::stopFinally)
+        return Future.join(stops).mapEmpty()
+    }
+
+    /** False as long as a component is running, or if it is still starting, connecting or stopping. */
+    fun isStopped(): Boolean = getAllComponents().filter { it.owner === this }.all {
+        synchronized(it) { it.deploymentId == null && !it.isDeploymentPending && it.component?.isConnecting != true }
+    }
+
+    private fun stopFinally(record: ComponentRecord): Future<Void> {
+        val component = record.component ?: return Future.succeededFuture()
+        component.isFinalStop = true
+        synchronized(record) { record.isActive = false }
+        adjustDeployment(record)
+        return synchronized(record) {
+            // A driver can wait for its first connection for any time, and it has no values before
+            val isStarting = record.isDeploymentPending && record.deploymentId == null
+            if (!record.isDeploymentPending || isStarting && record.group != Component.ComponentGroup.Logger) Future.succeededFuture()
+            else record.finalStop.future()
         }
     }
 
@@ -204,7 +245,7 @@ class ComponentHandler(
             vertx.deployVerticle(component).onComplete { result ->
                 if (result.succeeded()) {
                     logger.info("Component ${component.getComponentName()} started successfully")
-                } else {
+                } else if (!isStopping) {
                     logger.severe("Failed to start component: " + result.cause())
                 }
                 deploymentChanged(record, result.result())
@@ -223,8 +264,11 @@ class ComponentHandler(
         }
     }
 
-    private fun deploymentChanged(record: ComponentRecord, deploymentId: String?) = synchronized(record) {
-        record.deploymentId = deploymentId
-        record.isDeploymentPending = false
+    private fun deploymentChanged(record: ComponentRecord, deploymentId: String?) {
+        synchronized(record) {
+            record.deploymentId = deploymentId
+            record.isDeploymentPending = false
+        }
+        if (isStopping && deploymentId == null) record.finalStop.tryComplete()
     }
 }

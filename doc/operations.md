@@ -117,6 +117,22 @@ increase(gateway_component_values_lost_total[15m]) > 0
 gateway_component_queue_values / gateway_component_queue_capacity_values > 0.8
 ```
 
+## Stop the gateway
+
+The gateway stops in order when its process gets `SIGTERM` or `SIGINT`, for example from `docker stop`, a service manager or Ctrl+C:
+
+1. The drivers disconnect from their devices, so no new values arrive.
+2. The loggers write what is left and close their queues and connections.
+3. The servers close.
+
+The log shows `Stopping the gateway...` at the beginning and `Gateway stopped after [...] ms` at the end. This normally takes less than a second and at most about 8 seconds, because a step that takes too long is skipped with a warning. So the gateway also ends when a device or database does not answer.
+
+- **`QueueType: DISK`:** The logger does not wait for its destination. Values that are not written yet stay in the file, and the logger continues with them after the next start.
+- **`QueueType: MEMORY`:** The logger has up to 3 seconds to write its queue, plus the time for the last block. The rest is lost, and the log shows how many values.
+- **Kafka:** The logger waits until the brokers have confirmed the values that were sent. If they are not reachable, these values are lost, also with `QueueType: DISK`.
+
+The exit code is 143 after `SIGTERM` and 130 after `SIGINT`. Docker waits 10 seconds before it kills a container, Kubernetes 30 seconds. Do not set `--stop-timeout`, `stop_grace_period` or `terminationGracePeriodSeconds` to less than 10 seconds. With `SIGKILL` nothing is stopped in order, and the values in memory are lost.
+
 ## Diagnose common failures
 
 | Symptom | Checks |

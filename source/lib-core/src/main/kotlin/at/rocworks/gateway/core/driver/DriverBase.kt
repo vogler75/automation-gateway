@@ -57,19 +57,9 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
 
     protected abstract fun connect(): Future<Boolean>
     protected abstract fun disconnect(): Future<Boolean>
-    protected abstract fun shutdown()
 
     init {
         logger.level = Level.parse(config.getString("LogLevel", "INFO"))
-        Runtime.getRuntime().addShutdownHook(Thread {
-            logger.warning("Shutdown [$id]")
-            try {
-                shutdown()
-                logger.warning("Shutdown finished [$id]")
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        })
     }
 
     override fun getComponentId(): String {

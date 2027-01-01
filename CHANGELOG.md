@@ -187,3 +187,15 @@ A failed read of a PLC4X address returned an empty value, for example after a Mo
 - **`BrowseNode` and `FindNodes`:** They also report the reason in `errors`. Before, they returned an empty list when a node could not be browsed, for example an unknown one. `FindNodes` still returns what it has found if only a part could not be browsed.
 
 See [Single reads and writes](doc/plc4x.md#single-reads-and-writes) for details.
+
+### The gateway stops in order, also in Docker
+
+`docker stop` had no effect, and Docker killed the container after 10 seconds. See [issue 1](https://github.com/vogler75/automation-gateway/issues/1).
+
+- **Docker:** The gateway now gets the signals, so `docker stop` normally needs less than a second. Ctrl+C also works for a container without a terminal.
+- **Order:** The drivers stop first, then the loggers and then the servers. This also applies without Docker. It takes at most about 8 seconds, even if a device or database does not answer.
+- **Values in memory:** Loggers with `QueueType: MEMORY` now have up to 3 seconds to write their queue, and the log shows how many values are lost. The Kafka logger waits until the brokers have confirmed the last values.
+- **Log:** The messages of the shutdown are no longer cut off.
+- **Exit code:** It is 143 after `docker stop`, before it was 137.
+
+See [Operations](doc/operations.md#stop-the-gateway) for details.

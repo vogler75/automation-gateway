@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 1.39
 
 ### Check before upgrading
 

@@ -6,6 +6,10 @@
 
 The GraphQL server and the configuration service stored every uploaded file in the directory `file-uploads` of the working directory, also when the request had no valid login. They don't need files, so uploads are ignored now. Check this directory after the upgrade. The gateway does not use it, so you can delete it.
 
+### Passwords of refused MQTT logins are no longer logged
+
+The MQTT server wrote the password of a refused login into the log, which can be a real one with a typing error. Now only the user name is logged. Check who can read existing log files. The client now gets an answer and the connection is closed, before it was left waiting.
+
 ## 1.39
 
 ### Check before upgrading

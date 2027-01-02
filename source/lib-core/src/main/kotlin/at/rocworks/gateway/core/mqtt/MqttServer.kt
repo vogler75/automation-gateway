@@ -7,6 +7,7 @@ import at.rocworks.gateway.core.graphql.ConfigServer
 import at.rocworks.gateway.core.service.Common
 import at.rocworks.gateway.core.service.Component
 import at.rocworks.gateway.core.service.ComponentLogger
+import io.netty.handler.codec.mqtt.MqttConnectReturnCode
 import io.netty.handler.codec.mqtt.MqttQoS
 import io.vertx.core.*
 import io.vertx.core.buffer.Buffer
@@ -60,8 +61,11 @@ class MqttServer(config: JsonObject) : Component(config) {
                 if ((username == "" || username == authUsername) &&
                     (password == "" || password == authPassword))
                     vertx.deployVerticle(MqttServerEndpoint(logger, it, maxInflightMessages, maxQueuedMessages, lastValueEnabled))
-                else
-                    logger.warning("Unauthorized access! [${authUsername}] [${authPassword}]")
+                else {
+                    logger.warning("Unauthorized access! [${authUsername}]")
+                    it.reject(if (it.protocolVersion() >= 5) MqttConnectReturnCode.CONNECTION_REFUSED_BAD_USERNAME_OR_PASSWORD
+                        else MqttConnectReturnCode.CONNECTION_REFUSED_BAD_USER_NAME_OR_PASSWORD)
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
             }

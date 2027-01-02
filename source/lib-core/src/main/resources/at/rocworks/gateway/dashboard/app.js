@@ -1,8 +1,10 @@
 // The frame of the page: login, navigation and the refresh of the data.
-import { $, el, div, span, icon, button, note, fill, clock, duration, zone, count } from "./ui.js"
+import { $, el, div, span, icon, button, note, fill, clock, duration, zone, count, openDialog } from "./ui.js"
 import * as api from "./api.js"
-import { data, load, forget, problems } from "./store.js"
+import { data, load, forget, problems, typeName } from "./store.js"
 import { overview, dataFlow, components, logs, system } from "./pages.js"
+import { config, loadConfigState, saveNotice, forgetAction } from "./config.js"
+import { add, edit, hasChanges, confirmLeave, closeEditor, editorHash, isEditing } from "./editor.js"
 
 const POLL = 5000
 const routes = {
@@ -11,6 +13,9 @@ const routes = {
   components: { name: "Components", icon: "driver", page: components },
   logs: { name: "Logs", icon: "logs", page: logs },
   system: { name: "System", icon: "settings", page: system },
+  // Not in the navigation, they belong to the components
+  add: { name: "Add", parent: "components", page: add },
+  edit: { name: "Edit", parent: "components", page: edit },
 }
 const content = $("#content")
 let running = false, // signed in, or no login needed
@@ -28,7 +33,7 @@ function route() {
     return { id, path: [] }
   }
 }
-const context = () => ({ path: route().path, rerender: render, reload })
+const context = () => ({ ...route(), rerender: render, reload, refresh, failed })
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 // Frame
@@ -55,14 +60,16 @@ function frame() {
   )
   fill(
     $("#navigation"),
-    Object.entries(routes).map(([key, r]) =>
-      el(
-        "a",
-        { href: "#" + key, "aria-current": key === id ? "page" : null },
-        icon(r.icon, 19),
-        span("", r.name)
+    Object.entries(routes)
+      .filter(([, r]) => !r.parent)
+      .map(([key, r]) =>
+        el(
+          "a",
+          { href: "#" + key, "aria-current": key === (routes[id].parent || id) ? "page" : null },
+          icon(r.icon, 19),
+          span("", r.name)
+        )
       )
-    )
   )
   const user = api.user(),
     version = data.gateway?.Version && "Version " + data.gateway.Version
@@ -77,7 +84,9 @@ function frame() {
     user
       ? button(
           "Sign out",
-          () => {
+          async () => {
+            if (hasChanges() && !(await confirmLeave())) return
+            closeEditor()
             api.signOut()
             login()
           },
@@ -87,17 +96,18 @@ function frame() {
         )
       : span("muted", version)
   )
-  const name = routes[id].name
-  const component = id === "components" && path.length === 2 && (path[1] || path[0])
-  document.title = (component ? component + " · " : "") + name + " · Automation Gateway"
+  const crumbs = crumbsOf(id, path)
+  document.title = [...crumbs.map(([text]) => text).reverse(), "Automation Gateway"].join(" · ")
   fill(
     $("#breadcrumbs"),
     icon("server"),
     span("crumb-first", "Gateway"),
-    icon("next", 13),
-    component ? el("a", { class: "text-link", href: "#" + id }, name) : el("strong", null, name),
-    component && icon("next", 13),
-    component && el("strong", { title: component }, component)
+    crumbs.map(([text, href], i) => [
+      icon("next", 13),
+      i < crumbs.length - 1
+        ? el("a", { class: "text-link", href, title: text }, text)
+        : el("strong", { title: text }, text),
+    ])
   )
   fill(
     $("#tools"),
@@ -136,10 +146,22 @@ function frame() {
           el("strong", null, notice()),
           " The data on this page is from " + clock(data.now) + " and not up to date."
         )
-      )
+      ),
+    saveNotice(context())
   )
   document.body.classList.toggle("stale", Boolean(old))
   document.body.classList.toggle("still", Boolean(old) || !live)
+}
+/** Names and links of the current page and of those above it. */
+function crumbsOf(id, path) {
+  const { name, parent } = routes[id]
+  const result = [[name, "#" + id]]
+  if (parent) result.unshift([routes[parent].name, "#" + parent])
+  if (id === "components" && path.length === 2) result.push([path[1] || path[0]])
+  if (id === "edit" && path.length === 2)
+    result.splice(1, 0, [path[1] || path[0], "#components/" + path.map(encodeURIComponent).join("/")])
+  if (id === "add" && path[0]) result.push([typeName({ Type: path[0] })])
+  return result
 }
 const notice = () =>
   problem.code === "STARTING"
@@ -207,10 +229,11 @@ function waiting() {
 // Data
 
 async function loadPage() {
+  await loadConfigState()
   await routes[route().id].page.load?.(context())
 }
-function failed(e) {
-  if (e.code === "AUTH") return login(e.message)
+function failed(e, text = e.message) {
+  if (e.code === "AUTH") return login(text)
   if (!e.code) console.error(e)
   e.since = problem?.since ?? Date.now()
   problem = e
@@ -221,6 +244,8 @@ async function tick(manual = false) {
   busy = true
   try {
     await load()
+    // After a restart the gateway can have another configuration.
+    if (problem) config.available = (await api.info()).configuration === true
     problem = null
     await loadPage()
   } catch (e) {
@@ -229,6 +254,11 @@ async function tick(manual = false) {
     busy = false
   }
   render()
+}
+/** Loads everything after a change, also if older data is just on its way. */
+async function refresh() {
+  while (busy) await new Promise((resolve) => setTimeout(resolve, 50))
+  await tick(true)
 }
 /** Loads only what the current page needs in addition, after a change of its filters. */
 async function reload() {
@@ -251,6 +281,7 @@ function login(text = "") {
   problem = null
   shown = null
   forget()
+  openDialog()?.close()
   document.body.classList.add("signed-out")
   document.body.classList.remove("stale", "still")
   document.title = "Sign in · Automation Gateway"
@@ -314,7 +345,9 @@ function start() {
 }
 async function boot() {
   try {
-    if ((await api.authEnabled()) && !api.user()) login()
+    const info = await api.info()
+    config.available = info.configuration === true
+    if (info.authEnabled !== false && !api.user()) login()
     else start()
   } catch (e) {
     content.replaceChildren(
@@ -331,7 +364,22 @@ $(".skip").addEventListener("click", (e) => {
 })
 // The page sets the position itself, the browser would do it at another time.
 history.scrollRestoration = "manual"
-addEventListener("hashchange", reload)
+addEventListener("hashchange", async () => {
+  forgetAction()
+  if (isEditing(route())) return reload()
+  if (running && hasChanges()) {
+    const target = location.hash
+    history.replaceState(null, "", editorHash())
+    if (openDialog() || !(await confirmLeave())) return
+    closeEditor()
+    location.hash = target
+    return
+  }
+  // Without a login the changes wait for the next one.
+  if (running) closeEditor()
+  return reload()
+})
+addEventListener("beforeunload", (e) => hasChanges() && e.preventDefault())
 addEventListener("render", render)
 document.addEventListener("visibilitychange", () => tick())
 addEventListener("online", () => tick())

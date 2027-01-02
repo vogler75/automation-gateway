@@ -98,6 +98,18 @@ class AuthRefreshTest {
     }
 
     @Test
+    fun `a token is not valid after the logout`() {
+        setUser("viewer")
+        val token = tokenOf(login())
+        val other = tokenOf(login())
+        assertEquals(200, request("POST", "logout", token).first)
+        assertEquals(401, request("GET", "me", token).first)
+        assertEquals(401, refresh(token).first)
+        assertEquals(401, request("POST", "logout", token).first)
+        assertEquals(200, request("GET", "me", other).first)
+    }
+
+    @Test
     fun `a refresh needs a valid token of an existing user`() {
         setUser("viewer")
         val token = tokenOf(login())

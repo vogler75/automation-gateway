@@ -111,6 +111,7 @@ object Common {
 
     fun initGateway(args: Array<String>,
                     vertx: Vertx,
+                    types: Set<Component.ComponentType> = Component.DEFAULT_TYPES, // of the factory
                     factory: (Component.ComponentType, JsonObject) -> Component?) {
         try {
             // Required for SecurityPolicy.Aes256_Sha256_RsaPss
@@ -168,8 +169,9 @@ object Common {
                             // The constructors of the components can take long
                             vertx.executeBlocking(Callable { ComponentHandler(vertx, ConfigFile.plain(cfg.result()), shutdown, factory) }, false).map { it!! }.onSuccess { componentHandler ->
                                 if (shutdown.isRunning) return@onSuccess
+                                val service = ConfigService(vertx, componentHandler, ConfigFile(Path.of(result.second)), types)
+                                componentHandler.configService = service
                                 if (apiPort != null && login != null) {
-                                    val service = ConfigService(vertx, componentHandler, ConfigFile(Path.of(result.second)))
                                     vertx.deployVerticle(ConfigServer(service, login, apiPort, configHost))
                                         .onFailure { logger.warning("The gateway continues without the configuration API") }
                                 } else {

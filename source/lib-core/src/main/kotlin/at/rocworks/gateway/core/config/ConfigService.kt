@@ -1,23 +1,52 @@
 package at.rocworks.gateway.core.config
 
 import at.rocworks.gateway.core.dashboard.ComponentMessages
+import at.rocworks.gateway.core.service.Component
 import at.rocworks.gateway.core.service.Component.ComponentGroup
 import at.rocworks.gateway.core.service.Component.ComponentType
 import at.rocworks.gateway.core.service.ComponentException
 import at.rocworks.gateway.core.service.ComponentException.Error
 import at.rocworks.gateway.core.service.ComponentHandler
+import at.rocworks.gateway.core.service.ComponentLogger
 import at.rocworks.gateway.core.service.ConnectionStatus
 import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.logging.Level
 import java.util.logging.Logger
 
 /**
  * Shows and changes the configuration of a running gateway. The caller must check the login. Secrets are masked in all
  * results, and a masked value in a new configuration keeps the stored one. The futures fail with a [ComponentException].
+ * There is one for each gateway, with the [types] of components that the application supports.
  */
-class ConfigService(private val vertx: Vertx, private val handler: ComponentHandler, private val file: ConfigFile) {
+class ConfigService(
+    private val vertx: Vertx,
+    private val handler: ComponentHandler,
+    private val file: ConfigFile,
+    val types: Set<ComponentType> = Component.DEFAULT_TYPES
+) {
     private val logger = Logger.getLogger(javaClass.simpleName)
+
+    /** The one of the file, as it was loaded or saved. With the generated ids, they are no change of a user. */
+    @Volatile private var savedConfig = handler.getConfig()
+
+    /** The [number] is higher after each update. The [error] is null if the new configuration is used. */
+    data class ServerUpdate(val number: Int, val error: String?)
+    private val serverUpdates = ConcurrentHashMap<String, ServerUpdate>()
+
+    /** The result of the last update of a GraphQL server that could not tell it itself, because it was started again. */
+    fun getServerUpdate(id: String): ServerUpdate? = serverUpdates[id]
+
+    fun setServerUpdate(id: String, error: String?) {
+        val text = error?.let(ComponentHandler.getSecretFilter()::hide)
+        serverUpdates.compute(id) { _, last -> ServerUpdate((last?.number ?: 0) + 1, text) }
+        if (text == null) return
+        // The level of the component can be OFF
+        val log = ComponentLogger.getLogger(ComponentType.GraphQLServer.name, id).takeIf { it.isLoggable(Level.SEVERE) } ?: logger
+        log.severe("The new configuration of the server [$id] can't be used: $text")
+    }
 
     data class ComponentInfo(
         val id: String,
@@ -45,18 +74,26 @@ class ConfigService(private val vertx: Vertx, private val handler: ComponentHand
         handler.createComponent(type, ConfigSecrets.unmask(parse(config), null))
     }
 
-    fun update(type: ComponentType, id: String, config: String): Future<Void> = safely {
+    /** The component is not stopped until the future of [beforeStop] has ended. It is only called if the configuration can be used. */
+    fun update(type: ComponentType, id: String, config: String, beforeStop: () -> Future<Void> = { Future.succeededFuture() }): Future<Void> = safely {
         val parsed = parse(config)
-        handler.updateComponent(type, id) { current -> ConfigSecrets.unmask(parsed, current, isClient = ComponentHandler.groupOf(type) != ComponentGroup.Server) }
+        handler.updateComponent(type, id, beforeStop) { current -> ConfigSecrets.unmask(parsed, current, isClient = ComponentHandler.groupOf(type) != ComponentGroup.Server) }
     }
 
     fun delete(type: ComponentType, id: String): Future<Void> = safely { handler.deleteComponent(type, id) }
     fun enable(type: ComponentType, id: String): Future<Void> = safely { handler.deployComponent(type, id) }
     fun disable(type: ComponentType, id: String): Future<Void> = safely { handler.undeployComponent(type, id) }
 
+    /** A change that is still running does not count. */
+    fun hasUnsavedChanges(): Boolean = handler.getConfig() != savedConfig
+
     /** Writes the current configuration to the file that was loaded. The result is a message for the user. */
     fun save(): Future<String> = vertx.executeBlocking {
-        file.write(handler.getConfig())
+        synchronized(this) { // the last one must have the newest configuration
+            val config = handler.getConfig()
+            file.write(config)
+            savedConfig = config
+        }
         logger.info("Configuration written to ${file.path}")
         "Written to ${file.path}, the previous file is ${file.backup}." + if (file.isJson) "" else " Comments are only in the previous file."
     }.recover { error ->

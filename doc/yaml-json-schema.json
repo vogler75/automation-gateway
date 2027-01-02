@@ -12,55 +12,20 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                        "Mqtt": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/MqttServer"
-                            }
-                        },
-                        "GraphQL": {
-                            "type": "array",
-                            "items": { 
-                                "$ref": "#/definitions/GraphQLServer"
-                            }
-                        },
-                        "OpcUa": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/OpcUaServer"
-                            }
-                        },
-                        "BacNet": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/BacNetServer"
-                            }
-                        }
-                    }    
+                        "Mqtt": { "type": "array", "items": { "$ref": "#/definitions/MqttServer" } },
+                        "GraphQL": { "type": "array", "items": { "$ref": "#/definitions/GraphQLServer" } },
+                        "OpcUa": { "type": "array", "items": { "$ref": "#/definitions/OpcUaServer" } },
+                        "BacNet": { "type": "array", "items": { "$ref": "#/definitions/BacNetServer" } }
+                    }
                 },
-                "Drivers": {                    
+                "Drivers": {
                     "title": "Drivers",
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                        "Mqtt": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/MqttClient"
-                            }
-                        },                
-                        "OpcUa": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/OpcUaClient"
-                            }
-                        },
-                        "Plc4x": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/Plc4xClient"
-                            }
-                        }                        
+                        "Mqtt": { "type": "array", "items": { "$ref": "#/definitions/MqttClient" } },
+                        "OpcUa": { "type": "array", "items": { "$ref": "#/definitions/OpcUaClient" } },
+                        "Plc4x": { "type": "array", "items": { "$ref": "#/definitions/Plc4xClient" } }
                     }
                 },
                 "Loggers": {
@@ -68,449 +33,309 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                        "Mqtt": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/MqttLogger"
-                            }
-                        },                
-                        "Kafka": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/KafkaLogger"
-                            }
-                        },
-                        "Jdbc": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/JdbcLogger"
-                            }
-                        },                          
-                        "InfluxDB": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/InfluxDBLogger"
-                            }
-                        },   
-                        "IoTDB": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/IoTDBLogger"
-                            }
-                        },
-                        "Neo4j": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/Neo4jLogger"
-                            }
-                        },
-                        "OpenSearch": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/OpenSearchLogger"
-                            }
-                        },
-                        "Imply": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/ImplyLogger"
-                            }
-                        }
+                        "Mqtt": { "type": "array", "items": { "$ref": "#/definitions/MqttLogger" } },
+                        "Kafka": { "type": "array", "items": { "$ref": "#/definitions/KafkaLogger" } },
+                        "Jdbc": { "type": "array", "items": { "$ref": "#/definitions/JdbcLogger" } },
+                        "InfluxDB": { "type": "array", "items": { "$ref": "#/definitions/InfluxDBLogger" } },
+                        "IoTDB": { "type": "array", "items": { "$ref": "#/definitions/IoTDBLogger" } },
+                        "Neo4j": { "type": "array", "items": { "$ref": "#/definitions/Neo4jLogger" } },
+                        "OpenSearch": { "type": "array", "items": { "$ref": "#/definitions/OpenSearchLogger" } },
+                        "Imply": { "type": "array", "items": { "$ref": "#/definitions/ImplyLogger" } }
                     }
                 }
             },
-            "required": [
-            ],
+            "required": [],
             "title": "Frankenstein"
         },
-        "LogLevel": {
-            "type": "string",
-            "enum": ["INFO", "ALL", "SEVERE", "WARNING", "CONFIG", "FINE", "FINER", "FINEST", "OFF"]
-        },        
+        "LogLevel": { "type": "string", "enum": ["INFO", "ALL", "SEVERE", "WARNING", "CONFIG", "FINE", "FINER", "FINEST", "OFF"], "default": "INFO", "description": "Messages from this level on are logged. FINE and lower are for the search of errors." },
         "MqttLogger": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
+                "Id": { "type": "string", "description": "Unique name of the component. Also the name of the file of a disk queue.", "x-common": true },
+                "Host": { "type": "string", "default": "localhost", "description": "Name or IP address of the broker", "x-common": true },
+                "Port": { "type": "integer", "default": 1883, "description": "Port of the broker, usually 8883 with Ssl", "minimum": 0, "maximum": 65535, "x-common": true },
+                "Ssl": { "type": "boolean", "default": false, "description": "Encrypt the connection with TLS. The broker usually has another port for it, 8883.", "x-common": true },
+                "TrustAll": { "type": "boolean", "default": true, "description": "Accept every certificate and do not check the host name" },
+                "Username": { "type": "string", "x-common": true },
+                "Password": { "type": "string", "format": "password", "x-common": true },
+                "Topic": { "type": "string", "default": "", "description": "First part of all topics. With BulkMessages the whole topic.", "x-common": true },
+                "Format": { "type": "string", "enum": ["Raw", "Json", "JsonSimple", "SparkplugB"], "default": "Json", "description": "Content of a message: only the value (Raw), all data (Json), all data in one level (JsonSimple) or Sparkplug B", "x-common": true },
+                "Qos": { "type": "integer", "default": 0, "description": "Quality of service: 0 at most once, 1 at least once, 2 exactly once. With 1 and 2 no value gets lost during a connection loss.", "enum": [0, 1, 2], "x-common": true },
+                "Logging": { "$ref": "#/definitions/Logging", "x-common": true },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },
-                "FillGaps": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
-                },
-                "Host": { "type": "string", "default": "localhost" },
-                "Port": { "type": "integer", "default": 1883 },
-                "Ssl": { "type": "boolean", "default": false },     
-                "TrustAll": { "type": "boolean", "default": true, "description": "Accept every certificate and do not check the host name." },     
-                "Username": { "type": "string" },
-                "Password": { "type": "string" },                                      
-                "ClientId": { "type": "string" },                                      
-                "CleanSession": { "type": "boolean" },
-                "Qos": { "type": "integer" },
-                "Retained": { "type": "boolean" },
-                "Topic": { "type": "string" },
-                "Format": { "type": "string", "enum": ["Raw", "Json", "JsonSimple", "SparkplugB"]},
-                "BulkMessages": { "type": "boolean" },
-                "MaxMessageSizeKb": { "type": "integer" },
-                "MaxInflightMessages": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 20 },
-                "AckTimeout": { "type": "integer", "minimum": 1, "default": 30000 },
-                "ReconnectInterval": { "type": "integer", "minimum": 1, "default": 5000 }
+                "FillGaps": { "type": "boolean", "default": false, "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it" },
+                "ClientId": { "type": "string", "description": "Without it a random one is used. Set it with CleanSession false." },
+                "CleanSession": { "type": "boolean", "default": true, "description": "With false the broker keeps the session during a connection loss" },
+                "Retained": { "type": "boolean", "default": false, "description": "The broker keeps the last message of each topic for new subscribers" },
+                "BulkMessages": { "type": "boolean", "default": false, "description": "Write many values in one message, not possible with the format Raw" },
+                "MaxMessageSizeKb": { "type": "integer", "default": 8, "description": "Largest message in KB" },
+                "MaxInflightMessages": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 20, "description": "Messages that can wait for an acknowledgement at the same time, with Qos 1 and 2" },
+                "AckTimeout": { "type": "integer", "minimum": 1, "default": 30000, "description": "Time in ms without an acknowledgement until the logger connects again" },
+                "ReconnectInterval": { "type": "integer", "minimum": 1, "default": 5000, "description": "Time between two attempts to connect in ms" }
             },
-            "required": ["Id", "Host"]               
-        },              
+            "required": ["Id", "Host"],
+            "title": "Mqtt Logger",
+            "description": "Publishes values to an MQTT broker"
+        },
         "KafkaLogger": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {  
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
+            "properties": {
+                "Id": { "type": "string", "description": "Unique name of the component. Also the name of the file of a disk queue.", "x-common": true },
+                "Servers": { "type": "string", "default": "localhost:9092", "description": "Addresses of the brokers, separated by commas", "x-common": true },
+                "TopicName": { "type": "string", "default": "Gateway", "description": "Kafka topic", "x-common": true },
+                "Format": { "type": "string", "enum": ["Raw", "Json", "JsonSimple", "SparkplugB"], "default": "Json", "description": "Content of a message: only the value (Raw), all data (Json), all data in one level (JsonSimple) or Sparkplug B. Do not use SparkplugB, its binary data is changed by Kafka.", "x-common": true },
+                "Logging": { "$ref": "#/definitions/Logging", "x-common": true },
+                "Configs": { "$ref": "#/definitions/KafkaPublisherConfigs" },
+                "KeyName": { "type": "string", "description": "Key of the records. Without it the path or the node is used." },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },
-                "FillGaps": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
-                },
-                "Servers": { "type": "string", "default": "localhost:9092" },
-                "BulkMessages": { "type": "boolean", "default": false },
-                "TopicName": { "type": "string" },   
-                "KeyName": { "type": "string" },
-                "Format": { "type": "string", "enum": ["Raw", "Json", "JsonSimple", "SparkplugB"]},
-                "Configs": { "$ref": "#/definitions/KafkaPublisherConfigs" }                                                      
+                "FillGaps": { "type": "boolean", "default": false, "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it" },
+                "BulkMessages": { "type": "boolean", "default": false, "description": "Write many values in one record, not possible with the format Raw" }
             },
-            "required": ["Id", "Servers"]               
+            "required": ["Id", "Servers"],
+            "title": "Kafka Logger",
+            "description": "Writes values to a topic of Apache Kafka"
         },
         "JdbcLogger": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
+                "Id": { "type": "string", "description": "Unique name of the component. Also the name of the file of a disk queue.", "x-common": true },
+                "Url": { "type": "string", "default": "jdbc:postgresql://localhost:5432/postgres", "description": "Address of the database, for example jdbc:postgresql://localhost:5432/postgres", "x-common": true },
+                "Username": { "type": "string", "x-common": true },
+                "Password": { "type": "string", "format": "password", "x-common": true },
+                "SqlDbType": { "type": "string", "enum": ["QuestDB", "RisingWave"], "description": "Only needed for these two databases, they use the driver of PostgreSQL", "x-common": true },
+                "SqlTableName": { "type": "string", "default": "frankenstein", "description": "Name of the table", "x-common": true },
+                "Logging": { "$ref": "#/definitions/Logging", "x-common": true },
+                "SqlCreateTable": { "type": "boolean", "default": true, "description": "Create the table if it does not exist" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },
-                "FillGaps": {
-                    "type": "boolean",
-                    "default": true,
-                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
-                },
-                "Url": { "type": "string", "default": "jdbc:postgresql://localhost:5432/postgres" },
-                "Username": { "type": "string" },
-                "Password": { "type": "string" },
-                "SqlDbType": { "type": "string", "enum": ["QuestDB", "RisingWave"]},
-                "SqlTableName": { "type": "string"},
-                "SqlCreateTable": { "type": "boolean", "default": true },
-                "SqlInsertStatement": { "type": "string"},
-                "SqlQueryStatement": { "type": "string"},
-                "SqlCreateStatements": { 
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                } 
+                "FillGaps": { "type": "boolean", "default": true, "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it" },
+                "SqlInsertStatement": { "type": "string", "description": "Own statement to write a value, with 8 parameters: system, node, path, source time, server time, number, text, status", "x-multiline": true },
+                "SqlQueryStatement": { "type": "string", "description": "Own statement to read the history, with 4 parameters: system, path, start and end", "x-multiline": true },
+                "SqlCreateStatements": { "type": "array", "items": { "type": "string", "x-multiline": true }, "description": "Own statements to create the table" }
             },
-            "required": ["Id", "Url"]
+            "required": ["Id", "Url"],
+            "title": "Jdbc Logger",
+            "description": "Writes values to a table of an SQL database, for example PostgreSQL or QuestDB"
         },
         "InfluxDBLogger": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {  
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
+            "properties": {
+                "Id": { "type": "string", "description": "Unique name of the component. Also the name of the file of a disk queue.", "x-common": true },
+                "Url": { "type": "string", "format": "uri", "description": "Address of the server, for example http://localhost:8086", "x-common": true },
+                "Version": { "type": "integer", "default": 1, "description": "1 for InfluxDB 1.x, 2 for InfluxDB 2.x or higher", "enum": [1, 2], "x-common": true },
+                "Database": { "type": "string", "default": "test", "description": "Only for version 1", "x-common": true },
+                "Username": { "type": "string", "description": "For version 2 leave it empty to use the token", "x-common": true },
+                "Password": { "type": "string", "format": "password", "x-common": true },
+                "Org": { "type": "string", "description": "Organization, only for version 2", "x-common": true },
+                "Bucket": { "type": "string", "description": "Only for version 2", "x-common": true },
+                "Token": { "type": "string", "description": "Only for version 2", "format": "password", "x-common": true },
+                "Logging": { "$ref": "#/definitions/Logging", "x-common": true },
+                "Measurement": { "type": "string", "description": "Only for version 2. Without it the Id of the driver is used." },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },
-                "FillGaps": {
-                    "type": "boolean",
-                    "default": true,
-                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
-                },
-                "Url": { "type": "string", "format": "uri" },
-                "Version": { "type": "integer", "default": 1, "description": "1 for InfluxDB 1.x, 2 for InfluxDB 2.x or higher." },
-                "Database": { "type": "string" },
-                "Username": { "type": "string" },
-                "Password": { "type": "string" },
-                "Org": { "type": "string" },
-                "Bucket": { "type": "string" },
-                "Token": { "type": "string" },
-                "Measurement": { "type": "string" }                       
+                "FillGaps": { "type": "boolean", "default": true, "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it" }
             },
-            "required": ["Id", "Url"]
-        },        
+            "required": ["Id", "Url"],
+            "title": "InfluxDB Logger",
+            "description": "Writes values to InfluxDB"
+        },
         "IoTDBLogger": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {  
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
+            "properties": {
+                "Id": { "type": "string", "description": "Unique name of the component. Also the name of the file of a disk queue.", "x-common": true },
+                "Host": { "type": "string", "default": "localhost", "description": "Name or IP address of the server", "x-common": true },
+                "Port": { "type": "integer", "default": 6667, "description": "Port of the server", "minimum": 0, "maximum": 65535, "x-common": true },
+                "Username": { "type": "string", "default": "root", "x-common": true },
+                "Password": { "type": "string", "default": "root", "format": "password", "x-common": true },
+                "Database": { "type": "string", "default": "root.gateway", "description": "First part of all paths", "x-common": true },
+                "Logging": { "$ref": "#/definitions/Logging", "x-common": true },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },
-                "FillGaps": {
-                    "type": "boolean",
-                    "default": true,
-                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
-                },
-                "Host": { "type": "string", "default": "localhost" },
-                "Port": { "type": "integer", "default": 6667 },
-                "Username": { "type": "string", "default": "root" },
-                "Password": { "type": "string", "default": "root" },
-                "Database": { "type": "string", "default": "root.gateway" }
+                "FillGaps": { "type": "boolean", "default": true, "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it" }
             },
-            "required": ["Id", "Host", "Port", "Database"]
+            "required": ["Id", "Host", "Port", "Database"],
+            "title": "IoTDB Logger",
+            "description": "Writes values to Apache IoTDB"
         },
         "Neo4jLogger": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {  
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
+            "properties": {
+                "Id": { "type": "string", "description": "Unique name of the component. Also the name of the file of a disk queue.", "x-common": true },
+                "Url": { "type": "string", "default": "bolt://localhost:7687", "description": "Address of the server", "x-common": true },
+                "Username": { "type": "string", "default": "neo4j", "x-common": true },
+                "Password": { "type": "string", "default": "password", "format": "password", "x-common": true },
+                "Logging": { "$ref": "#/definitions/Logging", "x-common": true },
+                "Schemas": { "$ref": "#/definitions/Schemas", "x-common": true },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
-                "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },   
-                "Url": { "type": "string", "default": "bolt://localhost:7687" },
-                "Username": { "type": "string" },
-                "Password": { "type": "string" },
-                "Schemas": {
-                    "$ref": "#/definitions/Schemas"
-                }                
+                "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" }
             },
-            "required": ["Id", "Url"]
+            "required": ["Id", "Url"],
+            "title": "Neo4j Logger",
+            "description": "Writes values and the nodes of OPC UA servers to the graph database Neo4j"
         },
         "OpenSearchLogger": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {  
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
+            "properties": {
+                "Id": { "type": "string", "description": "Unique name of the component. Also the name of the file of a disk queue.", "x-common": true },
+                "Host": { "type": "string", "default": "http://localhost", "description": "Address of the server with http:// or https://, but without the port", "x-common": true },
+                "Port": { "type": "integer", "default": 9200, "description": "Port of the server", "minimum": 0, "maximum": 65535, "x-common": true },
+                "Username": { "type": "string", "default": "", "x-common": true },
+                "Password": { "type": "string", "default": "", "format": "password", "x-common": true },
+                "Index": { "type": "string", "default": "gateway", "description": "First part of the name of the index, year and month are appended", "x-common": true },
+                "Logging": { "$ref": "#/definitions/Logging", "x-common": true },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },
-                "FillGaps": {
-                    "type": "boolean",
-                    "default": true,
-                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
-                },
-                "Host": { "type": "string", "default": "http://localhost" },
-                "Port": { "type": "integer", "default": 9200 },
-                "Username": { "type": "string", "default": "" },
-                "Password": { "type": "string", "default": "" },
-                "Index": { "type": "string", "default": "gateway" }
+                "FillGaps": { "type": "boolean", "default": true, "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it" }
             },
-            "required": ["Id", "Host", "Index"]
-        }, 
+            "required": ["Id", "Host", "Index"],
+            "title": "OpenSearch Logger",
+            "description": "Writes values to OpenSearch"
+        },
         "ImplyLogger": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {  
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
+            "properties": {
+                "Id": { "type": "string", "description": "Unique name of the component. Also the name of the file of a disk queue.", "x-common": true },
+                "Host": { "type": "string", "description": "Name of the API host without https://", "x-common": true },
+                "ApiKey": { "type": "string", "format": "password", "x-common": true },
+                "ProjectId": { "type": "string", "description": "ID of the project", "x-common": true },
+                "ConnectionName": { "type": "string", "default": "gateway", "description": "Name of the push connection", "x-common": true },
+                "DataSource": { "type": "string", "default": "gateway", "description": "Name of the table", "x-common": true },
+                "Logging": { "$ref": "#/definitions/Logging", "x-common": true },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "WriteParameters": { "$ref": "#/definitions/LoggerWriteParameters" },
-                "Logging": {  "$ref": "#/definitions/Logging" },
-                "FillGaps": {
-                    "type": "boolean",
-                    "default": true,
-                    "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it"
-                },
-                "Host": { "type": "string", "default": "domain.region.provider.api.imply.io" },
-                "ApiKey": { "type": "string", "default": ""},
-                "ProjectId": { "type": "string", "default": ""},
-                "ConnectionName": { "type": "string", "default": "gateway"},
-                "DataSource": { "type": "string", "default": "gateway"}
-
+                "FillGaps": { "type": "boolean", "default": true, "description": "Take the values that an OPC UA driver has missed during a connection loss, if its HistoryParameters allow it" }
             },
-            "required": ["Id", "Host", "ApiKey", "ProjectId"]
-        },     
+            "required": ["Id", "Host", "ApiKey", "ProjectId"],
+            "title": "Imply Logger",
+            "description": "Writes values to Imply"
+        },
         "KafkaPublisherConfigs": {
             "type": "object",
             "additionalProperties": true,
-            "properties": {             
-                "batch.size": {
-                    "type": "integer"
-                },
-                "enable.auto.commit": {
-                    "type": "boolean"
-                },
-                "auto.commit.interval.ms": {
-                    "type": "integer"
-                }
+            "properties": {
+                "batch.size": { "type": "integer" },
+                "enable.auto.commit": { "type": "boolean" },
+                "auto.commit.interval.ms": { "type": "integer" }
             },
-            "required": [
-            ],
-            "title": "Configs"
+            "required": [],
+            "title": "Configs",
+            "description": "Settings of the Kafka producer, for example acks or compression.type"
         },
         "Logging": {
             "type": "array",
-            "items": {
-                "anyOf": [                    
-                    {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "properties": {
-                            "Topic": {
-                                "type": "string"
-                            },
-                            "Target": {
-                                "type": "string"
-                            }
-                        },
-                        "required": [
-                            "Topic"
-                        ],
-                        "title": "Logging"
-                    }
-                    ,
-                    {
-                        "type": "null"
-                    }
-                ]
-            }
+            "items": { "anyOf": [{"type": "object", "additionalProperties": false, "properties": {"Topic": {"type": "string", "description": "Topic of a driver, for example opc/plant/path/Objects/Tank/# or mqtt/broker/path/sensors/+"}, "Target": {"type": "string", "description": "Only for MQTT: topic of the message. With a # at the end of both, the rest of the path is appended."}}, "required": ["Topic"], "title": "Topic"}, {"type": "null"}] },
+            "description": "Values that the logger writes"
         },
         "LoggerWriteParameters": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "QueueType": {
-                    "type": "string",
-                    "default": "MEMORY",
-                    "enum": ["MEMORY", "DISK"]
-                },
-                "QueueSize": {
-                    "type": "integer",
-                    "default": 10000,
-                    "description": "Number of values for MEMORY, size of the file in bytes for DISK"
-                },
-                "BlockSize": {
-                    "type": "integer"
-                },
-                "DiskPath": {
-                    "type": "string",
-                    "default": ".",
-                    "description": "Path for disk storage"
-                }
+                "QueueType": { "type": "string", "default": "MEMORY", "enum": ["MEMORY", "DISK"], "description": "With DISK the values survive a restart" },
+                "QueueSize": { "type": "integer", "default": 10000, "description": "Number of values for MEMORY, size of the file in bytes for DISK" },
+                "BlockSize": { "type": "integer", "default": 2000, "description": "Largest number of values that are written at once" },
+                "DiskPath": { "type": "string", "default": ".", "description": "Directory for the file of the queue with DISK, it must exist" }
             },
-            "required": [
-            ],
-            "title": "LoggerWriteParameters"
-        },        
+            "required": [],
+            "title": "LoggerWriteParameters",
+            "description": "Queue for values that are not written yet"
+        },
         "GraphQLServer": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "Id": { "type": "string" },
-                "Host": { "type": "string", "default": "0.0.0.0" },
-                "Port": {
-                    "description": "Default: 4000",
-                    "type": "integer"
-                },
-                "Enabled": {
-                    "type": "boolean"
-                },
-                "LogLevel": {
-                    "$ref": "#/definitions/LogLevel"
-                },
+                "Id": { "type": "string", "description": "Unique name of the component. Without it a random one is generated.", "x-common": true },
+                "Host": { "type": "string", "default": "0.0.0.0", "description": "Address on which the server listens, 127.0.0.1 for access only from this computer", "x-common": true },
+                "Port": { "description": "Port of the server", "type": "integer", "default": 4000, "minimum": 0, "maximum": 65535, "x-common": true },
+                "AuthEnabled": { "type": "boolean", "default": true, "description": "Requests need a login. With false everybody who reaches the port can read and write values.", "x-common": true },
+                "JWTSecret": { "type": "string", "description": "Key for the tokens of the login, at least 32 characters. The environment variable JWT_SECRET has priority. Without both the users must sign in again after each start.", "format": "password" },
                 "DashboardEnabled": { "type": "boolean", "default": true, "description": "Offer the web page with the state of the gateway on /ui/" },
+                "DashboardConfiguration": { "type": "boolean", "default": false, "description": "Administrators can change the configuration in the web page. Needs AuthEnabled and a password in the environment variable ADMIN_PASSWORD that is not changeme." },
+                "Schemas": { "$ref": "#/definitions/Schemas" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
+                "LogLevel": { "$ref": "#/definitions/LogLevel" },
                 "MetricsEnabled": { "type": "boolean", "default": true, "description": "Offer metrics for Prometheus on /metrics" },
                 "LastValueEnabled": { "type": "boolean", "default": true, "description": "Send the last known value to new subscribers" },
-                "AuthEnabled": { "type": "boolean", "default": true },
-                "JWTSecret": { "type": "string" },
-                "WriteSchemaToFile": {
-                    "type": "boolean"
-                },
-                "Schemas": {
-                    "$ref": "#/definitions/Schemas"
-                }
+                "WriteSchemaToFile": { "type": "boolean", "default": false, "description": "Write the GraphQL schema to a file, only to search for errors" }
             },
-            "required": [
-                "Port"
-            ],
-            "title": "GraphQL Server"
-        },        
+            "required": ["Port"],
+            "title": "GraphQL Server",
+            "description": "Lets clients read, write and subscribe values with GraphQL. It also serves the dashboard."
+        },
         "MqttServer": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "Id": { "type": "string" },
-                "Enabled": { "type": "boolean" },
-                "Port": { "type": "integer", "default": 1883 },
-                "Host": { "type": "string", "deafult": "0.0.0.0" },
-                "MaxMessageSizeKb": { "type": "integer" },
-                "MaxInflightMessages": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 10 },
-                "MaxQueuedMessages": { "type": "integer", "minimum": 1, "default": 10000 },
+                "Id": { "type": "string", "description": "Unique name of the component. Without it a random one is generated.", "x-common": true },
+                "Host": { "type": "string", "default": "0.0.0.0", "description": "Address on which the server listens, 127.0.0.1 for access only from this computer", "x-common": true },
+                "Port": { "type": "integer", "default": 1883, "description": "Port of the server", "minimum": 0, "maximum": 65535, "x-common": true },
+                "Websocket": { "type": "boolean", "default": false, "description": "Accept only connections with WebSocket, for example of web pages", "x-common": true },
+                "Username": { "type": "string", "description": "Clients must use it. Without user name and password everybody can connect.", "x-common": true },
+                "Password": { "type": "string", "format": "password", "x-common": true },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
+                "MaxMessageSizeKb": { "type": "integer", "default": 8, "description": "Largest message in KB" },
+                "MaxInflightMessages": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 10, "description": "Messages to one client that can wait for an acknowledgement at the same time, with QoS 1 and 2" },
+                "MaxQueuedMessages": { "type": "integer", "minimum": 1, "default": 10000, "description": "Further messages that are kept for one client. If there are more, they are lost." },
                 "LastValueEnabled": { "type": "boolean", "default": true, "description": "Send the last known value to new subscribers" },
-                "Username": { "type": "string" },
-                "Password": { "type": "string" },
-                "LogLevel": { "$ref": "#/definitions/LogLevel" },
-                "Websocket": { "type": "boolean", "default": false }
+                "LogLevel": { "$ref": "#/definitions/LogLevel" }
             },
-            "required": [                
-            ],
-            "title": "Mqtt Server"
+            "required": [],
+            "title": "MQTT Server",
+            "description": "Lets MQTT clients subscribe and write the values of all drivers"
         },
         "OpcUaServer": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "Id": { "type": "string" },
-                "Port": {
-                    "description": "Default: 4840",
-                    "type": "integer"
-                },
-                "Path": {
-                    "description": "Default: server",
-                    "type": "string"
-                },
-                "Enabled": {
-                    "type": "boolean"
-                },
-                "LogLevel": { "$ref": "#/definitions/LogLevel" },
-                "BindAddresses": {
-                    "description": "A list of bind hostnames or ip addresses.",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },                
-                "EndpointAddresses": {
-                    "description": "A list of endpoint hostnames or ip addresses.",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "Topics": {
-                    "$ref": "#/definitions/OpcUaServerTopics"
-                }
-            }
-        }, 
+                "Id": { "type": "string", "description": "Unique name of the component. Without it a random one is generated.", "x-common": true },
+                "Port": { "description": "Port of the server", "type": "integer", "default": 4840, "minimum": 0, "maximum": 65535, "x-common": true },
+                "Path": { "description": "Last part of the address, for example opc.tcp://gateway:4840/server", "type": "string", "default": "server" },
+                "Topics": { "$ref": "#/definitions/OpcUaServerTopics", "x-common": true },
+                "BindAddresses": { "description": "Addresses on which the server listens", "type": "array", "items": { "type": "string" }, "default": ["0.0.0.0"] },
+                "EndpointAddresses": { "description": "Host names or IP addresses that clients use to connect. Without it the ones of the computer are used.", "type": "array", "items": { "type": "string" } },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
+                "LogLevel": { "$ref": "#/definitions/LogLevel" }
+            },
+            "title": "OPC UA Server",
+            "description": "Offers values of the drivers to OPC UA clients"
+        },
         "OpcUaServerTopics": {
             "type": "array",
             "items": {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "Topic": {
-                        "type": "string"
-                    }
+                    "Topic": { "type": "string", "description": "Topic of a driver, for example opc/plant/path/Objects/Tank/# or mqtt/broker/path/sensors/+" }
                 },
-                "required": [
-                    "Topic"
-                ],
+                "required": ["Topic"],
                 "title": "Topic"
-            }
+            },
+            "description": "Values that clients can see"
         },
         "BacNetServerTopics": {
             "type": "array",
@@ -518,382 +343,201 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "Topic": {
-                        "type": "string"
-                    },
-                    "ObjectId": {
-                        "type": "integer",
-                        "description": "Fixed BACnet analog-value instance number. If omitted, a hash-based ID is generated."
-                    }
+                    "Topic": { "type": "string", "description": "Topic of a driver, for example opc/plant/path/Objects/Tank/# or mqtt/broker/path/sensors/+" },
+                    "ObjectId": { "type": "integer", "description": "Fixed BACnet analog-value instance number. If omitted, a hash-based ID is generated." }
                 },
-                "required": [
-                    "Topic"
-                ],
+                "required": ["Topic"],
                 "title": "BacNetTopic"
-            }
+            },
+            "description": "Values that clients can see"
         },
         "BacNetServer": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "Id": { "type": "string" },
-                "Enabled": { "type": "boolean" },
+                "Id": { "type": "string", "description": "Unique name of the component. Without it a random one is generated.", "x-common": true },
+                "DeviceId": { "type": "integer", "default": 1234, "description": "Number of the BACnet device, it must be unique in the network", "minimum": 0, "maximum": 4194303, "x-common": true },
+                "DeviceName": { "type": "string", "default": "Automation Gateway BACnet Server", "description": "Name of the BACnet device", "x-common": true },
+                "Port": { "type": "integer", "default": 47808, "description": "UDP port of BACnet/IP", "minimum": 0, "maximum": 65535, "x-common": true },
+                "Topics": { "$ref": "#/definitions/BacNetServerTopics", "x-common": true },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
                 "LogLevel": { "$ref": "#/definitions/LogLevel" },
-                "DeviceId": {
-                    "type": "integer",
-                    "default": 1234,
-                    "description": "Unique BACnet device instance number (0-4194303)"
-                },
-                "Port": {
-                    "type": "integer",
-                    "default": 47808,
-                    "description": "BACnet/IP port (default 47808 = 0xBAC0)"
-                },
-                "BindAddress": {
-                    "type": "string",
-                    "default": "0.0.0.0",
-                    "description": "Local address to bind to"
-                },
-                "BroadcastAddress": {
-                    "type": "string",
-                    "default": "255.255.255.255",
-                    "description": "Broadcast address for BACnet/IP"
-                },
-                "DeviceName": {
-                    "type": "string",
-                    "default": "Automation Gateway BACnet Server",
-                    "description": "BACnet device object name"
-                },
-                "AnnounceInterval": {
-                    "type": "integer",
-                    "default": 60,
-                    "description": "Interval in seconds to broadcast I-Am announcements (0 = disabled)"
-                },
-                "Topics": {
-                    "$ref": "#/definitions/BacNetServerTopics"
-                }
+                "BindAddress": { "type": "string", "default": "0.0.0.0", "description": "Address on which the server listens" },
+                "BroadcastAddress": { "type": "string", "default": "255.255.255.255", "description": "Broadcast address of the network" },
+                "AnnounceInterval": { "type": "integer", "default": 60, "description": "Interval in seconds in which the device reports itself (I-Am), 0 for never" }
             },
-            "required": [
-                "Id"
-            ],
-            "title": "BACnet Server"
+            "required": ["Id"],
+            "title": "BACnet Server",
+            "description": "Offers values of the drivers to BACnet clients"
         },
         "MqttClient": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" } },
-                "Id": { "type": "string" },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": { "type": "boolean" },
-                "LogLevel": { "$ref": "#/definitions/LogLevel" },
-                "Host": { "type": "string" },
-                "Port": { "type": "integer" },
-                "Username": { "type": "string" },
-                "Password": { "type": "string" },                  
-                "MaxMessageSizeKb": { "type": "integer" },
-                "Ssl": { "type": "boolean" },
-                "TrustAll": { "type": "boolean", "default": true, "description": "Accept every certificate and do not check the host name." },
-                "ClientId": { "type": "string" },
-                "CleanSession": { "type": "boolean" },
-                "Qos": { "type": "integer" },
-                "Retained": { "type": "boolean" },
-                "ReconnectInterval": { "type": "integer", "default": 5000, "description": "Reconnect Interval (ms)" },
-                "Format": { "type": "string", "enum": ["Raw", "Json", "SparkplugB"]},
+                "Id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$", "description": "Unique name of the component. It is part of the topics, so use only letters, digits and _, and start with a letter.", "x-common": true },
+                "Host": { "type": "string", "default": "localhost", "description": "Name or IP address of the broker", "x-common": true },
+                "Port": { "type": "integer", "default": 1883, "description": "Port of the broker, usually 8883 with Ssl", "minimum": 0, "maximum": 65535, "x-common": true },
+                "Ssl": { "type": "boolean", "default": false, "description": "Encrypt the connection with TLS. The broker usually has another port for it, 8883.", "x-common": true },
+                "TrustAll": { "type": "boolean", "default": true, "description": "Accept every certificate and do not check the host name" },
+                "Username": { "type": "string", "x-common": true },
+                "Password": { "type": "string", "format": "password", "x-common": true },
+                "Format": { "type": "string", "enum": ["Raw", "Json", "SparkplugB"], "default": "Json", "description": "How the messages are decoded. For your own JSON messages use Json with CustomJson.", "x-common": true },
                 "CustomJson": {
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                        "Value": { 
-                            "type": "string",
-                            "description": "JSON-Path to value."
-                        },
-                        "TimestampMs": { 
-                            "type": "string",
-                            "description": "JSON-Path to timestamp in ms since epoch."
-                        },
-                        "TimestampIso": { 
-                            "type": "string" ,
-                            "description": "JSON-Path to timestamp in ISO 8601 format."
-                        }
-                    }
-                }
+                        "Value": { "type": "string", "description": "Path to the value, for example reading.temperature or readings[0].value", "default": "Value" },
+                        "TimestampMs": { "type": "string", "description": "Path to the time in ms since 1970" },
+                        "TimestampIso": { "type": "string", "description": "Path to the time in ISO 8601 format, only used without TimestampMs" }
+                    },
+                    "description": "Where the value and its time are in your own JSON messages, only with the format Json"
+                },
+                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" }, "description": "Addresses that are subscribed at the start, without protocol and Id. For example path/sensors/temperature" },
+                "ClientId": { "type": "string", "description": "Without it a random one is used. Set it with CleanSession false." },
+                "CleanSession": { "type": "boolean", "default": true, "description": "With false the broker keeps the session during a connection loss" },
+                "Qos": { "type": "integer", "default": 0, "description": "Quality of service: 0 at most once, 1 at least once, 2 exactly once", "enum": [0, 1, 2] },
+                "Retained": { "type": "boolean", "default": false, "description": "Written values are kept by the broker for new subscribers" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
+                "LogLevel": { "$ref": "#/definitions/LogLevel" },
+                "MaxMessageSizeKb": { "type": "integer", "default": 8, "description": "Largest message in KB" },
+                "ReconnectInterval": { "type": "integer", "default": 5000, "description": "Time between two attempts to connect in ms" }
             },
-            "required": [
-                "Id",
-                "Host",
-                "Port"
-            ],
-            "title": "MqttClient"
-        },        
+            "required": ["Id", "Host", "Port"],
+            "title": "MqttClient",
+            "description": "Connects to an MQTT broker"
+        },
         "OpcUaClient": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" } },
-                "Id": {
-                    "type": "string"
-                },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": {
-                    "type": "boolean"
-                },
-                "LogLevel": {
-                    "$ref": "#/definitions/LogLevel"
-                },
-                "EndpointUrl": {
-                    "type": "string"
-                },
-                "UpdateEndpointUrl": {
-                    "type": "boolean"
-                },
-                "SecurityPolicy": {
-                    "type": "string",
-                    "enum": [
-                        "None",
-                        "Basic256Sha256",
-                        "Basic256",
-                        "Basic128Rsa15",
-                        "Aes256_Sha256_RsaPss",
-                        "Aes128_Sha256_RsaOaep"
-                    ]
-                },
-                "SecurityPolicyUri": {
-                    "type": "string",
-                    "enum": [
-                        "http://opcfoundation.org/UA/SecurityPolicy#None",
-                        "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256",
-                        "http://opcfoundation.org/UA/SecurityPolicy#Basic256",
-                        "http://opcfoundation.org/UA/SecurityPolicy#Basic128Rsa15",
-                        "http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss",
-                        "http://opcfoundation.org/UA/SecurityPolicy#Aes128_Sha256_RsaOaep"
-                    ]
-                },
-                "KeepAliveFailuresAllowed": {
-                    "type": "integer"
-                },
-                "SubscriptionSamplingInterval": {
-                    "type": "number"
-                },
-                "WriteSchemaToFile": {
-                    "type": "boolean"
-                },
-                "BrowseProperties": {
-                    "description": "Wildcards in paths also deliver properties. Default: false",
-                    "type": "boolean",
-                    "default": false
-                },
-                "UsernameProvider": {
-                    "$ref": "#/definitions/OpcUaClientUsernameProvider"
-                },
-                "WriteParameters": {
-                    "$ref": "#/definitions/OpcUaClientWriteParameters"
-                },
-                "MonitoringParameters": {
-                    "$ref": "#/definitions/OpcUaClientMonitoringParameters"
-                },
-                "HistoryParameters": {
-                    "$ref": "#/definitions/OpcUaClientHistoryParameters"
-                },
-                "ConnectTimeout": {
-                    "type": "integer"
-                },
-                "RequestTimeout": {
-                    "type": "integer"
-                },
+                "Id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$", "description": "Unique name of the component. It is part of the topics, so use only letters, digits and _, and start with a letter.", "x-common": true },
+                "EndpointUrl": { "type": "string", "description": "Address of the OPC UA server, for example opc.tcp://192.168.1.10:4840", "x-common": true },
+                "SecurityPolicy": { "type": "string", "enum": ["None", "Basic256Sha256", "Basic256", "Basic128Rsa15", "Aes256_Sha256_RsaPss", "Aes128_Sha256_RsaOaep"], "description": "The server must offer it. Without it every policy is accepted.", "x-common": true },
+                "SecurityPolicyUri": { "type": "string", "enum": ["http://opcfoundation.org/UA/SecurityPolicy#None", "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256", "http://opcfoundation.org/UA/SecurityPolicy#Basic256", "http://opcfoundation.org/UA/SecurityPolicy#Basic128Rsa15", "http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss", "http://opcfoundation.org/UA/SecurityPolicy#Aes128_Sha256_RsaOaep"], "description": "The same as SecurityPolicy, but as a URI. It is only used without SecurityPolicy." },
+                "UpdateEndpointUrl": { "type": "boolean", "default": false, "description": "Use the host and port of EndpointUrl if the server reports an address that is not reachable. EndpointUrl needs a port then." },
+                "UsernameProvider": { "$ref": "#/definitions/OpcUaClientUsernameProvider", "x-common": true },
+                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" }, "description": "Addresses that are subscribed at the start, without protocol and Id. For example node/i=2258 or path/Objects/Tank/#" },
+                "MonitoringParameters": { "$ref": "#/definitions/OpcUaClientMonitoringParameters" },
+                "WriteParameters": { "$ref": "#/definitions/OpcUaClientWriteParameters" },
+                "HistoryParameters": { "$ref": "#/definitions/OpcUaClientHistoryParameters" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
+                "LogLevel": { "$ref": "#/definitions/LogLevel" },
+                "KeepAliveFailuresAllowed": { "type": "integer", "default": 0, "description": "Number of failed checks of the connection that are allowed in a row" },
+                "SubscriptionSamplingInterval": { "type": "number", "default": 0.0, "description": "Requested interval of the subscription in ms" },
+                "WriteSchemaToFile": { "type": "boolean", "default": false, "description": "Write the browsed nodes to a file, only to search for errors" },
+                "BrowseProperties": { "description": "Wildcards in paths also deliver properties", "type": "boolean", "default": false },
+                "ConnectTimeout": { "type": "integer", "default": 5000, "description": "Time limit for the connection in ms" },
+                "RequestTimeout": { "type": "integer", "default": 5000, "description": "Time limit for a request in ms" },
                 "AddressCache": {
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                        "MaximumSize": {
-                            "type": "integer"
-                        },
-                        "ExpireAfterSeconds": {
-                            "type": "integer"
-                        }
-                    }
+                        "MaximumSize": { "type": "integer", "default": 1000, "description": "Number of paths" },
+                        "ExpireAfterSeconds": { "type": "integer", "default": 60, "description": "A path is removed if it was not used for this time" }
+                    },
+                    "description": "Cache for the nodes of paths"
                 }
             },
-            "required": [
-                "Id",
-                "EndpointUrl"
-            ],
-            "title": "OpcUaClient"
+            "required": ["Id", "EndpointUrl"],
+            "title": "OpcUaClient",
+            "description": "Connects to an OPC UA server"
         },
         "OpcUaClientMonitoringParameters": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "BufferSize": {
-                    "type": "integer"
-                },
-                "SamplingInterval": {
-                    "type": "number"
-                },
-                "DiscardOldest": {
-                    "type": "boolean"
-                },
-                "DataChangeTrigger": {
-                    "type": "string",
-                    "enum": ["Status", "StatusValue", "StatusValueTimestamp"]
-                }
+                "BufferSize": { "type": "integer", "default": 100, "description": "Number of values of a node that the server keeps until the next transfer" },
+                "SamplingInterval": { "type": "number", "default": 0.0, "description": "Requested interval in ms in which the server checks a node" },
+                "DiscardOldest": { "type": "boolean", "default": false, "description": "If the buffer is full, the server removes the oldest value instead of the newest" },
+                "DataChangeTrigger": { "type": "string", "enum": ["Status", "StatusValue", "StatusValueTimestamp"], "default": "StatusValueTimestamp", "description": "Which changes are reported: of the status, also of the value, or also of the source time" }
             },
-            "required": [
-            ],
-            "title": "MonitoringParameters"
+            "required": [],
+            "title": "MonitoringParameters",
+            "description": "How the server observes the nodes"
         },
         "OpcUaClientHistoryParameters": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "FillGaps": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "After a connection loss give the missed values from the history of the server to the loggers"
-                },
-                "MaxGapHours": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "default": 24,
-                    "description": "Only the newest hours of a longer gap are filled"
-                },
-                "ParallelNodes": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "default": 5,
-                    "description": "Number of nodes whose history is read at the same time"
-                },
-                "PageSize": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "default": 1000,
-                    "description": "Number of values in one answer of the server"
-                }
+                "FillGaps": { "type": "boolean", "default": false, "description": "After a connection loss give the missed values from the history of the server to the loggers" },
+                "MaxGapHours": { "type": "integer", "minimum": 1, "default": 24, "description": "Only the newest hours of a longer gap are filled" },
+                "ParallelNodes": { "type": "integer", "minimum": 1, "default": 5, "description": "Number of nodes whose history is read at the same time" },
+                "PageSize": { "type": "integer", "minimum": 1, "default": 1000, "description": "Number of values in one answer of the server" }
             },
             "required": [],
-            "title": "HistoryParameters"
+            "title": "HistoryParameters",
+            "description": "Read missed values from the history of the server after a connection loss"
         },
         "OpcUaClientUsernameProvider": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "Username": {
-                    "type": "string"
-                },
-                "Password": {
-                    "type": "string"
-                }
+                "Username": { "type": "string" },
+                "Password": { "type": "string", "format": "password" }
             },
-            "required": [
-                "Password",
-                "Username"
-            ],
-            "title": "UsernameProvider"
+            "required": ["Password", "Username"],
+            "title": "UsernameProvider",
+            "description": "Login on the server. Leave it out for an anonymous access."
         },
         "OpcUaClientWriteParameters": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "QueueSize": {
-                    "type": "integer"
-                },
-                "BlockSize": {
-                    "type": "integer"
-                },
-                "WithTime": {
-                    "type": "boolean"
-                }
+                "QueueSize": { "type": "integer", "default": 1000, "description": "Number of requests that can wait, further ones fail" },
+                "BlockSize": { "type": "integer", "default": 100, "description": "Number of values in one request to the server" },
+                "WithTime": { "type": "boolean", "default": false, "description": "Send the current time of the gateway with the value. Some servers refuse this." }
             },
-            "required": [
-            ],
-            "title": "WriteParameters"
+            "required": [],
+            "title": "WriteParameters",
+            "description": "How values are written to the server"
         },
         "Plc4xClient": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" } },
-                "Id": {
-                    "type": "string"
-                },
-                "ReadinessCheck": { "type": "boolean", "default": true, "description": "False if /ready should ignore the connection of this component" },
-                "Enabled": {
-                    "type": "boolean"
-                },
-                "Url": {
-                    "type": "string"
-                },
-                "Polling": {
-                    "$ref": "#/definitions/Plc4xClientPolling"
-                },
-                "WriteTimeout": {
-                    "type": "integer",
-                    "description": "Time in ms to wait for the answer to a write of a client, default 250"
-                },
-                "ReadTimeout": {
-                    "type": "integer",
-                    "description": "Time in ms to wait for the answer to a read of a client, default 250"
-                },
-                "LogLevel": {
-                    "type": "string"
-                },
-                "RetryWaitTime": {
-                    "type": "integer",
-                    "description": "Retry to connect after ms"
-                }
+                "Id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$", "description": "Unique name of the component. It is part of the topics, so use only letters, digits and _, and start with a letter.", "x-common": true },
+                "Url": { "type": "string", "description": "Protocol and address of the PLC, for example modbus-tcp://192.168.1.10:502 or s7://192.168.1.10", "x-common": true },
+                "Polling": { "$ref": "#/definitions/Plc4xClientPolling", "x-common": true },
+                "SubscribeOnStartup": { "type": "array", "items": { "type": "string" }, "description": "Addresses that are subscribed at the start, without protocol and Id. For example node/holding-register:1:INT" },
+                "ReadinessCheck": { "type": "boolean", "default": true, "description": "The address /ready checks the connection of this component" },
+                "Enabled": { "type": "boolean", "default": true, "description": "Start the component. With false only its configuration is kept." },
+                "WriteTimeout": { "type": "integer", "description": "Time in ms to wait for the answer to a write of a client", "default": 250 },
+                "ReadTimeout": { "type": "integer", "description": "Time in ms to wait for the answer to a read of a client", "default": 250 },
+                "LogLevel": { "$ref": "#/definitions/LogLevel" },
+                "RetryWaitTime": { "type": "integer", "description": "Time between two attempts to connect in ms", "default": 5000 }
             },
-            "required": [
-                "Id",
-                "Url"
-            ],
-            "title": "Plc4X"
-        },        
+            "required": ["Id", "Url"],
+            "title": "Plc4X",
+            "description": "Connects to PLCs with Apache PLC4X, for example with Modbus or S7"
+        },
         "Plc4xClientPolling": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "Time": {
-                    "description": "Polling time in ms",
-                    "type": "integer"
-                },
-                "Timeout": {
-                    "description": "Timeout time in ms",
-                    "type": "integer"
-                },
-                "OldNew": {
-                    "description": "Old/New comparision",
-                    "type": "boolean"
-                }
+                "Time": { "description": "Interval in ms, 0 for subscriptions if the protocol supports them", "type": "integer", "minimum": 0 },
+                "Timeout": { "description": "A poll that takes longer is logged, in ms. Without it 95 % of Time.", "type": "integer" },
+                "OldNew": { "description": "Publish only values that have changed", "type": "boolean", "default": true }
             },
-            "required": [
-                "Time"
-            ],
-            "title": "Polling"
-        },    
+            "required": ["Time"],
+            "title": "Polling",
+            "description": "Read the values at a fixed interval. Needed for S7."
+        },
         "Schemas": {
             "type": "array",
             "items": {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "System": {
-                        "type": "string"
-                    },
-                    "FieldName": {
-                        "type": "string"
-                    },
-                    "RootNodes": {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
-                    }
+                    "System": { "type": "string", "description": "Id of an OPC UA driver" },
+                    "FieldName": { "type": "string", "default": "DisplayName", "enum": ["DisplayName", "BrowseName"], "description": "Only for GraphQL: which name of a node is used for its field" },
+                    "RootNodes": { "type": "array", "items": { "type": "string" }, "default": ["i=85"], "description": "The nodes below these ones are read" }
                 },
-                "required": [
-                    "System"
-                ],
+                "required": ["System"],
                 "title": "Schema"
-            }            
+            },
+            "description": "OPC UA servers whose nodes are read at the start"
         }
     }
 }

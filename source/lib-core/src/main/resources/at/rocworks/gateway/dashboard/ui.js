@@ -60,7 +60,9 @@ export function fill(node, ...items) {
   to.append(...items.flat(Infinity).filter((x) => x != null && x !== false && x !== ""))
   patch(node, to)
 }
-const alike = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && a.key === b.key
+// A chart is never made out of another element, it would have no function to draw it.
+const alike = (a, b) =>
+  a.nodeType === b.nodeType && a.nodeName === b.nodeName && a.key === b.key && !a.draw === !b.draw
 
 function morph(from, to, changed) {
   if (from.nodeType !== Node.ELEMENT_NODE) {
@@ -99,7 +101,7 @@ function morph(from, to, changed) {
     else from.insertBefore(node, cursor)
     if (update) morph(node, update, changed)
   }
-  if (["INPUT", "SELECT"].includes(from.nodeName) && from.value !== to.value) from.value = to.value
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(from.nodeName) && from.value !== to.value) from.value = to.value
 }
 
 const shapes = {
@@ -129,6 +131,10 @@ const shapes = {
   pulse: "M2 12h5l3-9 4 18 3-9h5",
   signin: "M14 4h6v16h-6M4 12h12m-5-5 5 5-5 5",
   signout: "M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5",
+  add: "M12 5v14M5 12h14",
+  edit: "M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3",
+  remove: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5",
+  save: "M4 4h13l3 3v13H4z M8 4v5h7V4M8 20v-6h8v6",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
 }
 export const icon = (name, size = 17) =>
@@ -175,6 +181,36 @@ export const select = (label, options, value, change) =>
     { "aria-label": label, value, onchange: (e) => change(e.target.value) },
     options.map(([v, text]) => el("option", { value: v }, text))
   )
+
+/** Asks the user in a dialog, the result is true if the action was selected. Escape is the same as "Cancel". */
+export function ask({ title, text, action, danger = false, cancel = "Cancel" }) {
+  return new Promise((resolve) => {
+    const answer = (value, label, cls, autofocus) =>
+      button(label, () => box.close(value), null, cls, { autofocus })
+    const box = el(
+      "dialog",
+      {
+        class: "dialog card",
+        "aria-labelledby": "dialog-title",
+        "aria-describedby": "dialog-text",
+        onclose: () => {
+          box.remove()
+          resolve(box.returnValue === "yes")
+        },
+      },
+      el("h2", { id: "dialog-title" }, title),
+      el("div", { id: "dialog-text", class: "dialog-text" }, text),
+      div(
+        "dialog-foot",
+        answer("no", cancel, "", danger),
+        answer("yes", action, danger ? "danger" : "primary", !danger)
+      )
+    )
+    document.body.append(box)
+    box.showModal()
+  })
+}
+export const openDialog = () => $("dialog[open]")
 
 const format = (v, digits) => v.toLocaleString("en-US", { maximumFractionDigits: digits })
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 })

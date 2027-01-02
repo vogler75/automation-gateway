@@ -7,7 +7,7 @@ Two optional listeners can change the configuration. Both are off by default.
 | `GATEWAY_CONFIG_PORT` | Configuration API: GraphQL on `/graphql` and `/admin/api`, changes components while the gateway is running |
 | `GATEWAY_CONFIG_HTTP` | [Upload page](#upload-page) on `/`, replaces the configuration file |
 
-The [dashboard](dashboard.md) and the [data API](graphql.md) belong to the GraphQL server and are separate from them.
+The [dashboard](dashboard.md#change-the-configuration) can change components too, with `DashboardConfiguration: true` on a GraphQL server. It uses the same operations, but the login of the page, and it needs none of these variables. The [data API](graphql.md) is separate.
 
 ## Access
 
@@ -44,6 +44,9 @@ api 'mutation { writeConfigurationToFile { ok message } }'
 | --- | --- |
 | `createAccessToken`, `deleteAccessToken` | Sign in and out. The token is in `message`. A deleted token is not valid anymore. After a restart with the same `JWT_SECRET` and `ADMIN_PASSWORD` it is valid again until its 30 minutes are over. |
 | `getComponents`, `getMessages` | Shows the components with their configuration, state and log messages |
+| `hasUnsavedChanges` | `true` if the configuration has changed since it was loaded or [saved](#save) for the last time. Generated IDs do not count. |
+| `pageServer` | Only in the dashboard: the `Id` of the GraphQL server that provides the page |
+| `pageServerUpdate` | Only in the dashboard: the result of the last update of this server with `restart: true`. `number` is higher after each one, `error` is null if the new configuration is used. |
 | `createComponent` | Adds a component and starts it, unless `Enabled` is false. `id` is its ID, also if it was generated. |
 | `updateComponent` | Replaces the whole configuration and starts the component again. The ID can't be changed. |
 | `enableComponent`, `disableComponent` | Starts or stops a component and sets `Enabled` |
@@ -67,8 +70,10 @@ api 'mutation { writeConfigurationToFile { ok message } }'
 | 8, 9 | Wrong login, or too many of them |
 | 10 | The file can't be written |
 | 11 | Unexpected error, see the log |
+| 12 | Only in the dashboard: the server of the page can't be disabled or deleted |
 | -1 | `deleteAccessToken`: the token was not valid |
 
+- `restart` is only true in the dashboard, when its own server starts again after the answer. Then `pageServerUpdate` has the result.
 - A server must be able to listen on its port. A driver or logger that can't connect yet is no error, see `connection`.
 - If a new component fails, it is not added. If an update fails, the old configuration is used again.
 - Clients of MQTT, GraphQL, OPC UA and BACnet stay subscribed when a driver is started again, also after an update or when it is created again with the same ID. They get the values that the device sends then, as after a connection loss. Requests for topics that fail are repeated.

@@ -13,6 +13,7 @@ class ComponentException(val error: Error, override val message: String) : Excep
         LoginFailed(8),
         TooManyLogins(9),
         SaveFailed(10),
-        Internal(11)
+        Internal(11),
+        NotAllowed(12)
     }
 }

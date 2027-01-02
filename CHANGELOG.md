@@ -6,10 +6,19 @@
 
 Every GraphQL server now has a web page with the state of the gateway: connections, values per second, lost values, queues, the data flow and the log messages. Open `/ui/` on the port of the GraphQL server, for example `http://127.0.0.1:4000/ui/`. See [Dashboard](doc/dashboard.md).
 
-- **It is on by default.** `DashboardEnabled: false` on the GraphQL server removes it. The page can't change anything.
+- **It is on by default.** `DashboardEnabled: false` on the GraphQL server removes it. By default the page can't change anything.
 - **Check the password.** The page needs the login of the GraphQL server. If `ADMIN_PASSWORD` is not set, the user `admin` has the password `changeme`. This was the case before, but with the page it is easier to find.
 - **Queries:** The data is also available [with GraphQL](doc/graphql.md#read-the-state-of-the-gateway): `Gateway`, `Components`, `ComponentHistory`, `GatewayHistory` and `Messages`.
 - **Login:** `POST /auth/refresh` returns a new token for a valid one, up to 12 hours after the login.
+
+### Changes of the configuration in the dashboard
+
+With `DashboardConfiguration: true` on a GraphQL server, administrators can add, change, disable and delete components in the [dashboard](doc/dashboard.md#change-the-configuration), and save the configuration to the file.
+
+- **It is off by default.** It needs `AuthEnabled` and an `ADMIN_PASSWORD` that is not `changeme`. Otherwise it stays off and the log shows the reason.
+- **Sign out:** `POST /auth/logout` now makes the token invalid. A removed administrator can't manage users anymore with a token that he still has.
+- **Configuration API:** The new query `hasUnsavedChanges` tells if there are changes that are not in the file.
+- **JSON schema:** `doc/yaml-json-schema.json` now has descriptions and default values for nearly all settings. Editors show them too.
 
 ### Errors at the start of a component are shown
 

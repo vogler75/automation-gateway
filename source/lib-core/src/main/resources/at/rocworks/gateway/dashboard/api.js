@@ -21,6 +21,7 @@ function store(value) {
   }
 }
 export const user = () => session?.username
+export const isAdmin = () => Boolean(session?.roles?.includes("admin"))
 export const signOut = () => {
   if (session) request("../auth/logout", { method: "POST" }).catch(() => {})
   store(null)
@@ -53,16 +54,17 @@ function keep(answer) {
   store({
     token: answer.access_token,
     username: answer.username,
+    roles: answer.roles,
     lifetime,
     expires: Date.now() + lifetime,
   })
 }
 
-/** True if the GraphQL server needs a login. */
-export async function authEnabled() {
+/** Tells without a login if one is needed (authEnabled), and if administrators can change the configuration. */
+export async function info() {
   const response = await request("info.json")
   if (!response.ok) throw failure("HTTP", "The gateway answered with the status " + response.status + ".")
-  return (await json(response)).authEnabled !== false
+  return json(response)
 }
 
 export async function signIn(username, password) {
@@ -98,19 +100,37 @@ export function renew() {
   return renewal
 }
 
-export async function query(text, variables = {}, timeout) {
+/** A request that needs the login. */
+async function authorized(path, options, rejected = [401, 403]) {
   await renew()
-  const response = await request("../graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query: text, variables }),
-    timeout,
-  })
-  if ([401, 403].includes(response.status))
+  const response = await request(path, options)
+  if (rejected.includes(response.status))
     throw failure("AUTH", session ? "Your session has ended. Please sign in again." : "")
   if (response.status === 503) throw failure("STARTING", "The gateway is starting.")
-  if (!response.ok) throw failure("HTTP", "The gateway answered with the status " + response.status + ".")
-  const { data, errors } = await json(response)
+  if (response.status === 403) throw failure("DENIED", (await json(response)).message)
+  if (!response.ok)
+    throw Object.assign(failure("HTTP", "The gateway answered with the status " + response.status + "."), {
+      status: response.status,
+    })
+  return json(response)
+}
+async function graphql(path, text, variables, timeout, rejected) {
+  const { data, errors } = await authorized(
+    path,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: text, variables }),
+      timeout,
+    },
+    rejected
+  )
   if (errors?.length) throw failure("QUERY", errors.map((e) => e.message).join("\n"))
   return data
 }
+export const query = (text, variables = {}, timeout) => graphql("../graphql", text, variables, timeout)
+
+/** The same for the configuration, only for administrators. The status 403 is not the end of the session there. */
+export const configure = (text, variables = {}, timeout) =>
+  graphql("config", text, variables, timeout, [401])
+export const configSchema = () => authorized("config/schema.json", {}, [401])

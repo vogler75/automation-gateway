@@ -13,7 +13,7 @@ import java.util.logging.Logger
  * Provides:
  * - POST /auth/login - Authenticate and receive JWT token
  * - POST /auth/refresh - Receive a new token for a valid one
- * - POST /auth/logout - Invalidate token (client-side)
+ * - POST /auth/logout - Invalidate the token
  * - GET /auth/me - Get current user info
  * - POST /auth/users - Create new user (admin only)
  * - DELETE /auth/users/:username - Remove user (admin only)
@@ -108,20 +108,21 @@ class AuthController(
 
     /**
      * POST /auth/logout
-     * In a stateless JWT system, logout is client-side (delete token).
-     * This endpoint can be used for logging/auditing.
+     * The token is not valid anymore, until the server is started again.
      */
     private fun handleLogout(context: RoutingContext) {
-        val userContext = JWTAuthHandler.getUserContext(context)
-        if (userContext != null) {
-            logger.info("User logged out: ${userContext.username}")
-        }
+        val username = JWTAuthHandler.requireUserContext(context).username
+        authService.revoke(JWTAuthHandler.requireToken(context))
+            .onSuccess {
+                logger.info("User logged out: $username")
+                sendJson(context, 200, JsonObject().put("message", "Logout successful"))
+            }
+            .onFailure { sendError(context, 401, "Unauthorized") } // it has ended in the meantime
+    }
 
-        val response = JsonObject()
-            .put("message", "Logout successful")
-            .put("note", "Please delete the access token on the client side")
-
-        sendJson(context, 200, response)
+    /** Not only the roles of the token, otherwise a removed administrator could add himself again. */
+    private fun requireAdmin(context: RoutingContext) {
+        if (!authService.hasRole(JWTAuthHandler.requireUserContext(context), "admin")) throw AuthorizationException("Insufficient permissions")
     }
 
     /**
@@ -152,7 +153,7 @@ class AuthController(
     private fun handleCreateUser(context: RoutingContext) {
         try {
             // Check admin permission
-            JWTAuthHandler.requireRole(context, "admin")
+            requireAdmin(context)
 
             val body = context.body().asJsonObject()
             if (body == null) {
@@ -203,7 +204,7 @@ class AuthController(
     private fun handleDeleteUser(context: RoutingContext) {
         try {
             // Check admin permission
-            JWTAuthHandler.requireRole(context, "admin")
+            requireAdmin(context)
 
             val username = context.pathParam("username")
 

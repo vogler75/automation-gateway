@@ -7,9 +7,12 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 
-/** The web page of a GraphQL server with its queries. The queries are also there if the page is disabled, but without a history. */
-class Dashboard(config: JsonObject, logger: Logger) {
-    private val routes = if (config.getBoolean("DashboardEnabled", true)) DashboardRoutes(config.getBoolean("AuthEnabled", true)) else null
+/**
+ * The web page of a GraphQL server with its queries. The queries are also there if the page is disabled, but without a history.
+ * @param hasConfiguration True if the page can change the configuration, see [DashboardConfigRoutes]
+ */
+class Dashboard(config: JsonObject, logger: Logger, val hasConfiguration: Boolean) {
+    private val routes = if (config.getBoolean("DashboardEnabled", true)) DashboardRoutes(config.getBoolean("AuthEnabled", true), hasConfiguration) else null
     private val sampler = if (routes != null) DashboardSampler(logger) else null
 
     // Not the workers of Vert.x, they can all be busy with drivers that can't connect

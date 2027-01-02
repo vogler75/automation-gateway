@@ -23,11 +23,11 @@ Check the active file and startup messages. A driver connects outward. Changing 
 
 ## Configuration administration
 
-The [configuration API and the upload page](configuration-api.md) can change the gateway. Both are off by default.
+The [configuration API and the upload page](configuration-api.md) can change the gateway, and the [dashboard](dashboard.md#change-the-configuration) with `DashboardConfiguration: true`. All are off by default.
 
 - They need `ADMIN_PASSWORD` and do not start without it.
-- They only listen on 127.0.0.1 unless you set `GATEWAY_CONFIG_HOST`. Who can use them controls the gateway, so do not open them for untrusted networks. They use HTTP without encryption.
-- Changes with the API are lost at the next start until they are saved. An uploaded file needs a restart.
+- The API and the upload page only listen on 127.0.0.1 unless you set `GATEWAY_CONFIG_HOST`. The dashboard uses the `Host` of its GraphQL server. Who can use them controls the gateway, so do not open them for untrusted networks. They use HTTP without encryption.
+- Changes with the API or the dashboard are lost at the next start until they are saved. An uploaded file needs a restart.
 
 ## Monitor an installation
 

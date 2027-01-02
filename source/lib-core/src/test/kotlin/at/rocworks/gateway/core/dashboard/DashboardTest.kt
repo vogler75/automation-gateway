@@ -147,7 +147,7 @@ class DashboardTest {
             assertEquals("/ui/", URI("http://h$it").resolve(response.header("Location")!!).path, it)
         }
         get("/ui/info.json").let {
-            assertEquals("""{"authEnabled":true}""", it.body())
+            assertEquals("""{"authEnabled":true,"configuration":false}""", it.body())
             assertEquals("application/json", it.header("Content-Type"))
             checkHeaders(it)
         }
@@ -156,7 +156,7 @@ class DashboardTest {
     @Test
     fun `nothing else is served`() {
         start()
-        assertEquals("""{"authEnabled":false}""", get("/ui/info.json").body())
+        assertEquals("""{"authEnabled":false,"configuration":false}""", get("/ui/info.json").body())
         listOf("x", "../version.properties", "%2e%2e/version.properties", "..%2fversion.properties", "//index.html", "index.html/", "INDEX.HTML", "%00").forEach { name ->
             // The Java client would change some of these paths
             val status = Socket(InetAddress.getLoopbackAddress(), port).use {
@@ -199,7 +199,7 @@ class DashboardTest {
     fun `the page is there while the schema is not ready`() {
         start(JsonObject().put("Schemas", list(JsonObject().put("System", "missing$unique"))))
         assertEquals(200, get("/ui/").statusCode())
-        assertEquals("""{"authEnabled":false}""", get("/ui/info.json").body())
+        assertEquals("""{"authEnabled":false,"configuration":false}""", get("/ui/info.json").body())
         assertEquals(503, post("/graphql", JsonObject().put("query", "{ __typename }")).statusCode())
     }
 

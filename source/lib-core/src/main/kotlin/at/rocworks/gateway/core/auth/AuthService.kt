@@ -182,6 +182,9 @@ class AuthService(
         null
     }
 
+    /** The roles in a token can be old. True if the user still exists and has the role now. */
+    fun hasRole(context: UserContext, role: String): Boolean = users[context.username]?.roles?.contains(role) == true
+
     /**
      * Extract user context from validated claims.
      */

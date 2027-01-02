@@ -40,7 +40,7 @@ object GatewayProcess {
             repeat(3) { Vertx.vertx().also { GatewayShutdown(it).register() }.close().toCompletionStage().toCompletableFuture().get() }
             vertx.close()
             Logger.getLogger("test").info("closed")
-        } else Common.initGateway(args, vertx, Component::defaultFactory)
+        } else Common.initGateway(args, vertx, factory = Component::defaultFactory)
     }
 }
 

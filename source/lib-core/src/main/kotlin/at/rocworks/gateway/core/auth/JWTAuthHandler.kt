@@ -45,6 +45,10 @@ class JWTAuthHandler(
                 ?: throw AuthenticationException("User context not found - authentication required")
         }
 
+        /** The token of a request that was accepted */
+        fun requireToken(context: RoutingContext): String =
+            context.request().getHeader(AUTHORIZATION_HEADER)?.removePrefix(BEARER_PREFIX) ?: throw AuthenticationException("Token not found")
+
         fun requireRole(context: RoutingContext, role: String) {
             val userContext = requireUserContext(context)
             if (!userContext.hasRole(role)) {

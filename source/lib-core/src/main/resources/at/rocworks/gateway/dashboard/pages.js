@@ -40,6 +40,7 @@ import {
   messages,
 } from "./store.js"
 import { lineChart, sparkline } from "./charts.js"
+import { actionError, canConfigure, componentActions, isPageServer } from "./config.js"
 import { flow, issues, sorted, stateIcon } from "./flow.js"
 
 let minutes = 15 // the time range of all charts
@@ -91,8 +92,13 @@ const nothing = () =>
   empty(
     "flow",
     "No components yet",
-    "The gateway runs, but its configuration has no drivers, loggers or servers. Add them to the configuration file and restart the gateway."
+    canConfigure()
+      ? "The gateway runs, but its configuration has no drivers, loggers or servers."
+      : "The gateway runs, but its configuration has no drivers, loggers or servers. Add them to the configuration file and restart the gateway.",
+    canConfigure() && addButton()
   )
+const addButton = () =>
+  el("a", { class: "button primary small", href: "#add" }, icon("add", 15), "Add component")
 
 // Overview
 
@@ -251,8 +257,9 @@ export function dataFlow({ rerender }) {
 // Components
 
 const filter = { group: "", problems: false, text: "" }
-export function components({ path, rerender }) {
-  if (path.length === 2) return details(path, rerender)
+export function components(context) {
+  const { path, rerender } = context
+  if (path.length === 2) return details(path, context)
   const text = filter.text.trim().toLowerCase()
   const list = data.components.filter(
     (c) =>
@@ -267,7 +274,11 @@ export function components({ path, rerender }) {
   }
   const groups = ["Driver", "Server", "Logger"].map((name) => [name, list.filter((c) => c.Group === name)])
   return [
-    title("Components", count(data.components.length, "component") + " in the configuration"),
+    title(
+      "Components",
+      count(data.components.length, "component") + " in the configuration",
+      canConfigure() && data.components.length > 0 && addButton()
+    ),
     !data.components.length && el("section", { class: "card" }, nothing()),
     data.components.length > 0 &&
       div(
@@ -423,7 +434,8 @@ async function loadRecent(c) {
   }
 }
 
-function details(path, rerender) {
+function details(path, context) {
+  const { rerender } = context
   const c = known({ Type: path[0], Id: path[1] })
   const back = link("All components", "#components", null, "small")
   if (!c)
@@ -458,7 +470,8 @@ function details(path, rerender) {
   ].filter(([, , v]) => v != null)
   const earlier = c.up && !(Date.parse(c.LastErrorTime) > Date.parse(c.Since))
   return [
-    title(nameOf(c), typeName(c), state(c), back),
+    title(nameOf(c), typeName(c) + (canConfigure() && isPageServer(c) ? ", provides this page" : ""), state(c), ...componentActions(c, context), back),
+    actionError(c),
     c.tone === "warn" &&
       div("message-box warn", icon("alert", 18), div("", el("strong", null, issues(c).join(" · ")))),
     c.LastError &&

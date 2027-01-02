@@ -34,6 +34,7 @@ The report is in `source/<module>/build/reports/tests/test/index.html`. Gradle s
 | MQTT driver and server | `MqttDriverTest`, `MqttTlsTest`, `MqttServerQosTest`, `MqttServerSubscribeTest` | Are messages acknowledged and delivered with the requested QoS? Does TLS check the certificate? |
 | GraphQL and monitoring | `GraphQLFailureTest`, `GraphQLSubscriptionTest`, `MonitoringTest`, `ConnectionStatusTest` | Does every query get an answer, also when the device is gone? Do `/ready` and `/metrics` follow the connections? Do error texts hide passwords? |
 | Dashboard | `DashboardTest`, `DashboardFilesTest`, `DashboardSamplerTest`, `ComponentEndpointTest`, `AuthRefreshTest` | Is the page served with its security headers, and no data without a login? Are rates right, also after a component was replaced? Do endpoints and messages hide passwords? Does a login end after 12 hours? |
+| Configuration in the dashboard | `DashboardConfigTest`, `ConfigJsonSchemaTest` | Is it off without the option or a safe password? Can only administrators use it, and no page of another site? Are tokens refused that are from another server, from before a new password, or from a user who was removed or has signed out? Are changes that are not saved known? Does the server of the page answer before it starts again, and is the old configuration used if the new one fails? Does the JSON schema describe all types and the keys of all examples? |
 | Subscriptions and last values | `DriverBaseTest`, `TopicSubscriberTest`, `LastValueTest`, `OpcUaLastValueTest`, `TopicTest` | Are failed topics tried again? Does a new client get the current value once, and never an old one after a newer one? |
 | Logger queues | `LoggerQueueDiskTest`, `LoggerQueueCodecTest`, `LoggerBaseTest`, `LoggerPublisherTest`, `UniqueEventTimesTest` | Do values survive a restart? What happens when the queue is full or damaged? Are files of version 1.38.1 converted? |
 | Loggers | `JdbcLoggerTest`, `InfluxDBLoggerTest`, `IoTDBLoggerTest`, `Neo4jLoggerTest`, `OpenSearchLoggerTest`, `MqttLoggerTest`, `KafkaLoggerTest` | Are values kept while the destination is down? Does one rejected value leave the others alone? |
@@ -160,11 +161,15 @@ The regular tests check the server side of the [dashboard](dashboard.md), but no
 
 1. Sign in with a wrong and with the right password, reload the page and sign out.
 2. Open all pages with a wide window and with a width of 360 pixels. Nothing may be cut off.
-3. Use a gateway with a logger whose destination is not reachable, a server on a used port and a disabled driver. All problems must be in **Needs attention**. Start the destination, then the logger must recover.
+3. Use a gateway with a logger whose destination is not reachable, a server on a used port and a disabled driver. All problems must be in **Needs attention**. Start the destination, then the logger must recover. Enable the disabled driver on its page, which must show the charts at once.
 4. Compare the counters with `/metrics`.
 5. Stop the gateway while the page is open and start it again with the same `JWT_SECRET`. The page must show that the data is old, and then continue.
 6. Open the page of a GraphQL server whose `Schemas` need a driver without a connection. It must show that the gateway is starting.
 7. Check `AuthEnabled: false` and `DashboardEnabled: false`.
+8. With `DashboardConfiguration: true` open the editor of every component type, also in `app-plc4x`. Add, change, disable, enable and delete a component, and save. Both tabs must show the same settings, and the file must keep settings that the form does not know.
+9. Make mistakes: a missing `Id`, an `Id` that exists, a port that is in use, a new `Host` without the password, a wrong JSON text. Also stop the gateway and let the login expire in the editor. The reason must be shown, and the input must stay. Enter texts with the keyboard and not by pasting, also over a stored password and in an empty entry of a list: the input must keep the focus.
+10. Change the log level and the port of the server that provides the page, with and without `JWT_SECRET`. Then use a port that another program has: the old configuration must be used again, and the editor must show why, also with `LogLevel: OFF`.
+11. Sign in as a user without the role `admin`. There must be no buttons for changes.
 
 ## Additional release checks
 

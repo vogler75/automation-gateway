@@ -6,7 +6,7 @@ import io.vertx.ext.web.Router
 import io.vertx.ext.web.RoutingContext
 
 /** Serves the page. It is public and contains nothing confidential, all data comes from the GraphQL queries. */
-class DashboardRoutes(private val authEnabled: Boolean) {
+class DashboardRoutes(private val authEnabled: Boolean, private val hasConfiguration: Boolean) {
     companion object {
         private const val PATH = "/ui/"
         private const val CONTENT_SECURITY_POLICY =
@@ -40,7 +40,7 @@ class DashboardRoutes(private val authEnabled: Boolean) {
     private fun send(context: RoutingContext, name: String) {
         val response = context.response()
         if (name == "info.json") {
-            response.putHeader("Content-Type", "application/json").end(JsonObject().put("authEnabled", authEnabled).encode())
+            response.putHeader("Content-Type", "application/json").end(JsonObject().put("authEnabled", authEnabled).put("configuration", hasConfiguration).encode())
             return
         }
         val file = DashboardFiles.get(name.ifEmpty { DashboardFiles.INDEX })

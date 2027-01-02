@@ -1,6 +1,6 @@
 # Dashboard of the Automation Gateway
 
-The dashboard is a web page that shows the state of the gateway: which components are connected, how many values flow, what was lost, and what the log says. It only shows data. It can't change the configuration or write values.
+The dashboard is a web page that shows the state of the gateway: which components are connected, how many values flow, what was lost, and what the log says. It can't write values. By default it can't change the configuration either, see [Change the configuration](#change-the-configuration).
 
 ![Overview page with the number of connected components, the values per second, a disconnected InfluxDB logger, the data flow and a throughput chart.](../images/Dashboard.png)
 
@@ -21,6 +21,7 @@ Sign in with the user `admin` and the password from the environment variable `AD
 | Option of the GraphQL server | Default | Meaning |
 | --- | --- | --- |
 | `DashboardEnabled` | `true` | `false` removes the page and its history. The [GraphQL queries](graphql.md#read-the-state-of-the-gateway) remain. |
+| `DashboardConfiguration` | `false` | `true` lets administrators [change the configuration](#change-the-configuration). |
 | `AuthEnabled` | `true` | With `false` the page needs no login, and everybody who reaches the port can see it. |
 | `Host` | `0.0.0.0` | `127.0.0.1` allows only access from the same computer. |
 
@@ -53,9 +54,46 @@ Drivers and loggers are `Connected` or `Disconnected`, see [connection state](op
 
 The history is kept in memory, with one sample every 5 seconds for 60 minutes. It starts again with the gateway. Use [Prometheus](operations.md#metrics-for-prometheus) for longer times and for alerts.
 
+## Change the configuration
+
+With `DashboardConfiguration: true` users with the role `admin` can change the components while the gateway is running. It is off by default, because who can use it controls the gateway and its connections.
+
+```yaml
+Servers:
+  GraphQL:
+    - Id: api
+      Host: "127.0.0.1"
+      Port: 4000
+      DashboardConfiguration: true
+```
+
+`ADMIN_PASSWORD` must be set and must not be `changeme`, and `AuthEnabled` and `DashboardEnabled` must not be `false`. Otherwise it stays off, and the log has an error with the reason.
+
+Then the page has these functions in addition:
+
+![Editor for an MQTT logger. Each setting has a short description and an input, for example a switch for Ssl, a stored password and the topics that are logged.](../images/DashboardEditor.png)
+
+- **Components** has the button **Add component**, and the details of a component have **Edit**, **Disable** or **Enable**, and **Delete**. A change is used at once. The component starts again for it.
+- **Form:** The required and common settings come first, the others are under **More settings**. An empty field or `Default` means that the setting is not in the configuration, and the gateway uses its default value.
+- **JSON:** This tab has the whole configuration of the component as text, also settings that are not in the form.
+- **Passwords** and other secrets are never shown. Leave the field empty to keep the stored one. If you change the address of a driver or logger, enter them again.
+- **Errors** are shown at the setting, and your input stays in the editor. This is also the case after a connection loss or a new login in the same browser tab.
+- **Save to file:** A note at the top tells if there are changes that are not in the configuration file. Save them, otherwise they are lost at the next start of the gateway. Comments in a YAML file get lost, they are only in the previous file.
+
+Also note:
+
+- **The same rules** as for the [configuration API](configuration-api.md) apply, for example for passwords (`***`), for the address of a driver or logger, and for [saving](configuration-api.md#save). Both can be used at the same time.
+- **The server of the page** can't be disabled or deleted in the page. When it is changed, it starts again, and the page has no connection for a moment. If its new configuration can't be used, for example because another program uses the port, the old one is used again and the editor shows the reason.
+- **Sign in again:** Without a fixed `JWT_SECRET` or `JWTSecret` you have to sign in again after a change of this server. Users that were created with `/auth/users` are gone then.
+- **The login is only for this server:** With `DashboardConfiguration: true` a token is not valid on other GraphQL servers, also with the same `JWT_SECRET`, and their tokens are not valid here. A new `ADMIN_PASSWORD` makes all old tokens invalid, and you have to sign in again when `DashboardConfiguration` is turned on or off. Without an `Id` this is also the case after each start of the gateway.
+- **Protect the login:** The number of wrong logins is not limited here. Use a long password, and an encrypted connection if the page is not only used on the same computer.
+
+The requests go to `POST /ui/config`, with the [operations of the configuration API](configuration-api.md#configuration-api) except for its login. `GET /ui/config/schema.json` has the description of all settings for the forms. Both need the token of an administrator and refuse requests from pages of other sites.
+
 ## Login and security
 
 - **Session:** The login belongs to the browser tab and ends when you close it. The page renews its token by itself. After 12 hours you have to sign in again.
+- **Sign out:** The token is not valid anymore.
 - **Restart:** Without a fixed `JWT_SECRET` the gateway creates a new one at each start, and you have to sign in again.
 - **Without a login** only the files of the page can be read, and whether a login is needed. They contain no data of your gateway.
 - **Passwords:** Passwords and tokens of the configuration are replaced with `***` in errors and messages. Messages can still contain addresses, topics and other internal names.
@@ -69,7 +107,10 @@ All addresses of the page are relative, so the proxy can also add a path. Forwar
 ```nginx
 location /gateway/ {
     proxy_pass http://127.0.0.1:4000/;
+    proxy_set_header Host $http_host;
 }
 ```
+
+The gateway needs the original `Host` header to recognize requests of other sites. Without it changes of the configuration are refused with the status 403.
 
 Then open `https://your-server/gateway/ui/`.

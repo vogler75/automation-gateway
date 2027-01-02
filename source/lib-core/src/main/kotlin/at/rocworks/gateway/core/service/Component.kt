@@ -47,6 +47,9 @@ abstract class Component(val config: JsonObject) : AbstractVerticle() {
     open val connectionStatus: ConnectionStatus? get() = null
     open val metrics: ComponentMetrics? get() = null
 
+    /** The one that starts and stops this component */
+    @Volatile internal var handler: ComponentHandler? = null
+
     /** True if this instance is not started again after the stop, then everything that is only in the memory gets lost. */
     @Volatile internal var isFinalStop = false
 
@@ -82,16 +85,18 @@ abstract class Component(val config: JsonObject) : AbstractVerticle() {
     }
 
     companion object {
-        fun defaultFactory(type: Component.ComponentType, config: JsonObject): Component? {
-            return when (type) {
-                ComponentType.GraphQLServer  -> GraphQLServer(config)
-                ComponentType.OpcUaServer    -> OpcUaServer(config)
-                ComponentType.OpcUaDriver    -> OpcUaDriver(config)
-                ComponentType.MqttServer     -> MqttServer(config)
-                ComponentType.MqttDriver     -> MqttDriver(config)
-                ComponentType.MqttLogger     -> MqttLogger(config)
-                else -> null
-            }
-        }
+        private val FACTORIES = mapOf<ComponentType, (JsonObject) -> Component>(
+            ComponentType.GraphQLServer  to ::GraphQLServer,
+            ComponentType.OpcUaServer    to ::OpcUaServer,
+            ComponentType.OpcUaDriver    to ::OpcUaDriver,
+            ComponentType.MqttServer     to ::MqttServer,
+            ComponentType.MqttDriver     to ::MqttDriver,
+            ComponentType.MqttLogger     to ::MqttLogger
+        )
+
+        /** The types of the [defaultFactory] */
+        val DEFAULT_TYPES: Set<ComponentType> = FACTORIES.keys
+
+        fun defaultFactory(type: Component.ComponentType, config: JsonObject): Component? = FACTORIES[type]?.invoke(config)
     }
 }

@@ -96,5 +96,5 @@ When changing dependencies, exercise required integrations with the tracing agen
 
 1. Implement the driver, server or logger following the corresponding module pattern. Keep blocking I/O off Vert.x event loops.
 2. Register the type and group, add the factory mapping and include the implementation and runtime dependencies in each applicable application.
-3. Update `doc/yaml-json-schema.json`, provide a credential-free example and document supported builds, defaults and operational limitations.
+3. Update `doc/yaml-json-schema.json`, which also describes the forms of the dashboard, provide a credential-free example and document supported builds, defaults and operational limitations.
 4. Do not open connections or files in the constructor. It is also used to check a configuration, and then nobody stops the component. Stop everything in the `stop` method. It is also used when the process ends, so do not add shutdown hooks. Test startup, invalid configuration, shutdown and reconnect behavior. For drivers test subscription sharing and topic mapping. For loggers test queue overflow and destination failures.

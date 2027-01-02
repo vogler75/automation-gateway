@@ -5,6 +5,7 @@
       {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Serializer\\E"},
       {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Deserializer\\E"},
       {"pattern":"\\Qat/rocworks/gateway/version.properties\\E"},
+      {"pattern":"\\Qat/rocworks/gateway/yaml-json-schema.json\\E"},
       {"pattern":"\\Qat/rocworks/gateway/dashboard/\\E.*"}
     ]
   },

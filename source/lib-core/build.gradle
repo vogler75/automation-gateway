@@ -50,3 +50,8 @@ def writeVersion = tasks.register('writeVersion', WriteProperties) {
         .asText.map { it.trim() }.orElse('unknown')
 }
 sourceSets.main.resources.srcDir files(layout.buildDirectory.dir('generated/version')) { builtBy writeVersion }
+
+// The dashboard makes its forms of it. It is also missing if only the folder source is available.
+processResources {
+    from(rootProject.layout.projectDirectory.file('../doc/yaml-json-schema.json')) { into 'at/rocworks/gateway' }
+}

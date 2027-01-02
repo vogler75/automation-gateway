@@ -22,13 +22,13 @@ For example, setting `GATEWAY_CONFIG=plant` selects `plant.json` even if `plant.
 | --- | --- |
 | `GATEWAY_CONFIG_RETRY` | Positive integer seconds between missing-file checks. Default 0 stops the gateway. A parse error still requires correction. |
 | `GATEWAY_SECURITY_DIRECTORY` | Parent of the `security` directory. Defaults to the working directory. |
-| `ADMIN_PASSWORD` | Initial password of the account `admin` for the data API and the [dashboard](dashboard.md). Set before startup, the default is `changeme`. Required for the two configuration listeners. |
+| `ADMIN_PASSWORD` | Initial password of the account `admin` for the data API and the [dashboard](dashboard.md). Set before startup, the default is `changeme`. Required for the two configuration listeners and for `DashboardConfiguration`. |
 | `JWT_SECRET` | Signing secret for the data API. Overrides `Servers.GraphQL[].JWTSecret`. Also used for the configuration API. |
 | `GATEWAY_CONFIG_HTTP` | Port of the [upload page](configuration-api.md#upload-page). Off by default. |
 | `GATEWAY_CONFIG_PORT` | Port of the [configuration API](configuration-api.md). Off by default. |
 | `GATEWAY_CONFIG_HOST` | Address on which these two listen. The default is `127.0.0.1`. |
 
-See [Change the configuration of a running gateway](configuration-api.md) before enabling either configuration listener. Supply concrete values in YAML. The gateway does not perform general shell variable expansion in component fields.
+The [dashboard](dashboard.md#change-the-configuration) can change components with `DashboardConfiguration: true` on a GraphQL server. See [Change the configuration of a running gateway](configuration-api.md) before enabling either configuration listener. Supply concrete values in YAML. The gateway does not perform general shell variable expansion in component fields.
 
 ## Define component instances
 
@@ -80,5 +80,7 @@ Associate the repository's `doc/yaml-json-schema.json` with YAML files. For the 
   }
 }
 ```
+
+The gateway also uses this file for the forms of the dashboard. `x-common` marks the settings that are shown first, and `x-multiline` longer texts.
 
 The schema recommends explicit settings and includes both distributions. It cannot verify endpoint reachability, driver addresses, permissions or which application you started. Check the startup log for each enabled component.

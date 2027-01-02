@@ -28,26 +28,26 @@ object App {
         val vertx = Common.createVertx()
         val logger = Logger.getLogger(javaClass.simpleName)
 
+        val factories = mapOf<Component.ComponentType, (JsonObject) -> Component>(
+            Component.ComponentType.BacNetServer     to ::BacNetServer,
+            Component.ComponentType.InfluxDBLogger   to InfluxDBLogger.Companion::create,
+            Component.ComponentType.IoTDBLogger      to ::IoTDBLogger,
+            Component.ComponentType.KafkaLogger      to ::KafkaLogger,
+            Component.ComponentType.JdbcLogger       to ::JdbcLogger,
+            Component.ComponentType.Plc4xDriver      to ::Plc4xDriver,
+            Component.ComponentType.Neo4jLogger      to ::Neo4jLogger,
+            Component.ComponentType.OpenSearchLogger to ::OpenSearchLogger,
+            Component.ComponentType.ImplyLogger      to ::ImplyLogger
+        )
+
         fun factory(type: Component.ComponentType, config: JsonObject): Component? {
-            return Component.defaultFactory(type, config) ?: when (type) {
-                Component.ComponentType.BacNetServer     -> BacNetServer(config)
-                Component.ComponentType.InfluxDBLogger   -> InfluxDBLogger.create(config)
-                Component.ComponentType.IoTDBLogger      -> IoTDBLogger(config)
-                Component.ComponentType.KafkaLogger      -> KafkaLogger(config)
-                Component.ComponentType.JdbcLogger       -> JdbcLogger(config)
-                Component.ComponentType.Plc4xDriver      -> Plc4xDriver(config)
-                Component.ComponentType.Neo4jLogger      -> Neo4jLogger(config)
-                Component.ComponentType.OpenSearchLogger -> OpenSearchLogger(config)
-                Component.ComponentType.ImplyLogger      -> ImplyLogger(config)
-                else -> {
-                    logger.severe("Unknown component type [${type}]")
-                    null
-                }
+            return Component.defaultFactory(type, config) ?: factories[type]?.invoke(config).also {
+                if (it == null) logger.severe("Unknown component type [${type}]")
             }
         }
 
         KeyStoreLoader.init()
         Common.initLogging()
-        Common.initGateway(args, vertx, ::factory)
+        Common.initGateway(args, vertx, Component.DEFAULT_TYPES + factories.keys, ::factory)
     }
 }

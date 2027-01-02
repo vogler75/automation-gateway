@@ -29,21 +29,29 @@ class ConfigLogin(private val vertx: Vertx, password: String?, jwtSecret: String
 
         private fun randomSecret() = Base64.getEncoder().encodeToString(ByteArray(64).also { SecureRandom().nextBytes(it) })
 
-        /** With a new password the old tokens are not valid anymore, also with the same secret. */
-        private fun signingKey(secret: String, password: String): String {
+        /** Throws an IllegalArgumentException if the password is not safe enough for changes of the configuration. */
+        fun checkPassword(password: String?) {
+            require(!password.isNullOrBlank()) { "ADMIN_PASSWORD is not set" }
+            require(password != AuthService.DEFAULT_PASSWORD) { "ADMIN_PASSWORD is the public default password" }
+        }
+
+        /**
+         * The key for the tokens of one login. They are not valid for another [purpose] with the same secret, and with a
+         * new password the old ones are not valid anymore.
+         */
+        internal fun signingKey(secret: String, purpose: String, password: String): String {
+            require(secret.toByteArray().size >= MIN_SECRET_LENGTH) { "JWT_SECRET has less than $MIN_SECRET_LENGTH characters" }
             val mac = Mac.getInstance("HmacSHA256").also { it.init(SecretKeySpec(secret.toByteArray(), "HmacSHA256")) }
-            return Base64.getEncoder().encodeToString(mac.doFinal("config/$password".toByteArray()))
+            return Base64.getEncoder().encodeToString(mac.doFinal("$purpose/$password".toByteArray()))
         }
     }
 
     init {
-        require(!password.isNullOrBlank()) { "ADMIN_PASSWORD is not set" }
-        require(password != AuthService.DEFAULT_PASSWORD) { "ADMIN_PASSWORD is the public default password" }
-        require(jwtSecret == null || jwtSecret.toByteArray().size >= MIN_SECRET_LENGTH) { "JWT_SECRET has less than $MIN_SECRET_LENGTH characters" }
+        checkPassword(password)
     }
 
     private val logger = Logger.getLogger(javaClass.simpleName)
-    internal val users = AuthService(vertx, signingKey(jwtSecret ?: randomSecret(), password!!), TOKEN_MINUTES, clock, password)
+    internal val users = AuthService(vertx, signingKey(jwtSecret ?: randomSecret(), "config", password!!), TOKEN_MINUTES, clock, password)
 
     private class Address {
         var failures = 0

@@ -24,10 +24,11 @@ The response should be `{"data":{"__typename":"Query"}}`. Send other operations 
 | `POST /auth/login` | Accepts `username` and `password`. Returns `access_token`, `token_type`, `expires_in`, `username` and `roles`. Default lifetime is 900 seconds. |
 | `POST /auth/refresh` | Needs a valid Bearer token. Returns the same as the login with a new token and the current roles of the user. Returns 401 when the login is older than 12 hours or the user was removed. |
 | `GET /auth/me` | Returns the authenticated user's details. |
-| `POST /auth/logout` | Client must discard the token. Logout does not revoke a signed token. |
+| `POST /auth/logout` | The token is not valid anymore. After a restart with the same `JWT_SECRET` it is valid again until its 15 minutes are over. |
 | `POST /auth/users` | Admin creates a user with `username`, `password`, an array of `roles` and optional `email`. |
-| `DELETE /auth/users/{username}` | Admin removes an account. |
+| `DELETE /auth/users/{username}` | Admin removes an account. The user can't change users or the configuration anymore. Other queries accept his token until it ends. |
 | `GET /ui/` | Public files of the [dashboard](dashboard.md), its data needs the login. `/` leads there. `DashboardEnabled: false` removes both. |
+| `POST /ui/config`, `GET /ui/config/schema.json` | Only with `DashboardConfiguration: true`. Administrators can [change the configuration](dashboard.md#change-the-configuration). |
 | `GET /healthz` | Public. Shows that the HTTP service works. |
 | `GET /ready` | Public. Returns 503 while a driver or logger is not connected, see [monitoring](operations.md#monitor-an-installation). |
 | `GET /metrics` | Public. Metrics for Prometheus. `MetricsEnabled: false` removes this route. |

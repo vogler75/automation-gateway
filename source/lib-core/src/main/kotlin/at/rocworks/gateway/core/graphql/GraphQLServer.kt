@@ -3,7 +3,9 @@ package at.rocworks.gateway.core.graphql
 import at.rocworks.gateway.core.auth.AuthController
 import at.rocworks.gateway.core.auth.AuthService
 import at.rocworks.gateway.core.auth.JWTAuthHandler
+import at.rocworks.gateway.core.config.ConfigLogin
 import at.rocworks.gateway.core.dashboard.Dashboard
+import at.rocworks.gateway.core.dashboard.DashboardConfigRoutes
 import at.rocworks.gateway.core.data.*
 import at.rocworks.gateway.core.service.Common
 import at.rocworks.gateway.core.service.Component
@@ -66,6 +68,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
     private val writeSchemaFiles: Boolean = config.getBoolean("WriteSchemaToFile", false)
     private val lastValueEnabled: Boolean = config.getBoolean("LastValueEnabled", true)
     private val authEnabled: Boolean = config.getBoolean("AuthEnabled", true)
+    private val dashboardConfiguration: Boolean = config.getBoolean("DashboardConfiguration", false)
+    internal var adminPassword: String? = System.getenv("ADMIN_PASSWORD")
     private val timeFormatterISO = DateTimeFormatter.ISO_DATE_TIME
 
     private lateinit var dashboard: Dashboard
@@ -87,7 +91,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
-        val dashboard = Dashboard(config, logger).also { dashboard = it }
+        val dashboard = Dashboard(config, logger, isConfigurationSafe()).also { dashboard = it }
         startPromise.future().onSuccess { dashboard.start() }.onFailure { dashboard.stop() }
         fun build(schema: String, wiring: RuntimeWiring.Builder): GraphQL {
             val typeDefinitionRegistry = SchemaParser().parse(schema)
@@ -436,11 +440,22 @@ class GraphQLServer(config: JsonObject) : Component(config) {
         return Pair(schema + dashboard.queries.schema, runtimeWiring)
     }
 
+    /** False if the page must not change the configuration. */
+    private fun isConfigurationSafe(): Boolean {
+        if (!dashboardConfiguration) return false
+        try {
+            require(config.getBoolean("DashboardEnabled", true)) { "DashboardEnabled is false" }
+            require(authEnabled) { "AuthEnabled is false" }
+            ConfigLogin.checkPassword(adminPassword)
+        } catch (e: IllegalArgumentException) {
+            logger.severe("The configuration can't be changed in the dashboard: ${e.message}!")
+            return false
+        }
+        return true
+    }
+
     /** Everything except the queries, their route is only protected here. */
     private fun addPublicRoutes(router: Router) {
-        // Without file uploads, they would be stored before the login is checked
-        router.route().handler(BodyHandler.create(false))
-
         // Initialize authentication
         val jwtSecret = System.getenv("JWT_SECRET")
             ?: config.getString("JWTSecret")
@@ -450,7 +465,14 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             logger.warning("Using auto-generated JWT secret - configure JWT_SECRET env var for production!")
         }
 
-        val authService = AuthService(vertx, jwtSecret)
+        // Who can change the configuration must be an administrator of this server, and not only of one with the same secret
+        val signingKey = if (dashboard.hasConfiguration) ConfigLogin.signingKey(jwtSecret, "dashboard/${id.length}/$id", adminPassword!!) else jwtSecret
+        val authService = AuthService(vertx, signingKey, adminPassword = adminPassword)
+        if (dashboard.hasConfiguration) DashboardConfigRoutes(this, authService).addTo(router)
+
+        // Without file uploads, they would be stored before the login is checked
+        router.route().handler(BodyHandler.create(false))
+
         val authController = AuthController(vertx, authService)
 
         // Mount authentication routes

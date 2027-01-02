@@ -12,7 +12,8 @@ object DashboardFiles {
 
     val names = listOf(
         INDEX, "logo.svg", "app.css",
-        "app.js", "api.js", "store.js", "ui.js", "charts.js", "flow.js", "pages.js"
+        "app.js", "api.js", "store.js", "ui.js", "charts.js", "flow.js", "pages.js",
+        "config.js", "editor.js"
     )
 
     private val files: Map<String, File> by lazy { names.mapNotNull { name -> load(name)?.let { name to it } }.toMap() }

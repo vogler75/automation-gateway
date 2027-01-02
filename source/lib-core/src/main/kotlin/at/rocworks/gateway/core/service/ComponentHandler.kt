@@ -1,5 +1,6 @@
 package at.rocworks.gateway.core.service
 
+import at.rocworks.gateway.core.config.ConfigService
 import at.rocworks.gateway.core.dashboard.ComponentEndpoint
 import at.rocworks.gateway.core.dashboard.ComponentMessages
 import at.rocworks.gateway.core.dashboard.ComponentSources
@@ -78,6 +79,9 @@ class ComponentHandler internal constructor(
         val group: Component.ComponentGroup
             get() = groupOf(type)
     }
+
+    /** To change the configuration of these components, null if this is not possible (yet). */
+    @Volatile var configService: ConfigService? = null
 
     /** The process ends, nothing is started anymore. */
     @Volatile private var isStopping = false
@@ -270,7 +274,10 @@ class ComponentHandler internal constructor(
             return ComponentException(ComponentException.Error.InvalidConfig, "Can't be created, check the configuration: ${secrets.remove(ConnectionStatus.textOf(e))}")
         }
         val error = try {
-            factory(record.type, record.config)?.let { return it }
+            factory(record.type, record.config)?.let {
+                it.handler = this
+                return it
+            }
             ComponentException(ComponentException.Error.NotSupported, "This application does not support the type ${record.type}")
         } catch (e: Exception) {
             invalid(e)
@@ -388,7 +395,9 @@ class ComponentHandler internal constructor(
     }
 
     /** The new configuration can depend on the current one, which must not be changed. */
-    fun updateComponent(type: Component.ComponentType, id: String, config: (JsonObject) -> JsonObject): Future<Void> {
+    fun updateComponent(
+        type: Component.ComponentType, id: String, beforeStop: () -> Future<Void> = { Future.succeededFuture() }, config: (JsonObject) -> JsonObject
+    ): Future<Void> {
         return change(type, id) { old ->
             val copy = config(old.config)
             if (!copy.containsKey("Id")) copy.put("Id", id)
@@ -399,7 +408,7 @@ class ComponentHandler internal constructor(
             if (record.isEnabled()) checkPort(record, old)
             val wasActive = old.isActive
             record.confirmedConfig = old.config
-            prepare(record).compose { stopAndWait(old) }.recover { error ->
+            prepare(record).compose { beforeStop() }.compose { stopAndWait(old) }.recover { error ->
                 // After an error the component is stopped nevertheless. The start shows if something is still in use.
                 val isStopped = synchronized(old) { old.deploymentId == null && !old.isDeploymentPending && !old.isActive }
                 if (isStopped && (error as? ComponentException)?.error == ComponentException.Error.StopFailed) return@recover Future.succeededFuture()

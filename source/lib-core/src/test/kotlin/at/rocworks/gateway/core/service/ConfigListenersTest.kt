@@ -1,5 +1,6 @@
 package at.rocworks.gateway.core.service
 
+import io.vertx.core.json.JsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -93,5 +94,24 @@ class ConfigListenersTest {
             assertTrue("can't listen on 127.0.0.1:$uploadPort" in output.readText()) { output.readText() }
             assertTrue(process!!.isAlive)
         }
+    }
+
+    @Test
+    fun `the page of a GraphQL server can change the configuration`() {
+        val port = freePort()
+        File(directory, "config.yaml").writeText("Servers: {GraphQL: [{Id: api, Host: 127.0.0.1, Port: $port, DashboardConfiguration: true}]}\n")
+        start("ADMIN_PASSWORD" to "a-password", "GATEWAY_CONFIG_HTTP" to "", "GATEWAY_CONFIG_PORT" to "")
+        waitFor("end of the start") { isListening(port) && "Config GraphQL Server not started" in output.readText() }
+        HttpClient.newHttpClient().use { http ->
+            fun post(path: String, body: String, token: String = ""): JsonObject {
+                val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer $token").POST(HttpRequest.BodyPublishers.ofString(body)).build()
+                return JsonObject(http.send(request, HttpResponse.BodyHandlers.ofString()).body())
+            }
+            val token = post("/auth/login", """{"username": "admin", "password": "a-password"}""").getString("access_token")
+            val result = post("/ui/config", """{"query": "mutation { writeConfigurationToFile { ok message } }"}""", token)
+            assertTrue(result.getJsonObject("data").getJsonObject("writeConfigurationToFile").getBoolean("ok")) { result.encode() }
+        }
+        assertTrue(File(directory, "config.yaml.bak").exists())
     }
 }

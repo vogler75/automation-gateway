@@ -152,17 +152,6 @@ class DashboardQueries(private val executor: Executor, private val sampler: Dash
         return records().filter { (type == null || it.type.name == type) && (id == null || it.id == id) }
     }
 
-    private class Secrets(val records: List<ComponentRecord>, val filter: SecretFilter)
-    @Volatile private var secrets: Secrets? = null
-
-    /** A message can contain the secrets of another component, so this filter knows the ones of all. */
-    private fun secretFilter(): SecretFilter {
-        val records = ComponentHandler.getAllComponents()
-        val known = secrets
-        if (known != null && known.records.size == records.size && records.indices.all { known.records[it] === records[it] }) return known.filter
-        return SecretFilter(JsonObject().put("Components", JsonArray(records.map { it.config }))).also { secrets = Secrets(records, it) }
-    }
-
     private fun getGateway(): Map<String, Any?> = mapOf(
         "Version" to GatewayVersion.version,
         "StartTime" to GatewayRuntime.startTime()?.toString(),
@@ -177,7 +166,7 @@ class DashboardQueries(private val executor: Executor, private val sampler: Dash
         "Threads" to GatewayRuntime.threads()
     )
 
-    private fun getComponents(): List<Map<String, Any?>> = secretFilter().let { secrets -> records().map { getComponent(it, secrets) } }
+    private fun getComponents(): List<Map<String, Any?>> = ComponentHandler.getSecretFilter().let { secrets -> records().map { getComponent(it, secrets) } }
 
     private fun getComponent(record: ComponentRecord, secrets: SecretFilter): Map<String, Any?> {
         val status = ComponentState.of(record)
@@ -230,7 +219,7 @@ class DashboardQueries(private val executor: Executor, private val sampler: Dash
         }
 
     private fun getMessages(env: DataFetchingEnvironment): List<Map<String, Any?>> =
-        ComponentMessages.get(records(env), env.getArgument("Level"), env.getArgument<Int>("Last") ?: 200, secretFilter()).map {
+        ComponentMessages.get(records(env), env.getArgument("Level"), env.getArgument<Int>("Last") ?: 200, ComponentHandler.getSecretFilter()).map {
             mapOf("Time" to it.time.toString(), "Level" to it.level, "Type" to it.type, "Id" to it.id, "Message" to it.message)
         }
 }

@@ -3,20 +3,28 @@ package at.rocworks.gateway.core.service
 import io.vertx.core.Future
 import io.vertx.core.Promise
 import io.vertx.core.Vertx
+import io.vertx.core.eventbus.MessageConsumer
 import io.vertx.core.json.JsonObject
 import io.vertx.servicediscovery.Record
 import io.vertx.servicediscovery.ServiceDiscovery
+import io.vertx.servicediscovery.ServiceDiscoveryOptions
+import io.vertx.servicediscovery.Status
 
+import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Logger
 
 class ServiceHandler(val vertx: Vertx, val logger: Logger) {
     private val discovery = ServiceDiscovery.create(vertx)!!
-    private val observers : MutableMap<String, (Record)->Unit> = mutableMapOf()
+    private val observers : MutableMap<String, (Record)->Unit> = ConcurrentHashMap()
 
-    init {
-        onServiceChanged {
-            observers[idOf(it)]?.invoke(it)
-        }
+    private val consumer = onServiceChanged {
+        observers[idOf(it)]?.invoke(it)
+    }
+
+    /** Ends the observation. Vert.x does this only for handlers that are created by the thread of a component. */
+    fun close() {
+        observers.clear()
+        consumer.unregister()
     }
 
     fun observeService(type: String, name: String, result: (record: Record)->Unit) {
@@ -40,13 +48,22 @@ class ServiceHandler(val vertx: Vertx, val logger: Logger) {
     }
 
     companion object {
+        /** Calls [onUp] with the type and the name of each service that is started from now on. */
+        fun onServiceUp(vertx: Vertx, onUp: (String, String) -> Unit): MessageConsumer<JsonObject> =
+            vertx.eventBus().consumer(ServiceDiscoveryOptions.DEFAULT_ANNOUNCE_ADDRESS) { message ->
+                val record = Record(message.body())
+                if (record.status == Status.UP) onUp(record.type, record.name)
+            }
+
         fun idOf(record: Record) = "${record.type}/${record.name}"
         fun idOf(type: String, name: String) = "$type/$name"
         fun endpointOf(record: Record) = record.location.getString("endpoint", "")!!
     }
 
-    private fun onServiceChanged(result: (record: Record)->Unit) {
-        vertx.eventBus().consumer<JsonObject>(discovery.options().announceAddress) { message ->
+    fun unregisterService(record: Record): Future<Void> = discovery.unpublish(record.registration)
+
+    private fun onServiceChanged(result: (record: Record)->Unit): MessageConsumer<JsonObject> {
+        return vertx.eventBus().consumer<JsonObject>(discovery.options().announceAddress) { message ->
             result(Record(message.body()))
         }
     }

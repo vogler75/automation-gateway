@@ -17,7 +17,6 @@ import io.vertx.core.json.JsonObject
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.logging.Level
 import kotlin.concurrent.thread
 
 class BacNetServer(config: JsonObject) : Component(config) {
@@ -44,6 +43,7 @@ class BacNetServer(config: JsonObject) : Component(config) {
     private var writeValueQueueFull = false
     private val writeValueQueue = ArrayBlockingQueue<DataPoint>(100)
     private var writeValueThread: Thread? = null
+    private var announceTimer: Long? = null
     private val writeValueStop = AtomicBoolean(false)
 
     fun writeValue(data: DataPoint) {
@@ -63,7 +63,6 @@ class BacNetServer(config: JsonObject) : Component(config) {
 
     private fun writerThread() = thread(start = true) {
         logger.info("Writer thread with queue size [${writeValueQueue.remainingCapacity()}]")
-        writeValueStop.set(false)
         while (!writeValueStop.get()) {
             writeValueQueue.poll(10, TimeUnit.MILLISECONDS)?.let { data ->
                 eventBus.requestPublishDataPoint(vertx, data)
@@ -86,7 +85,6 @@ class BacNetServer(config: JsonObject) : Component(config) {
             ?.toList()
             ?: listOf()
 
-        logger.level = Level.parse(config.getString("LogLevel", "INFO"))
         logger.info("BACnet device [$deviceId] on port [$port]")
     }
 
@@ -104,6 +102,7 @@ class BacNetServer(config: JsonObject) : Component(config) {
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
+        writeValueStop.set(false)
         thread {
             try {
                 val network = IpNetworkBuilder()
@@ -114,6 +113,7 @@ class BacNetServer(config: JsonObject) : Component(config) {
 
                 val transport = DefaultTransport(network)
                 val device = LocalDevice(deviceId, transport)
+                localDevice = device
 
                 device.writePropertyInternal(
                     com.serotonin.bacnet4j.type.enumerated.PropertyIdentifier.objectName,
@@ -124,7 +124,6 @@ class BacNetServer(config: JsonObject) : Component(config) {
                 gateway.preRegisterTopics(topics)
 
                 device.initialize()
-                localDevice = device
                 gatewayObjects = gateway
 
                 writeValueThread = writerThread()
@@ -136,8 +135,8 @@ class BacNetServer(config: JsonObject) : Component(config) {
                 logger.info("BACnet server started on port [$port] with device ID [$deviceId], sent I-Am broadcast")
 
                 if (announceInterval > 0) {
-                    vertx.setPeriodic(announceInterval * 1000L) {
-                        localDevice?.sendLocalBroadcast(localDevice!!.getIAm())
+                    announceTimer = vertx.setPeriodic(announceInterval * 1000L) {
+                        device.sendLocalBroadcast(device.getIAm())
                         logger.fine { "Sent periodic I-Am broadcast (interval=${announceInterval}s)" }
                     }
                     logger.info("Periodic I-Am broadcast every ${announceInterval}s")
@@ -145,13 +144,18 @@ class BacNetServer(config: JsonObject) : Component(config) {
                 startPromise.complete()
             } catch (e: Exception) {
                 logger.severe("Failed to start BACnet server: ${e.message}")
+                close()
+                startPromise.fail(e)
+            } catch (e: LinkageError) {
+                close()
                 startPromise.fail(e)
             }
         }
     }
 
-    override fun stop(stopPromise: Promise<Void>) {
-        super.stop()
+    /** Waits until the port is closed. */
+    private fun close() {
+        announceTimer?.let(vertx::cancelTimer) // Vert.x does not know that it belongs to this component
         topicSubscriber?.stop()
         writeValueStop.set(true)
         try {
@@ -159,7 +163,14 @@ class BacNetServer(config: JsonObject) : Component(config) {
         } catch (e: Exception) {
             logger.warning("Error terminating BACnet device: ${e.message}")
         }
-        stopPromise.complete()
+    }
+
+    override fun stop(stopPromise: Promise<Void>) {
+        super.stop()
+        thread {
+            close()
+            stopPromise.complete()
+        }
     }
 
     private fun valueConsumerDataPoint(data: DataPoint) {

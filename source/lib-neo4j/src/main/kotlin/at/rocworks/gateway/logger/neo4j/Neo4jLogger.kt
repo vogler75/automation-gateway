@@ -25,10 +25,12 @@ import org.neo4j.driver.Values.parameters
 import org.neo4j.driver.exceptions.ClientException
 import org.neo4j.driver.exceptions.SecurityException
 
+import java.net.URI
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -39,9 +41,17 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
     private val username = config.getString("Username", "neo4j")
     private val password = config.getString("Password", "password")
 
-    private val driver : Driver = GraphDatabase.driver( url, AuthTokens.basic( username, password ) )
+    // It opens files. The constructor is also used to check a configuration, and then nobody closes it.
+    private val lazyDriver = lazy { GraphDatabase.driver( url, AuthTokens.basic( username, password ) ) }
+    private val driver : Driver by lazyDriver
+
+    init {
+        val scheme = URI(url).scheme
+        require(scheme != null && Regex("(bolt|neo4j)(\\+.+)?", RegexOption.IGNORE_CASE).matches(scheme)) { "Url must start with neo4j:// or bolt://" }
+    }
 
     private var session : Session? = null
+    private val schemaObservers = CopyOnWriteArrayList<ServiceHandler>()
 
     // A node has only its current value, an older one must not replace it
     override val fillGaps get() = false
@@ -124,7 +134,7 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
 
     private fun fetchSchema(system: String, nodeIds: List<String>): Future<Pair<Boolean, JsonArray>> { // TODO: copied from GraphQLServer
         val promise = Promise.promise<Pair<Boolean, JsonArray>>()
-        val serviceHandler = ServiceHandler(vertx, logger)
+        val serviceHandler = ServiceHandler(vertx, logger).also(schemaObservers::add)
         val type = Topic.SystemType.Opc.name
         logger.info("Wait for service [${system}]...")
         var done = false
@@ -238,11 +248,12 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
     }
 
     override fun open(): Future<Unit> {
-        logger.info("Open $username $password")
+        logger.info("Open $username")
         val promise = Promise.promise<Unit>()
         try {
             createSchema()
             session = driver.session()
+            writePathStop.set(false)
             thread(start = true, block = ::writeMqttNodesThread)
             promise.complete()
         } catch (e: Exception) {
@@ -254,8 +265,10 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
     override fun close(): Future<Unit> {
         val promise = Promise.promise<Unit>()
         writePathStop.set(true)
+        schemaObservers.forEach { it.close() }
         session?.close()
         session = null
+        if (lazyDriver.isInitialized()) driver.close()
         promise.complete()
         return promise.future()
     }
@@ -323,7 +336,6 @@ class Neo4jLogger(config: JsonObject) : LoggerBase(config) {
     private fun writeMqttNodesThread() {
         logger.info("Path writer thread started with queue size [${writePathQueue.remainingCapacity()}]")
         val session = driver.session()
-        writePathStop.set(false)
         while (!writePathStop.get()) {
             var data = writePathQueue.poll(10, TimeUnit.MILLISECONDS)
             data?.let { (value, point) ->

@@ -8,14 +8,57 @@ import java.net.URLDecoder
 class SecretFilter(config: JsonObject) {
     companion object {
         private const val MAX_LENGTH = 300
-        private const val HIDDEN = "***"
-        private const val NAMES = "password|passwd|pwd|passphrase|secret|token|api[-_]?key|credential"
-        private val SECRET_NAME = Regex("$NAMES|jaas", RegexOption.IGNORE_CASE)
+        const val HIDDEN = "***"
+        private const val NAMES = "password|passwd|pwd|passphrase|secret|token|(?:api|access|private|keystore)[-_.]?key|credential"
+        private val SECRET_NAME = Regex("$NAMES|jaas|user[-_.]?info", RegexOption.IGNORE_CASE)
         private const val SHORT_LENGTH = 4
-        private val USER_INFO = Regex("""(://|jdbc:oracle:\w+:)(\S+)@""") // up to the last @, passwords can contain / and @
         private val ASSIGNMENT = Regex("""((?:$NAMES)["']?\s*[=:]\s*)("[^"]*"|'[^']*'|\{[^}]*+(?:}}[^}]*+)*+}?|[^\s&;,]+)""", RegexOption.IGNORE_CASE)
+        // In a configuration only the next parameter ends a value: ; in URLs without ? as of SQL Server, otherwise &
+        private val VALUE = Regex("""((?:$NAMES)["']?\s*[=:]\s*)("[^"]*"(?=\s*(?:;|$))|'[^']*'(?=\s*(?:;|$))|\{[^}]*+(?:}}[^}]*+)*+(?:}(?=\s*(?:;|$))|$)|[^;]+)""", RegexOption.IGNORE_CASE)
+        private val QUERY_VALUE = Regex("""((?:$NAMES)["']?\s*[=:]\s*)([^&]+)""", RegexOption.IGNORE_CASE)
         private val USER_INFO_START = Regex("""://|jdbc:oracle:\w+:""")
         private val WORD = Regex("""\S+""")
+
+        fun isSecret(name: String) = SECRET_NAME.containsMatchIn(name)
+
+        /** A value of a configuration without its secrets, [HIDDEN] instead of them. */
+        fun mask(name: String, value: Any): Any {
+            val text = value.toString()
+            if (isSecret(name)) return if (text.isBlank()) value else HIDDEN
+            if (value !is String) return value
+            return hiddenRanges(text).foldRight(text) { range, result -> result.replaceRange(range, HIDDEN) }
+        }
+
+        /** The secret parts of a URL, the first one first. A password can contain @ as well. Then user info and parameter overlap and are one part. */
+        private fun hiddenRanges(text: String): List<IntRange> {
+            val userInfo = userInfoOf(text)
+            val values = findValues(text).filter { userInfo == null || it.range.first !in userInfo || '=' in it.groupValues[1] }.map { it.groups[2]!!.range }
+            val result = ArrayList<IntRange>()
+            (values + listOfNotNull(userInfo)).sortedBy { it.first }.forEach {
+                val last = result.lastOrNull()
+                if (last == null || it.first > last.last) result.add(it)
+                else result[result.lastIndex] = last.first..maxOf(last.last, it.last)
+            }
+            return result
+        }
+
+        /** The secret parameters in the URL of a configuration. */
+        private fun findValues(text: String): List<MatchResult> {
+            if (!hasParameters(text)) return emptyList()
+            val query = text.indexOf('?').let { if (it < 0) text.length else it }
+            return VALUE.findAll(text).takeWhile { it.range.first < query }.toList() + QUERY_VALUE.findAll(text, query)
+        }
+
+        private fun hasParameters(text: String) = "://" in text || "jdbc:" in text
+
+        private fun hideUserInfo(word: String) = userInfoOf(word)?.let { word.replaceRange(it, HIDDEN) } ?: word
+
+        /** Up to the last @, passwords can contain / and @. No regular expression for all of it, a text could make it slow. */
+        private fun userInfoOf(text: String): IntRange? {
+            val end = text.lastIndexOf('@')
+            val start = (if (end < 0) null else USER_INFO_START.find(text))?.let { it.range.last + 1 } ?: return null
+            return if (start < end) start until end else null
+        }
     }
 
     private val secrets: List<String> = ArrayList<String>()
@@ -37,14 +80,16 @@ class SecretFilter(config: JsonObject) {
             is JsonArray -> value.forEach { collect(name, it, result) }
             else -> {
                 val text = value.toString()
-                if (SECRET_NAME.containsMatchIn(name)) result.add(text)
-                USER_INFO.findAll(text).forEach {
-                    val separator = if (it.groupValues[1] == "://") ':' else '/'
-                    addEncoded(it.groupValues[2].substringAfter(separator), result)
+                if (isSecret(name)) result.add(text)
+                (WORD.findAll(text).map { it.value } + text).forEach { part -> // user info can contain spaces
+                    val range = userInfoOf(part) ?: return@forEach
+                    val separator = if (part.startsWith("://", range.first - 3)) ':' else '/'
+                    addEncoded(part.substring(range).substringAfter(separator), result)
                 }
-                if ("://" in text || "jdbc:" in text || SECRET_NAME.containsMatchIn(name)) {
-                    ASSIGNMENT.findAll(text).forEach { addEncoded(it.groupValues[2].trim('"', '\'').removeSurrounding("{", "}"), result) }
-                }
+                // If a password is in two of them, it is only hidden completely by the whole part
+                if (!isSecret(name)) hiddenRanges(text).forEach { addEncoded(text.substring(it), result) }
+                val values = if (isSecret(name)) ASSIGNMENT.findAll(text).toList() else findValues(text)
+                values.forEach { addEncoded(it.groupValues[2].trim('"', '\'').removeSurrounding("{", "}"), result) }
             }
         }
     }
@@ -56,13 +101,6 @@ class SecretFilter(config: JsonObject) {
         } catch (e: IllegalArgumentException) {
             // not encoded
         }
-    }
-
-    /** The same result as with [USER_INFO], but fast for every text. Clients can send texts that are made to be slow. */
-    private fun hideUserInfo(word: String): String {
-        val end = word.lastIndexOf('@')
-        val start = (if (end < 0) null else USER_INFO_START.find(word))?.let { it.range.last + 1 } ?: return word
-        return if (start < end) word.take(start) + HIDDEN + word.substring(end) else word
     }
 
     /** Keeps the length and the line breaks of the text. */

@@ -162,7 +162,9 @@ class OpcUaEventTest {
     /** The consumers are registered before the driver subscribes. */
     private fun waitForTopics(count: Int) = waitFor("subscriptions") { driver.metrics.subscribedTopics?.invoke() == count }
 
+    /** Empty as long as the logger has not created the table. */
     private fun rows(): List<List<Any?>> = DriverManager.getConnection("jdbc:hsqldb:mem:$id").use { connection ->
+        if (!connection.metaData.getTables(null, null, "HISTORY", null).use { it.next() }) return emptyList()
         connection.createStatement().use { statement ->
             val rows = statement.executeQuery("SELECT nodeid, address, sourcetime, numericvalue, stringvalue, status FROM history ORDER BY sourcetime")
             generateSequence { if (rows.next()) (1..6).map { if (it == 3) rows.getTimestamp(it).toInstant() else rows.getString(it) } else null }.toList()

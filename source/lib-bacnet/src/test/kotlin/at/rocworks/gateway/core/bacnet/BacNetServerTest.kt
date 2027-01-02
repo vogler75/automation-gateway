@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
@@ -61,5 +62,25 @@ class BacNetServerTest {
         assertEquals(5, requests.get())
         vertx.undeploy(deployment).get()
         waitFor("unsubscribe") { unsubscribed.get() == 1 }
+    }
+
+    private fun config(port: Int) = JsonObject().put("Id", "test").put("Port", port).put("AnnounceInterval", 1)
+        .put("BindAddress", "127.0.0.1").put("BroadcastAddress", "127.0.0.255")
+
+    @Test
+    fun `nothing is left after the stop`() {
+        fun writers() = Thread.getAllStackTraces().values.count { stack -> stack.any { "writerThread" in it.methodName && "BacNetServer" in it.className } }
+        val port = DatagramSocket(0).use { it.localPort }
+        val errors = AtomicInteger()
+        vertx.exceptionHandler { errors.incrementAndGet() }
+        repeat(2) {
+            val deployment = vertx.deployVerticle(BacNetServer(config(port))).get()
+            waitFor("writer") { writers() == 1 }
+            vertx.undeploy(deployment).get()
+            DatagramSocket(port, InetAddress.getByName("127.0.0.1")).close()
+            waitFor("end of the writer") { writers() == 0 }
+        }
+        Thread.sleep(1500) // the periodic broadcast would fail now
+        assertEquals(0, errors.get())
     }
 }

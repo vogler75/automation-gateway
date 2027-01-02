@@ -4,8 +4,12 @@ import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.neo4j.driver.Values
+import java.io.File
 import java.math.BigInteger
 import java.util.Date
 import java.util.UUID
@@ -23,6 +27,28 @@ class Neo4jLoggerTest {
         assertEquals("""[1,"x",null]""", sent(JsonArray("""[1,"x",null]""")))
         assertEquals("""{"a":1}""", sent(linkedMapOf("a" to 1)))
         assertEquals("[[1],[2]]", sent(arrayOf(arrayOf(1), arrayOf(2))))
+    }
+
+    @Test
+    fun checkingTheConfigurationOpensNoFiles() {
+        val directory = File("/proc/self/fd")
+        assumeTrue(directory.exists())
+        fun count() = directory.list()!!.size
+        val loggers = mutableListOf(Neo4jLogger(JsonObject().put("Id", "test"))) // the first one can load classes
+        val before = count()
+        repeat(10) { loggers.add(Neo4jLogger(JsonObject().put("Id", "test"))) }
+        assertTrue(count() - before < 10) { "${count() - before} new files" }
+        assertEquals(11, loggers.size)
+    }
+
+    @Test
+    fun aWrongUrlIsRefused() {
+        listOf("http://localhost", "localhost", "bolt//x", "bolt://a b").forEach {
+            assertThrows(Exception::class.java) { Neo4jLogger(JsonObject().put("Id", "test").put("Url", it)) }
+        }
+        listOf("neo4j://localhost", "bolt+s://localhost:7687", "neo4j+ssc://localhost").forEach {
+            Neo4jLogger(JsonObject().put("Id", "test").put("Url", it))
+        }
     }
 
     @Test

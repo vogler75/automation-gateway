@@ -5,6 +5,8 @@ services:
       GATEWAY_CONFIG: /cfg-data/config-simatic-panel.yaml
       GATEWAY_CONFIG_RETRY: 5
       GATEWAY_CONFIG_HTTP: 80
+      GATEWAY_CONFIG_HOST: 0.0.0.0
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set a password for the user admin}
     ports:
       - '30000:80'
       - '30001:1883'

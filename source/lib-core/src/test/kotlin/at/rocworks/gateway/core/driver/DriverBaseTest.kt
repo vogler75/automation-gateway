@@ -293,6 +293,7 @@ class DriverBaseTest {
         assertFalse(subscribe("client", "a"))
         driver.broken.clear()
         waitFor("topic") { driver.numberOf("a") == 1 }
+        waitFor("message") { messages(Level.INFO, "works again").isNotEmpty() } // comes a bit later
         assertEquals(1, messages(Level.WARNING, "Can't subscribe").size)
         assertEquals(1, messages(Level.INFO, "works again").size)
     }

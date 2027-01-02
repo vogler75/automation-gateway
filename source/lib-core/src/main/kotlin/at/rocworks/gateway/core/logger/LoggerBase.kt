@@ -22,7 +22,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Callable
-import java.util.logging.Level
 import java.util.logging.Logger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
@@ -73,8 +72,6 @@ abstract class LoggerBase(config: JsonObject) : Component(config) {
     internal var subscribeRetry = SubscribeRetry()
 
     init {
-        logger.level = Level.parse(config.getString("LogLevel", "INFO"))
-
         val writeParameters = config.getJsonObject("WriteParameters")
         writeParameterQueueSize = writeParameters?.getInteger("QueueSize", writeParameterQueueSizeDefault) ?: writeParameterQueueSizeDefault
         writeParameterBlockSize = writeParameters?.getInteger("BlockSize", writeParameterBlockSizeDefault) ?: writeParameterBlockSizeDefault

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.ServerSocket
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 
@@ -129,5 +130,41 @@ class KafkaLoggerTest {
         logger.isFinalStop = true
         vertx.undeploy(logger.deploymentID()).get()
         assertEquals(1, logger.metrics.valuesLost.get()) // the server never confirms it
+    }
+
+    @Test
+    fun `the last stop does not wait forever`() {
+        val configs = JsonObject().put("bootstrap.servers", "127.0.0.1:${startBroker().actualPort()}").put("linger.ms", 0)
+        val logger = KafkaLogger(
+            JsonObject().put("Id", "kafka" + System.nanoTime()).put("TopicName", "values").put("Configs", configs)
+        )
+        logger.closeTime = 300
+        vertx.deployVerticle(logger).get()
+        waitFor("connection") { logger.connectionStatus.isConnected }
+        logger.publish(Topic.parseTopic("opc/demo/node/i=1"), Buffer.buffer("1"))
+        logger.isFinalStop = true
+        vertx.undeploy(logger.deploymentID()).get()
+        waitFor("lost value") { logger.metrics.valuesLost.get() == 1L }
+    }
+
+    @Test
+    fun `nothing goes on after the last stop without brokers`() {
+        val port = ServerSocket(0).use { it.localPort }
+        mapOf("values wait for the topic" to (60_000 to 300L), "a value fails during the stop" to (1_000 to 5_000L)).forEach { (name, times) ->
+            val id = "kafka" + System.nanoTime()
+            val configs = JsonObject().put("bootstrap.servers", "127.0.0.1:$port").put("client.id", id).put("max.block.ms", times.first)
+            val logger = KafkaLogger(JsonObject().put("Id", id).put("TopicName", "values").put("Configs", configs))
+            fun threads() = Thread.getAllStackTraces().keys.filter { it.name.endsWith(id) || it.name.endsWith("$id-check") }
+            logger.closeTime = times.second
+            logger.connectRetryPause = 100
+            vertx.deployVerticle(logger).get()
+            waitFor("producers") { threads().size == 2 }
+            repeat(3) { logger.publish(Topic.parseTopic("opc/demo/node/i=1"), Buffer.buffer("1")) }
+            logger.isFinalStop = true
+            vertx.undeploy(logger.deploymentID()).get()
+            waitFor("lost values: $name") { logger.metrics.valuesLost.get() == 3L }
+            Thread.sleep(300)
+            waitFor("end of the producers: $name") { threads().isEmpty() }
+        }
     }
 }

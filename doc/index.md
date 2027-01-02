@@ -36,6 +36,7 @@ The arrows follow live measurements. Clients can also send writes back to suppor
 ## Maintain the gateway
 
 - [Dashboard: state, throughput, errors and log messages in the browser](dashboard.md)
+- [Change the configuration of a running gateway, upload a file](configuration-api.md)
 - [Deployment precautions, diagnostics and migration](operations.md)
 - [Architecture, development, Docker and native builds](development.md)
 - [Tests: what they cover, how to run and write them, and checks before a release](test-plan.md)

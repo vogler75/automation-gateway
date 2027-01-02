@@ -15,6 +15,8 @@ import org.apache.kafka.common.errors.AuthorizationException
 import org.apache.kafka.common.errors.RetriableException
 import java.time.Duration
 import java.util.concurrent.Callable
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Level
 
 class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
@@ -33,8 +35,10 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
     // The producer connects in the background, and an open one does not show if the brokers are reachable
     override val isConnectedWhenOpen get() = topicName == null
     private var check: Check? = null
+    private val pending = AtomicInteger() // values that the producer has, but the brokers have not confirmed
 
     internal var connectRetryPause = 5000L // ms
+    internal var closeTime = 10_000L // ms, without a limit Kafka waits up to two minutes for brokers that are not reachable
     override val connectRetryTime get() = connectRetryPause
 
     private class Check {
@@ -91,14 +95,22 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
 
     /**
      * The sent values are not in the queue anymore, so this waits until the brokers have them. The close method of the
-     * producer itself does not wait.
+     * producer itself does not wait. Without brokers each value blocks the producer for up to a minute, and its close
+     * method is behind them.
      */
     private fun closeFinally(): Future<Unit> {
         synchronized(this) {
             check?.client?.unwrap()?.close(Duration.ZERO) // has no values
             check = null
         }
-        return (producer?.asStream()?.close() ?: Future.succeededFuture()).mapEmpty()
+        val client = producer ?: return Future.succeededFuture()
+        producer = null // errors of the last values must not start the check again
+        val closed = client.asStream().close(closeTime)
+        return closed.timeout(closeTime, TimeUnit.MILLISECONDS).recover {
+            if (closed.isComplete) return@recover closed
+            pending.get().let { if (it > 0) logger.warning("The brokers have not answered in time, [$it] values are lost") }
+            vertx.executeBlocking(Callable { client.unwrap().close(Duration.ZERO) }, false).compose { closed } // lets the waiting values fail
+        }.mapEmpty()
     }
 
     /**
@@ -160,14 +172,16 @@ class KafkaLogger(config: JsonObject) : LoggerPublisher(config) {
 
     private fun send(record: KafkaProducerRecord<String, String>, count: Int) {
         val client = checkNotNull(producer) { "Kafka producer is closed" }
-        client.send(record).onSuccess { metadata ->
+        pending.addAndGet(count)
+        client.send(record).onComplete { pending.addAndGet(-count) }.onSuccess { metadata ->
             valuesWritten(count)
             connectionStatus.connected()
             logger.fine {
                 "Kafka send completed: topic=${metadata.topic} partition=${metadata.partition} offset=${metadata.offset} values=$count"
             }
         }.onFailure { error ->
-            logger.log(Level.SEVERE, "Kafka send failed for topic [${record.topic()}]", error)
+            // After the stop it can be all values of a queue
+            logger.log(if (producer === client) Level.SEVERE else Level.FINE, "Kafka send failed for topic [${record.topic()}]", error)
             writeFailed()
             valuesLost(count) // the block is not repeated
             if (error is RetriableException || error is AuthenticationException || error is AuthorizationException) {

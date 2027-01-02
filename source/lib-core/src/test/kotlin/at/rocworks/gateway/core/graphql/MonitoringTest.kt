@@ -1,5 +1,8 @@
 package at.rocworks.gateway.core.graphql
 
+import at.rocworks.gateway.core.config.ConfigFile
+import at.rocworks.gateway.core.config.ConfigLogin
+import at.rocworks.gateway.core.config.ConfigService
 import at.rocworks.gateway.core.data.CodecDataPoint
 import at.rocworks.gateway.core.data.DataPoint
 import at.rocworks.gateway.core.service.Component
@@ -26,6 +29,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
@@ -105,7 +109,8 @@ class MonitoringTest {
                     .put("Logging", JsonArray().add(JsonObject().put("Topic", "mqtt/$driver/path/a")).add(JsonObject().put("Topic", "mqtt/$driver/path/bad")))
                     .mergeIn(loggerOptions))))
         handler = ComponentHandler(vertx, config, Component::defaultFactory)
-        vertx.deployVerticle(ConfigServer(handler, configPort)).get()
+        val service = ConfigService(vertx, handler, ConfigFile(Path.of("unused.yaml")))
+        vertx.deployVerticle(ConfigServer(service, ConfigLogin(vertx, "config-pw", null), configPort)).get()
         waitFor("http server") { try { get("/healthz").statusCode() == 200 } catch (e: java.io.IOException) { false } }
     }
 
@@ -151,7 +156,7 @@ class MonitoringTest {
     private fun loggerSample(name: String) = samples()["gateway_component_$name" + labels("MqttLogger", logger)]
 
     private fun stopLogger() {
-        handler.undeployComponent(ComponentType.MqttLogger, logger)
+        handler.undeployComponent(ComponentType.MqttLogger, logger).get() // until then a new start has to wait
         waitFor("stop") { handler.getComponents().first { it.id == logger }.getConnection()!!.state == ConnectionStatus.State.Stopped }
     }
 
@@ -234,7 +239,7 @@ class MonitoringTest {
         waitFor("stop") { driverState() == ConnectionStatus.State.Stopped }
         Thread.sleep(300)
         assertEquals(ConnectionStatus.State.Stopped, driverState())
-        assertEquals(1, source.connections)
+        assertEquals(0, source.connections)
         handler.deployComponent(ComponentType.MqttDriver, driver)
         waitFor("connection") { driverState() == ConnectionStatus.State.Connected }
         source.stop()
@@ -244,7 +249,7 @@ class MonitoringTest {
         waitFor("stop") { driverState() == ConnectionStatus.State.Stopped }
         source.start()
         Thread.sleep(300)
-        assertEquals(2, source.connections)
+        assertEquals(1, source.connections)
         handler.deployComponent(ComponentType.MqttDriver, driver)
         waitForReady()
     }
@@ -270,7 +275,8 @@ class MonitoringTest {
         start()
         waitForReady()
         val id = "a\"b\\c"
-        handler.createComponent(ComponentType.KafkaLogger, JsonObject().put("Id", id)) // not known to the default factory
+        val config = JsonObject().put("Loggers", JsonObject().put("Kafka", JsonArray().add(JsonObject().put("Id", id))))
+        ComponentHandler(vertx, config, Component::defaultFactory) // does not know this type, the list is shared by all handlers
         waitForReady("KafkaLogger/$id Disconnected")
         assertEquals(0.0, samples()["gateway_component_connected" + labels("KafkaLogger", id)])
         assertEquals("This application does not support the type KafkaLogger", handler.getComponents().first { it.id == id }.getConnection()?.lastError)
@@ -417,7 +423,7 @@ class MonitoringTest {
         val one = query("{ Connections(Type: \"MqttLogger\", Id: \"$logger\") { State } }")
         assertEquals("""{"data":{"Connections":[{"State":"Connected"}]}}""", one.encode())
 
-        val token = query("""mutation { createAccessToken(username: "a", password: "b") { message } }""", configPort)
+        val token = query("""mutation { createAccessToken(username: "admin", password: "config-pw") { message } }""", configPort)
             .getJsonObject("data").getJsonObject("createAccessToken").getString("message")
         val all = query("{ getComponents { id status connection { state since lastError lastErrorTime } } }", configPort, token)
         assertFalse(all.containsKey("errors")) { all.encode() }

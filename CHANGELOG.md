@@ -27,6 +27,39 @@ The MQTT server wrote the password of a refused login into the log, which can be
 
 A wrong setting of one component, for example a text as `Port`, prevented the start of all components after it. Now the log names the component and the reason, and the others start. A driver or logger that can't be created is `Disconnected`, so `/ready` returns 503.
 
+### Configuration API and upload page are protected
+
+`GATEWAY_CONFIG_PORT` and `GATEWAY_CONFIG_HTTP` had no working login: the API accepted every user and password, and the upload page asked for none. Everyone in the network could change the gateway and read its passwords. If you use one of them, **check these points before the upgrade**, and change the passwords in the configuration if others could reach the port. See [Change the configuration of a running gateway](doc/configuration-api.md).
+
+- **`ADMIN_PASSWORD` is required.** Without it, or with `changeme`, both stay off. The rest of the gateway starts. The user is `admin`.
+- **They only listen on 127.0.0.1.** Set `GATEWAY_CONFIG_HOST=0.0.0.0` to reach them from the network, also in a container.
+- **Scripts for the upload page** need the login, for example `curl -u admin -F file=@config.yaml ...`.
+- **Web pages of other sites** can't use them anymore. WebSocket connections to the API are not possible, it has no subscriptions.
+- **`***` instead of secrets:** The API no longer shows passwords and tokens. In an update `***` keeps the stored value. If the address of a driver or logger changes, its secrets must be entered again.
+- **`ok` is only true if it is true.** Otherwise `code` and `message` have the reason. The API waits for the start or stop.
+- **New:** `updateComponent` replaces the configuration of a component. `createComponent` returns the `id`. All types of components are known.
+- **Saving keeps the format.** `writeConfigurationToFile` writes to the file that was loaded, before it always wrote a JSON file, which an explicit YAML name did not use. The previous file is kept as `.bak`. Comments in YAML are only in this one.
+- **Uploads are checked** before they replace the file, and the previous one is kept as `.bak`. A configured `.json` file is replaced now, before the upload went to a `.yaml` file that was not used.
+- **Siemens Industrial Edge:** The Compose file needs the environment variable `ADMIN_PASSWORD`.
+
+### Components can be changed while the gateway is running
+
+This applies to changes with the configuration API:
+
+- A component that is `Enabled: false` in the file can be enabled. `Enabled` in the configuration follows.
+- Every type can be stopped and started again. A driver that was never connected stops trying to connect when it is disabled or deleted. Before, this happened only after it could connect once.
+- A component that can't be created is not added. An `Id` that exists already is refused, before it replaced the component and the old one went on without control.
+- A component can't be enabled if another server of the gateway uses its port.
+- Clients of MQTT, GraphQL, OPC UA and BACnet stay subscribed when a driver is started again, updated or created again with the same `Id`.
+- A logger that is stopped tries to write its memory queue for about 3 seconds. The rest is lost and counted, see [Results](doc/configuration-api.md#results).
+- **Check your file for duplicates.** If two components of the same type have the same `Id`, only the first one is started and the log has an error. Before, both were started.
+- **The same for ports.** If two MQTT or GraphQL servers have the same `Port`, only the first one is started. Before, servers with the same `Host` shared the port, and a client got one of them by chance.
+- **JDBC logger:** A PostgreSQL or MySQL server that accepts the connection but does not answer is an error after about 20 seconds. Before, the logger waited forever and could not be stopped.
+
+- **Neo4j logger:** A `Url` that does not start with `neo4j` or `bolt` is still refused at once. Other mistakes in it are shown as the last error of the connection.
+
+The Neo4j logger no longer writes its password into the log. Check who can read existing log files.
+
 ## 1.39
 
 ### Check before upgrading

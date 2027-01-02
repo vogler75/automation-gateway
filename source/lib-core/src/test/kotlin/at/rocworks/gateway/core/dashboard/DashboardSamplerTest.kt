@@ -76,6 +76,19 @@ class DashboardSamplerTest {
     }
 
     @Test
+    fun `a component that is started again continues`() {
+        val old = record(ComponentType.MqttLogger, "a")
+        old.metrics.valuesOut.set(1000)
+        sample(old)
+        val new = record(ComponentType.MqttLogger, "a")
+        new.component!!.continueFrom(old.component!!)
+        assertEquals(1000, new.metrics.valuesOut.get())
+        new.metrics.valuesOut.addAndGet(10)
+        sample(new)
+        assertEquals(2.0, last(new).outRate)
+    }
+
+    @Test
     fun `a component that is removed disappears`() {
         val a = record(ComponentType.MqttLogger, "a")
         val b = record(ComponentType.MqttLogger, "b")

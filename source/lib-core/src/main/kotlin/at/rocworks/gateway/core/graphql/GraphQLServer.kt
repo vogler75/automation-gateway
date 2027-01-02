@@ -12,6 +12,7 @@ import at.rocworks.gateway.core.service.ComponentLogger
 import at.rocworks.gateway.core.service.ConnectionStatus
 import at.rocworks.gateway.core.service.PrometheusMetrics
 import at.rocworks.gateway.core.service.ServiceHandler
+import at.rocworks.gateway.core.service.SubscriptionKeeper
 
 import graphql.GraphQL
 import graphql.GraphQLError
@@ -42,10 +43,10 @@ import java.time.Instant
 import java.util.*
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.collections.HashMap
 
 import java.time.format.DateTimeFormatter
-import java.util.logging.Level
 import java.util.logging.Logger
 import io.vertx.ext.web.handler.graphql.GraphiQLHandler
 import io.vertx.ext.web.handler.graphql.GraphiQLHandlerOptions
@@ -69,10 +70,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     private lateinit var dashboard: Dashboard
     @Volatile private var httpServer: HttpServer? = null
-
-    init {
-        logger.level = Level.parse(config.getString("LogLevel", "INFO"))
-    }
+    @Volatile private var stopped = false
+    private val schemaObservers = CopyOnWriteArrayList<ServiceHandler>()
 
     override fun getComponentGroup(): ComponentGroup {
         return ComponentGroup.Server
@@ -149,6 +148,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                 )
 
                 Future.all(results).onComplete {
+                    if (stopped) return@onComplete
                     val schema = generic + systemTypes + (results.joinToString(separator = "\n") { it.result() })
 
                     if (writeSchemaFiles)
@@ -170,6 +170,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     override fun stop(stopPromise: Promise<Void>) {
         super.stop()
+        stopped = true
+        schemaObservers.forEach { it.close() }
         dashboard.stop()
         // It was not started by the thread of this component, so Vert.x does not close it
         val closed = httpServer?.close() ?: Future.succeededFuture()
@@ -178,12 +180,13 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     private fun fetchSchema(system: String, nodeIds: List<String>): Future<Boolean> {
         val promise = Promise.promise<Boolean>()
-        val serviceHandler = ServiceHandler(vertx, logger)
+        val serviceHandler = ServiceHandler(vertx, logger).also(schemaObservers::add)
+        if (stopped) serviceHandler.close()
         val type = Topic.SystemType.Opc.name
         logger.info("Wait for service [${system}]...")
         var done = false
         serviceHandler.observeService(type, system) { record ->
-            if (record.status == Status.UP && !done) {
+            if (record.status == Status.UP && !done && !stopped) {
                 logger.info("Request schema [${system}] [${nodeIds.joinToString(",")}] ...")
                 vertx.eventBus().request<JsonArray>(
                     "${type}/${system}/Schema",
@@ -800,7 +803,9 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     if (node.filter.received(message)) send(node, message.body())
                 }
             }
+            val keeper = SubscriptionKeeper(vertx, logger, uuid)
             emitter.setCancellable {
+                keeper.close()
                 consumers.zip(nodes).forEach { (consumer, node) ->
                     logger.info("Unsubscribe [${consumer.address()}] [${uuid}]")
                     consumer.unregister()
@@ -810,12 +815,12 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                     }
                 }
             }
-            requestSubscribeNodes(uuid, nodes, emitter, ::send)
+            requestSubscribeNodes(uuid, nodes, keeper, emitter, ::send)
         }, BackpressureStrategy.BUFFER)
     }
 
     /** The client gets an error if no node works. Otherwise the nodes that failed are only logged. */
-    private fun requestSubscribeNodes(uuid: String, nodes: List<NodeSubscription>, emitter: FlowableEmitter<*>, send: (NodeSubscription, DataPoint) -> Unit) {
+    private fun requestSubscribeNodes(uuid: String, nodes: List<NodeSubscription>, keeper: SubscriptionKeeper, emitter: FlowableEmitter<*>, send: (NodeSubscription, DataPoint) -> Unit) {
         val results = nodes.map { node ->
             val topicName = node.topic.topicName
             logger.info("Subscribe [$topicName] [${uuid}]...")
@@ -824,7 +829,7 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                 values.forEach { send(node, it) }
             }.onFailure {
                 if (!emitter.isCancelled) logger.warning("Can't subscribe to [$topicName] (${it.message}) [${uuid}]")
-            }
+            }.also { keeper.add(node.topic, it) }
         }
         if (results.isNotEmpty()) Future.any(results).onFailure { emitter.tryOnError(it) }
     }

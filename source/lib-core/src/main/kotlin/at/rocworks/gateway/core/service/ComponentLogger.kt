@@ -22,8 +22,12 @@ class ComponentLogger(private val className: String, private val id: String) : H
 
         fun getLogger(className: String, id: String=""): Logger {
             val logger = Logger.getLogger(getId(className, id))
-            val memoryHandler = ComponentLogger(className, id)
-            logger.addHandler(memoryHandler)
+            // A component that is started again continues with the messages
+            val memoryHandler = loggers.computeIfAbsent(getId(className, id)) { ComponentLogger(className, id) }
+            synchronized(memoryHandler) {
+                logger.handlers.filter { it is ComponentLogger && it !== memoryHandler }.forEach(logger::removeHandler)
+                if (memoryHandler !in logger.handlers) logger.addHandler(memoryHandler)
+            }
             logger.filter = Filter { record ->
                 record.message = shorten(record.message)
                 true
@@ -37,8 +41,10 @@ class ComponentLogger(private val className: String, private val id: String) : H
             return if (omitted <= 0) text else text.take(MAX_START) + "...[$omitted characters omitted]..." + text.takeLast(MAX_END)
         }
 
-        private fun addLogger(className: String, id: String, logger: ComponentLogger) = loggers.put(getId(className, id), logger)
-        private fun delLogger(className: String, id: String) = loggers.remove(getId(className, id))
+        /** The classes that log with this id get a new list of messages when they are created again. */
+        fun removeMessages(id: String, isClass: (String) -> Boolean) {
+            loggers.values.removeIf { it.id == id && isClass(it.className) }
+        }
 
         fun getMessages(className: String, id: String, last: Int): List<LogRecord> {
             return loggers[getId(className, id)]?.getMessages(last) ?: listOf()
@@ -47,10 +53,6 @@ class ComponentLogger(private val className: String, private val id: String) : H
         /** The messages of all classes that log with this id, not sorted. */
         fun getMessages(id: String, isClass: (String) -> Boolean): List<LogRecord> =
             loggers.values.filter { it.id == id && isClass(it.className) }.flatMap { it.getMessages(0) }
-    }
-
-    init {
-        addLogger(className, id, this)
     }
 
     override fun publish(record: LogRecord) {
@@ -65,7 +67,7 @@ class ComponentLogger(private val className: String, private val id: String) : H
 
     override fun close() {
         log.clear()
-        delLogger(className, id)
+        loggers.remove(getId(className, id), this)
     }
 
     fun getMessages(last: Int): List<LogRecord> {

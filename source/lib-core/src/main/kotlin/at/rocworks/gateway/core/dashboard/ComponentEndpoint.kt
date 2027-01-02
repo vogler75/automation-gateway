@@ -34,6 +34,27 @@ object ComponentEndpoint {
         ComponentType.None -> null
     }
 
+    /** What a server listens on. The transport of BACnet is UDP, the others use TCP. */
+    class Listener(val port: Int, private val hosts: List<String>, private val isUdp: Boolean) {
+        fun overlaps(other: Listener) = port != 0 && port == other.port && isUdp == other.isUdp &&
+            (hosts.any(::isAny) || other.hosts.any(::isAny) || hosts.any { host -> other.hosts.any { it.equals(host, ignoreCase = true) } })
+
+        private fun isAny(host: String) = host == "0.0.0.0" || host == "::"
+    }
+
+    /** Null for components that are no servers, or if the configuration is wrong. */
+    fun listenerOf(type: ComponentType, config: JsonObject): Listener? = try {
+        when (type) {
+            ComponentType.GraphQLServer -> Listener(config.getInteger("Port", 4000), listOf(text(config, "Host", "0.0.0.0")), false)
+            ComponentType.MqttServer -> Listener(config.getInteger("Port", 1883), listOf(text(config, "Host", "0.0.0.0")), false)
+            ComponentType.OpcUaServer -> Listener(config.getInteger("Port", 4840), (config.getJsonArray("BindAddresses") ?: JsonArray().add("0.0.0.0")).map { it.toString() }, false)
+            ComponentType.BacNetServer -> Listener(config.getInteger("Port", 47808), listOf(text(config, "BindAddress", "0.0.0.0")), true)
+            else -> null
+        }
+    } catch (e: ClassCastException) {
+        null
+    }
+
     private fun text(config: JsonObject, key: String): String? = config.getValue(key)?.toString()?.trim()?.ifEmpty { null }
     private fun text(config: JsonObject, key: String, default: String) = text(config, key) ?: default
 

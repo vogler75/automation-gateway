@@ -1,145 +1,124 @@
 package at.rocworks.gateway.core.graphql
 
-import at.rocworks.gateway.core.service.Common
+import at.rocworks.gateway.core.auth.isFromOtherSite
+import at.rocworks.gateway.core.config.ConfigLogin
+import at.rocworks.gateway.core.config.ConfigService
+import at.rocworks.gateway.core.dashboard.ComponentEndpoint
 import at.rocworks.gateway.core.service.Component
+import at.rocworks.gateway.core.service.ComponentException
 import at.rocworks.gateway.core.service.ComponentHandler
 import at.rocworks.gateway.core.service.ComponentLogger
 import graphql.GraphQL
 import graphql.schema.DataFetcher
 import graphql.schema.DataFetchingEnvironment
-import graphql.schema.GraphQLObjectType
 import graphql.schema.TypeResolver
 import graphql.schema.idl.RuntimeWiring
 import graphql.schema.idl.SchemaGenerator
 import graphql.schema.idl.SchemaParser
 import graphql.schema.idl.TypeRuntimeWiring
 import io.vertx.core.AbstractVerticle
+import io.vertx.core.Future
 import io.vertx.core.Promise
-import io.vertx.core.http.HttpServerOptions
-import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.Router
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.BodyHandler
-import io.vertx.ext.web.handler.CorsHandler
 import io.vertx.ext.web.handler.graphql.GraphQLHandler
-import io.vertx.ext.web.handler.graphql.ws.GraphQLWSHandler
-import java.time.Instant
-import java.util.*
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletionStage
 
-
-class ConfigServer(private val componentHandler: ComponentHandler, private val port: Int=9999): AbstractVerticle() {
+/** Offers the [ConfigService] with GraphQL. Everything except the login needs the token of an administrator. */
+class ConfigServer(
+    private val service: ConfigService,
+    private val login: ConfigLogin,
+    private val port: Int,
+    private val host: String = "127.0.0.1"
+): AbstractVerticle() {
     private val logger = ComponentLogger.getLogger(this::class.java.simpleName)
-    private val tokens = hashMapOf<String, Instant>()
+    private var listener: ComponentEndpoint.Listener? = null
 
     companion object {
         const val GQL_DESCRIPTION = "\"\"\""
         const val GQL_LINEBREAK = "  " // Markdown two spaces for a new line
+        private const val MAX_BODY_SIZE = 5L * 1024 * 1024
+        private const val IS_ADMIN = "isAdmin"
     }
 
     override fun start(startPromise: Promise<Void>) {
         vertx.executeBlocking(Callable {
-            try {
-                val (schema, wiring) = getSchema()
-                val typeRegistry = SchemaParser().parse(schema)
-                val graphQLSchema = SchemaGenerator().makeExecutableSchema(typeRegistry, wiring.build())
-                val graphQLBuilder = GraphQL.newGraphQL(graphQLSchema)
-                startGraphQLServer(graphQLBuilder.build())
-                vertx.setPeriodic(60000) {// every minute
-                    // remove token after 30min of inactivity
-                    val removeTokens = tokens.filter {
-                        it.value.plusSeconds(60*30) < Instant.now()
-                    }
-                    removeTokens.forEach {
-                        logger.info("Remove access key ${it.key} [${it.value}].")
-                        tokens.remove(it.key)
-                    }
-                }
-                startPromise.complete()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        })
+            listener = ComponentHandler.reservePort("the configuration API", host, port)
+            val (schema, wiring) = getSchema()
+            val typeRegistry = SchemaParser().parse(schema)
+            GraphQL.newGraphQL(SchemaGenerator().makeExecutableSchema(typeRegistry, wiring.build())).build()
+        }).compose { graphql ->
+            vertx.createHttpServer().requestHandler(createRouter(graphql!!)).listen(port, host)
+        }.onSuccess {
+            logger.info("Config GraphQL Server listening on $host:$port.")
+            startPromise.complete()
+        }.onFailure {
+            listener?.let(ComponentHandler::releasePort)
+            logger.severe("Config GraphQL Server can't listen on $host:$port: ${it.message}")
+            startPromise.fail(it)
+        }
     }
 
-    private fun startGraphQLServer(graphql: GraphQL) {
+    override fun stop() {
+        listener?.let(ComponentHandler::releasePort)
+    }
+
+    private fun createRouter(graphql: GraphQL): Router {
         val router = Router.router(vertx)
-        router.route().handler(BodyHandler.create(false))
-
-        val pathWithCors = "/admin/api"
-        val pathWithoutCors = "/graphql" // needed for access with tools like Altair-GraphQL-Client origin [electron://altair]
-
-        // CORS Handler
-        router.route(pathWithCors).handler(CorsHandler.create().addOrigins(listOf("*")))
-        router.errorHandler(403) { routingContext: RoutingContext ->
-            val failure = routingContext.failure()
-            val origin = routingContext.request().getHeader("Origin")
-            val message = failure?.message ?: "Forbidden"
-            logger.severe("$message [$origin]")
-            val response = routingContext.response()
-            response.setStatusCode(403).end(message)
+        router.route().handler { context ->
+            if (context.request().isFromOtherSite()) {
+                context.response().setStatusCode(403).end("Requests from other web sites are not allowed")
+            } else {
+                context.response().putHeader("Cache-Control", "no-store")
+                context.next()
+            }
         }
-
-        // GraphQL Handler with CORS
-        router.route(pathWithCors).handler(this::setAuthorizationHandler)
-        router.route(pathWithCors).handler(GraphQLWSHandler.create(graphql))
-        router.route(pathWithCors).handler(GraphQLHandler.create(graphql))
-
-        // GraphQL Handler without CORS
-        router.route(pathWithoutCors).handler(this::setAuthorizationHandler)
-        router.route(pathWithoutCors).handler(GraphQLWSHandler.create(graphql))
-        router.route(pathWithoutCors).handler(GraphQLHandler.create(graphql))
-
-        // Websocket support for subscription
-        val httpServerOptions = HttpServerOptions()
-            .setWebSocketSubProtocols(listOf("graphql-transport-ws"))
-
-        // Create HTTP server
-        val httpServer = vertx.createHttpServer(httpServerOptions)
-        httpServer.requestHandler(router).listen(port)
+        router.route().handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_SIZE))
+        listOf("/admin/api", "/graphql").forEach {
+            router.route(it).handler(this::checkToken)
+            router.route(it).handler(GraphQLHandler.create(graphql))
+        }
+        return router
     }
 
-    private fun setAuthorizationHandler(context: RoutingContext ) {
-        val request = context.request();
-        val token = request.getHeader ("Authorization");
-        if (token != null) {
-            context.put("Authorization", token);
-        }
-        context.next()
-    }
-
-    private fun createAccessToken(env: DataFetchingEnvironment): GqlResult {
-        val username = env.getArgumentOrDefault("username", "")
-        val password = env.getArgumentOrDefault("password", "")
-        if (username != "" && password != "") {
-            logger.warning("Username and password is not yet checked!")
-        }
-        // TODO: check username and password
-        val token = UUID.randomUUID().toString()
-        tokens[token] = Instant.now()
-        return GqlResult(true, 0, token)
-    }
-
-    private fun deleteAccessToken(env: DataFetchingEnvironment): GqlResult {
-        val token = env.getArgumentOrDefault("token", "")
-        if (tokens.containsKey(token)) {
-            tokens.remove(token)
-            return GqlResult(true, 0, "")
-        } else {
-            return GqlResult(false, -1, "")
+    /** Without a valid token only the login is possible, so the request goes on in any case. */
+    private fun checkToken(context: RoutingContext) {
+        val token = context.request().getHeader("Authorization") ?: return context.next()
+        login.isAdmin(withoutPrefix(token)).onComplete {
+            context.put(IS_ADMIN, it.result() == true)
+            context.next()
         }
     }
 
-    private fun checkAuthorization(env: DataFetchingEnvironment) {
-        val routingContext = env.graphQlContext.get<RoutingContext>(RoutingContext::class.java)
-            ?: throw Exception("Unauthorized!")
-        val token = routingContext.get<String>("Authorization")
-        if (token == null || !tokens.containsKey(token)) {
-            throw Exception("Unauthorized!")
-        } else {
-            tokens[token] = Instant.now()
-        }
+    private fun withoutPrefix(token: String) = token.trim().let { if (it.startsWith("Bearer ", ignoreCase = true)) it.substring(7).trim() else it }
+
+    private fun routingContext(env: DataFetchingEnvironment): RoutingContext? = env.graphQlContext.get(RoutingContext::class.java)
+
+    private fun createAccessToken(env: DataFetchingEnvironment): Future<Map<String, Any?>> {
+        val address = routingContext(env)?.request()?.remoteAddress()?.hostAddress() ?: ""
+        return toResult(login.login(address, env.getArgument<String>("username") ?: "", env.getArgument<String>("password") ?: "")) { result(it) }
     }
+
+    private fun deleteAccessToken(env: DataFetchingEnvironment): Future<Map<String, Any?>> =
+        login.logout(withoutPrefix(env.getArgument<String>("token") ?: "")).map { if (it) result("") else result("The token is not valid", -1) }
+
+    /** To be used by everything except the login. */
+    private fun <T> forAdmin(fetch: (DataFetchingEnvironment) -> Future<T>): DataFetcher<CompletionStage<T>> = DataFetcher { env ->
+        if (routingContext(env)?.get<Boolean>(IS_ADMIN) != true) throw Exception("Unauthorized!")
+        fetch(env).toCompletionStage()
+    }
+
+    // Maps and not classes, they would need a configuration for the native image
+    private fun result(message: String, code: Int = 0, id: String? = null): Map<String, Any?> =
+        mapOf("ok" to (code == 0), "code" to code, "message" to message, "id" to id)
+
+    private fun <T> toResult(operation: Future<T>, onSuccess: (T) -> Map<String, Any?>): Future<Map<String, Any?>> =
+        operation.map(onSuccess).recover { error ->
+            val code = (error as? ComponentException)?.error ?: ComponentException.Error.Internal
+            Future.succeededFuture(result(error.message ?: "Unexpected error", code.code))
+        }
 
     private val commonSchema = """
     | enum ComponentStatus {
@@ -155,25 +134,15 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     | }
     | 
     | enum ComponentType {
-    |   GraphQLServer
-    |   MqttServer
-    |   OpcUaServer
-    |   
-    |   OpcUaDriver
-    |   MqttDriver
-    |   Plc4xDriver
-    |   
-    |   InfluxDBLogger
-    |   IoTDBLogger
-    |   JdbcLogger
-    |   KafkaLogger
-    |   MqttLogger
+    |   ${Component.ComponentType.entries.filter { it != Component.ComponentType.None }.joinToString("\n|   ")}
     | }
     | 
     | type Result {
     |   ok: Boolean
     |   code: Int
     |   message: String
+    |   "Id of the component, only for createComponent."
+    |   id: ID
     | }
     |  
     | $GQL_DESCRIPTION
@@ -186,10 +155,6 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   message: String
     | } 
     """
-
-    // Data classes
-    data class GqlResult(val ok: Boolean, val code: Int, val message: String)
-    data class GqlMessage(val time: String, val level: String, val name: String, val message: String)
 
     private val componentsSchema = """
     | enum ConnectionState {
@@ -212,7 +177,7 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   type: ComponentType
     |   "Current status of the component."
     |   status: ComponentStatus
-    |   "Configuration as JSON string."
+    |   "Configuration as JSON string. Secrets are replaced by ***."
     |   config: String
     |   "Log messages of the component."
     |   messages(last: Int): [Message]
@@ -249,15 +214,6 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     | 
     """
 
-    data class GqlComponent(
-        val id: String,
-        val group: Component.ComponentGroup,
-        val type: Component.ComponentType,
-        val status: Component.ComponentStatus,
-        val config: String,
-        val connection: Map<String, String?>?
-    )
-
     // -----------------------------------------------------------------------------------------------------------------
     // Query Fetchers
     // -----------------------------------------------------------------------------------------------------------------
@@ -271,32 +227,20 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   getMessages(type: ComponentType! id: ID!, last: Int): [Message]
     | }        
     """
-    private val getComponentsFetcher: DataFetcher<List<GqlComponent>> = DataFetcher { env ->
-        checkAuthorization(env)
-        getComponents(env)
-    }
-
-    private val getMessagesFetcher: DataFetcher<List<GqlMessage>> = DataFetcher { env ->
-        checkAuthorization(env)
-        getMessages(env)
-    }
-
-    private fun getComponents(env: DataFetchingEnvironment): List<GqlComponent> {
-        val group = env.getArgumentOrDefault("group", "")
-        val type = env.getArgumentOrDefault("type", "")
-        val id = env.getArgumentOrDefault("id", "")
-        return componentHandler.getComponents().filter {
-            (group.isEmpty() || it.group.toString() == group) &&
-            (type.isEmpty() || it.type.toString() == type) &&
-            (id.isEmpty() || it.id == id)
+    private val getComponentsFetcher = forAdmin { env ->
+        val group = env.getArgument<String>("group")
+        val type = env.getArgument<String>("type")
+        val id = env.getArgument<String>("id")
+        Future.succeededFuture(service.getComponents().filter {
+            (group == null || it.group.name == group) && (type == null || it.type.name == type) && (id == null || it.id == id)
         }.map {
-            GqlComponent(
-                it.id,
-                it.group,
-                it.type,
-                if (it.isEnabled()) Component.ComponentStatus.Enabled else Component.ComponentStatus.Disabled,
-                it.config.toString(),
-                it.getConnection()?.let { connection ->
+            mapOf(
+                "id" to it.id,
+                "group" to it.group,
+                "type" to it.type.name,
+                "status" to (if (it.isEnabled) Component.ComponentStatus.Enabled else Component.ComponentStatus.Disabled).name,
+                "config" to it.config.encode(),
+                "connection" to it.connection?.let { connection ->
                     mapOf(
                         "state" to connection.state.name,
                         "since" to connection.since.toString(),
@@ -305,21 +249,15 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
                     )
                 }
             )
-        }
+        })
     }
 
-    private fun getMessages(env: DataFetchingEnvironment) : List<GqlMessage> {
-        val last=env.getArgumentOrDefault("last", 100)
-        val type=env.getArgumentOrDefault("type", "")
-        val id=env.getArgumentOrDefault("id", "")
-        val log = if (type.isNotEmpty() && id.isNotEmpty()) {
-            ComponentLogger.getMessages(type, id, last)
-        } else {
-            val component = env.getSource<GqlComponent>() ?: return emptyList()
-            ComponentLogger.getMessages(component.type.toString(), component.id, last)
-        }
-        return log.map {
-            GqlMessage(it.instant.toString(), it.level.toString(), it.loggerName, it.message)
+    private val getMessagesFetcher = forAdmin { env ->
+        val component = env.getSource<Map<String, Any?>>() // null for the query
+        val type = env.getArgument<String>("type") ?: component?.get("type") as String
+        val id = env.getArgument<String>("id") ?: component?.get("id") as String
+        service.getMessages(Component.ComponentType.valueOf(type), id, env.getArgument<Int>("last") ?: 100).map { messages ->
+            messages.map { mapOf("time" to it.time.toString(), "level" to it.level, "name" to it.name, "message" to it.message) }
         }
     }
 
@@ -335,8 +273,11 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   "Delete an access token (logout)."   
     |   deleteAccessToken(token: String!): Result
     |
-    |   "Create a new component with given type and JSON config string."
+    |   "Create a new component with given type and JSON config string. The result has its id."
     |   createComponent(type: ComponentType! config: String!): Result
+    |
+    |   "Replace the configuration (JSON string) of a component and start it again. The id can't be changed. A secret that is still *** keeps its value."
+    |   updateComponent(type: ComponentType! id: ID! config: String!): Result
     |
     |   "Delete an existing component."
     |   deleteComponent(type: ComponentType! id: ID!): Result
@@ -347,71 +288,32 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
     |   "Disable (stop) an existing component."
     |   disableComponent(type: ComponentType! id: ID!): Result
     |
-    |   "Write current configuration to configuration file."
+    |   "Write current configuration to the file that was loaded. Comments of a YAML file get lost, they stay in the backup."
     |   writeConfigurationToFile: Result
     | }        
     """.trimIndent()
-    private val createAccessTokenFetcher: DataFetcher<GqlResult> = DataFetcher { env ->
-        createAccessToken(env)
+    private val createAccessTokenFetcher = DataFetcher { env -> createAccessToken(env).toCompletionStage() }
+    private val deleteAccessTokenFetcher = DataFetcher { env -> deleteAccessToken(env).toCompletionStage() }
+
+    private val createComponentFetcher = forAdmin { env ->
+        toResult(service.create(typeOf(env), configOf(env))) { result("ok", id = it) }
     }
-    private val deleteAccessTokenFetcher: DataFetcher<GqlResult> = DataFetcher { env ->
-        deleteAccessToken(env)
+    private val updateComponentFetcher = forAdmin { env ->
+        toResult(service.update(typeOf(env), idOf(env), configOf(env)).map(true)) { result("ok") }
     }
-    private val createComponentFetcher: DataFetcher<GqlResult> = DataFetcher { env ->
-        checkAuthorization(env)
-        createComponent(env)
-    }
-    private val deleteComponentFetcher: DataFetcher<GqlResult> = DataFetcher { env ->
-        checkAuthorization(env)
-        deleteComponent(env)
-    }
-    private val enableComponentFetcher: DataFetcher<GqlResult> = DataFetcher { env ->
-        checkAuthorization(env)
-        componentCommand("enable", env)
-    }
-    private val disableComponentFetcher: DataFetcher<GqlResult> = DataFetcher { env ->
-        checkAuthorization(env)
-        componentCommand("disable", env)
-    }
+    private val deleteComponentFetcher = forAdmin { env -> toResult(service.delete(typeOf(env), idOf(env)).map(true)) { result("ok") } }
+    private val enableComponentFetcher = forAdmin { env -> toResult(service.enable(typeOf(env), idOf(env)).map(true)) { result("ok") } }
+    private val disableComponentFetcher = forAdmin { env -> toResult(service.disable(typeOf(env), idOf(env)).map(true)) { result("ok") } }
+    private val writeConfigurationToFile = forAdmin { toResult(service.save()) { result(it) } }
+
+    // The schema has checked that they exist
+    private fun typeOf(env: DataFetchingEnvironment) = Component.ComponentType.valueOf(env.getArgument<String>("type")!!)
+    private fun idOf(env: DataFetchingEnvironment) = env.getArgument<String>("id")!!
+    private fun configOf(env: DataFetchingEnvironment) = env.getArgument<String>("config")!!
 
     private val componentTypeResolver = TypeResolver { env ->
-        val component = env.getObject<Any>() as GqlComponent
-        when (component.group) {
-            Component.ComponentGroup.Server-> env.schema.getType("ServerComponent") as GraphQLObjectType
-            Component.ComponentGroup.Driver-> env.schema.getType("DriverComponent") as GraphQLObjectType
-            Component.ComponentGroup.Logger-> env.schema.getType("LoggerComponent") as GraphQLObjectType
-            Component.ComponentGroup.None -> null
-        }
-    }
-
-    private fun createComponent(env: DataFetchingEnvironment): GqlResult {
-        val type = Component.ComponentType.valueOf(env.getArgumentOrDefault("type", "None"))
-        val config = JsonObject(env.getArgumentOrDefault("config", ""))
-        componentHandler.createComponent(type, config)
-        return GqlResult(true, 0, "ok")
-    }
-
-    private fun deleteComponent(env: DataFetchingEnvironment): GqlResult {
-        val type = Component.ComponentType.valueOf(env.getArgumentOrDefault("type", "None"))
-        val id = env.getArgumentOrDefault("id", "")
-        componentHandler.deleteComponent(type, id)
-        return GqlResult(true, 0, "ok")
-    }
-
-    private fun componentCommand(command: String, env: DataFetchingEnvironment): GqlResult {
-        val type = Component.ComponentType.valueOf(env.getArgumentOrDefault("type", "None"))
-        val id = env.getArgumentOrDefault("id", "")
-        when (command) {
-            "enable" -> componentHandler.deployComponent(type, id)
-            "disable" -> componentHandler.undeployComponent(type, id)
-        }
-        return GqlResult(true, 0, "ok")
-    }
-
-    private val writeConfigurationToFile: DataFetcher<GqlResult> = DataFetcher { env ->
-        checkAuthorization(env)
-        Common.saveConfigToFile(componentHandler.getConfig())
-        GqlResult(true, 0, "ok")
+        val component = env.getObject<Map<String, Any?>>()
+        env.schema.getObjectType("${component?.get("group")}Component")
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -436,6 +338,7 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
                     .dataFetcher("createAccessToken", createAccessTokenFetcher)
                     .dataFetcher("deleteAccessToken", deleteAccessTokenFetcher)
                     .dataFetcher("createComponent", createComponentFetcher)
+                    .dataFetcher("updateComponent", updateComponentFetcher)
                     .dataFetcher("deleteComponent", deleteComponentFetcher)
                     .dataFetcher("enableComponent", enableComponentFetcher)
                     .dataFetcher("disableComponent", disableComponentFetcher)

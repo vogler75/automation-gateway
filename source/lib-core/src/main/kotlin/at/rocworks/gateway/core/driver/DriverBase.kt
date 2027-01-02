@@ -18,6 +18,7 @@ import io.vertx.core.buffer.Buffer
 import io.vertx.core.eventbus.Message
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
+import io.vertx.servicediscovery.Record
 
 import java.lang.Exception
 
@@ -25,7 +26,6 @@ import java.util.ArrayList
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.function.Consumer
-import java.util.logging.Level
 import java.util.logging.Logger
 
 abstract class DriverBase(config: JsonObject) : Component(config) {
@@ -52,15 +52,12 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
     private var attempts = 0
     @Volatile protected var stopped = false
         private set
+    @Volatile private var starting: Promise<Void>? = null // waits for the first connection
 
     internal var subscribeRetry = SubscribeRetry()
 
     protected abstract fun connect(): Future<Boolean>
     protected abstract fun disconnect(): Future<Boolean>
-
-    init {
-        logger.level = Level.parse(config.getString("LogLevel", "INFO"))
-    }
 
     override fun getComponentId(): String {
         return id
@@ -74,33 +71,52 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         logger.fine { "Driver start [$id]" }
         super.start()
         stopped = false
+        starting = startPromise
+        if (isStartCancelled) return cancelStart()
         connectionStatus.started()
         vertx.executeBlocking(Callable {
             try {
+                if (stopped) return@Callable
                 connect().onComplete { result ->
                     context.runOnContext {
+                        if (stopped) return@runOnContext // the start has failed already, or it is a late answer after the stop
                         if (result.succeeded()) {
                             logger.fine { "Connect complete" }
                             connectHandlers()
                             registerService()
                             subscribeOnStartup()
-                            startPromise.complete()
+                            if (!startPromise.tryComplete()) unregisterService() // it was cancelled in this moment
                         } else {
-                            startFailed(result.cause())
-                            startPromise.fail(result.cause().message)
+                            startFailed(startPromise, result.cause())
                         }
                     }
                 }
             } catch (e: Exception) {
-                startFailed(e)
-                startPromise.fail(e)
+                startFailed(startPromise, e)
             }
         })
     }
 
-    private fun startFailed(error: Throwable) {
+    private fun startFailed(startPromise: Promise<Void>, error: Throwable) {
         connectionStatus.disconnected(error)
         connectionStatus.stopped()
+        startPromise.tryFail(error)
+    }
+
+    override fun cancelStart() {
+        super.cancelStart()
+        val startPromise = starting ?: return // it will see it at its start
+        if (startPromise.future().isComplete) return // Vert.x stops it
+        stopped = true
+        connectionStatus.stopped()
+        vertx.executeBlocking(Callable {
+            try {
+                disconnect() // not waited for, an attempt to connect can take long
+            } catch (e: Exception) {
+                logger.fine { "Error while the start was cancelled [$e]" }
+            }
+            startPromise.tryFail("Was stopped before the first connection")
+        }, false)
     }
 
     override fun stop(stopPromise: Promise<Void>) {
@@ -111,6 +127,7 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         // Not ordered, a driver can still be busy with subscriptions
         vertx.executeBlocking(Callable {
             try {
+                unregisterService()
                 disconnectHandlers()
                 disconnect().onSuccess {
                     stopPromise.complete()
@@ -147,15 +164,24 @@ abstract class DriverBase(config: JsonObject) : Component(config) {
         (if (succeeded) metrics.valuesOut else metrics.writeFailures).incrementAndGet()
     }
 
+    private var service: Future<Record>? = null
+
     private fun registerService() {
-        val handler = ServiceHandler(vertx, logger)
-        handler.registerService(getType().name, id, getUri()).onComplete {
+        val handler = ServiceHandler(vertx, logger).also { it.close() } // it does not observe anything
+        service = handler.registerService(getType().name, id, getUri()).onComplete {
             if (it.succeeded()) {
                 logger.fine { "Service registered." }
             } else {
                 logger.warning("Service registration failed!")
             }
         }
+    }
+
+    /** Clients that start later must not find a driver that is gone. */
+    private fun unregisterService() {
+        val handler = ServiceHandler(vertx, logger).also { it.close() }
+        service?.onSuccess(handler::unregisterService)
+        service = null
     }
 
     private fun connectHandlers() {

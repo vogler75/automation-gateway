@@ -23,4 +23,17 @@ class ComponentMetrics {
     /** Null for components that don't have them */
     @Volatile var subscribedTopics: (() -> Int)? = null
     @Volatile var queue: ILoggerQueue? = null
+
+    /** The same one for all that continue each other */
+    @Volatile internal var origin = this
+        private set
+
+    internal fun continueFrom(previous: ComponentMetrics) {
+        valuesIn.addAndGet(previous.valuesIn.get())
+        valuesOut.addAndGet(previous.valuesOut.get())
+        valuesLost.addAndGet(previous.valuesLost.get())
+        writeFailures.addAndGet(previous.writeFailures.get())
+        subscriptionFailures.addAndGet(previous.subscriptionFailures.get())
+        origin = previous.origin
+    }
 }

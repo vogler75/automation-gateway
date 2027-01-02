@@ -1,5 +1,8 @@
 package at.rocworks.gateway.core.service
 
+import at.rocworks.gateway.core.config.ConfigFile
+import at.rocworks.gateway.core.config.ConfigLogin
+import at.rocworks.gateway.core.config.ConfigService
 import at.rocworks.gateway.core.data.*
 import at.rocworks.gateway.core.graphql.ConfigServer
 import io.vertx.config.ConfigRetriever
@@ -12,7 +15,10 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.nio.file.Path
 import java.security.Security
+import java.util.concurrent.Callable
+import java.util.concurrent.TimeUnit
 import java.util.logging.LogManager
 import java.util.logging.Logger
 
@@ -56,8 +62,6 @@ object Common {
         }
     }
 
-    private fun getConfigFileName() = getConfigFileName(configFileName)
-
     private fun getConfigFileName(configFileName: String): Pair<Boolean, String> {
         var configFileAvailable: Boolean
         var effectiveConfigFileName: String?
@@ -88,6 +92,23 @@ object Common {
         return Pair(configFileAvailable, effectiveConfigFileName ?: "")
     }
 
+    /** An uploaded file replaces the one that is loaded at the next start. */
+    private fun getUploadFile(configFileName: String): ConfigFile {
+        val (isAvailable, effectiveConfigFileName) = getConfigFileName(configFileName)
+        val hasFormat = configFileName.endsWith(".yaml") || configFileName.endsWith(".json")
+        return ConfigFile(Path.of(if (isAvailable) effectiveConfigFileName else if (hasFormat) configFileName else "$configFileName.yaml"))
+    }
+
+    private fun env(name: String): String? = System.getenv(name)?.trim()?.ifEmpty { null }
+
+    /** Null if the listener is not wanted or can't be used. The gateway works without it. */
+    private fun getConfigPort(name: String): Int? {
+        val value = env(name) ?: return null
+        val port = value.toIntOrNull()
+        if (port == null || port !in 0..65535) logger.severe("$name=$value is no port, this listener is not started!")
+        return port?.takeIf { it in 1..65535 }
+    }
+
     fun initGateway(args: Array<String>,
                     vertx: Vertx,
                     factory: (Component.ComponentType, JsonObject) -> Component?) {
@@ -105,9 +126,25 @@ object Common {
             // Config Filename
             configFileName = if (args.isNotEmpty()) args[0] else System.getenv("GATEWAY_CONFIG") ?: "config"
 
+            // Optional listeners to change the configuration
+            val httpPort = getConfigPort("GATEWAY_CONFIG_HTTP")
+            val apiPort = getConfigPort("GATEWAY_CONFIG_PORT")
+            val configHost = env("GATEWAY_CONFIG_HOST") ?: "127.0.0.1"
+            val login = if (httpPort == null && apiPort == null) null else try {
+                ConfigLogin(vertx, System.getenv("ADMIN_PASSWORD"), env("JWT_SECRET"))
+            } catch (e: IllegalArgumentException) {
+                logger.severe("The configuration API and the upload page are not started: ${e.message}!")
+                null
+            }
+
             // Http Server
-            val httpPort = (System.getenv("GATEWAY_CONFIG_HTTP") ?: "0").toIntOrNull() ?: 0
-            if (httpPort > 0) vertx.deployVerticle(WebConfig(httpPort, configFileName))
+            if (httpPort != null && login != null) try {
+                // Waits, so that no component can take the port before
+                vertx.deployVerticle(WebConfig(login, httpPort, configHost) { getUploadFile(configFileName) })
+                    .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                logger.warning("The gateway continues without the upload page")
+            }
 
             // Config file
             val retry = (System.getenv("GATEWAY_CONFIG_RETRY") ?: "0").toIntOrNull() ?: 0
@@ -128,17 +165,17 @@ object Common {
                         if (shutdown.isRunning) return@onComplete
                         logger.info("Loading Configuration...")
                         if (cfg.succeeded()) {
-                            val componentHandler = ComponentHandler(vertx, cfg.result(), shutdown, factory)
-                            if (shutdown.isRunning) return@onComplete
-                            val envConfigName = "GATEWAY_CONFIG_PORT"
-                            val envConfigPort = System.getenv(envConfigName) ?: "empty"
-                            val port = envConfigPort.toIntOrNull()
-                            if (port != null) {
-                                logger.info("Config GraphQL Server listening on port ${port}.")
-                                vertx.deployVerticle(ConfigServer(componentHandler, port))
-                            } else {
-                                logger.info("Config GraphQL Server not started [GATEWAY_CONFIG_PORT=${envConfigPort}].")
-                            }
+                            // The constructors of the components can take long
+                            vertx.executeBlocking(Callable { ComponentHandler(vertx, ConfigFile.plain(cfg.result()), shutdown, factory) }, false).map { it!! }.onSuccess { componentHandler ->
+                                if (shutdown.isRunning) return@onSuccess
+                                if (apiPort != null && login != null) {
+                                    val service = ConfigService(vertx, componentHandler, ConfigFile(Path.of(result.second)))
+                                    vertx.deployVerticle(ConfigServer(service, login, apiPort, configHost))
+                                        .onFailure { logger.warning("The gateway continues without the configuration API") }
+                                } else {
+                                    logger.info("Config GraphQL Server not started.")
+                                }
+                            }.onFailure { if (!shutdown.isRunning) logger.severe("The components can't be started: $it") }
                         } else {
                             println("Missing or invalid $configFileName file! ${cfg.cause().message}")
                             config.close()
@@ -173,16 +210,5 @@ object Common {
                     .setConfig(JsonObject().put("path", configFileName))
             )
         )
-    }
-
-    fun saveConfigToFile(config: JsonObject) {
-        val configFileName = configFileName.removeSuffix("."+getConfigFileFormat(configFileName)) + ".json"
-        val file = File(configFileName)
-        try {
-            file.writeText(config.encodePrettily())
-            logger.info("Config file successfully written to ${configFileName}.")
-        } catch (e: Exception) {
-            logger.severe("Error writing to the file: ${e.message}")
-        }
     }
 }

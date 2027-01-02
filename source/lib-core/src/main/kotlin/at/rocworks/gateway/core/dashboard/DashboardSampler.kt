@@ -80,7 +80,7 @@ class DashboardSampler(private val logger: Logger) {
                 fun added(value: (Counters) -> Long): Double? {
                     if (counters == null || previous == null || seconds == null) return null
                     // The counters of a component that was replaced start again
-                    val start = if (previous.metrics === counters.metrics) value(previous) else 0
+                    val start = if (previous.metrics.origin === counters.metrics.origin) value(previous) else 0
                     return (value(counters) - start).toDouble()
                 }
 

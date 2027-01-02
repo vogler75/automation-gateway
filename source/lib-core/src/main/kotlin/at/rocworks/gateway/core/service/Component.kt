@@ -8,6 +8,7 @@ import at.rocworks.gateway.core.opcua.OpcUaDriver
 import at.rocworks.gateway.core.opcua.OpcUaServer
 import io.vertx.core.AbstractVerticle
 import io.vertx.core.json.JsonObject
+import java.util.logging.Level
 
 abstract class Component(val config: JsonObject) : AbstractVerticle() {
     enum class ComponentStatus {
@@ -46,14 +47,32 @@ abstract class Component(val config: JsonObject) : AbstractVerticle() {
     open val connectionStatus: ConnectionStatus? get() = null
     open val metrics: ComponentMetrics? get() = null
 
-    /** True if the process ends after the stop, then everything that is only in the memory gets lost. */
+    /** True if this instance is not started again after the stop, then everything that is only in the memory gets lost. */
     @Volatile internal var isFinalStop = false
+
+    /** The start is not needed anymore. Then a component that waits for something must let its start fail and stop waiting. */
+    @Volatile internal var isStartCancelled = false
+        private set
+
+    internal open fun cancelStart() {
+        isStartCancelled = true
+    }
+
+    /** To be called before the start of a component that replaces a stopped one with the same configuration. */
+    internal fun continueFrom(previous: Component) {
+        previous.metrics?.let { metrics?.continueFrom(it) }
+        previous.connectionStatus?.let { connectionStatus?.continueFrom(it) }
+    }
+
+    // Only checked here. The logger belongs to the running component with this id, also while a new configuration is tried.
+    private val logLevel = Level.parse(config.getString("LogLevel", "INFO"))
 
     /** An attempt to connect can still be going on after the stop. */
     internal open val isConnecting get() = false
 
     override fun start() {
         super.start()
+        ComponentLogger.getLogger(this.javaClass.simpleName, getComponentId()).level = logLevel
         ComponentHandler.componentStarted(this) // TODO: do this via message bus?
     }
 

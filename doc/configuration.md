@@ -22,12 +22,13 @@ For example, setting `GATEWAY_CONFIG=plant` selects `plant.json` even if `plant.
 | --- | --- |
 | `GATEWAY_CONFIG_RETRY` | Positive integer seconds between missing-file checks. Default 0 stops the gateway. A parse error still requires correction. |
 | `GATEWAY_SECURITY_DIRECTORY` | Parent of the `security` directory. Defaults to the working directory. |
-| `ADMIN_PASSWORD` | Initial password of the account `admin` for the data API and the [dashboard](dashboard.md). Set before startup, the default is `changeme`. |
-| `JWT_SECRET` | Signing secret for the data API. Overrides `Servers.GraphQL[].JWTSecret`. |
-| `GATEWAY_CONFIG_HTTP` | Positive port enables the file upload service. Off by default. |
-| `GATEWAY_CONFIG_PORT` | A parseable integer enables a separate configuration GraphQL listener. Leave unset to disable. |
+| `ADMIN_PASSWORD` | Initial password of the account `admin` for the data API and the [dashboard](dashboard.md). Set before startup, the default is `changeme`. Required for the two configuration listeners. |
+| `JWT_SECRET` | Signing secret for the data API. Overrides `Servers.GraphQL[].JWTSecret`. Also used for the configuration API. |
+| `GATEWAY_CONFIG_HTTP` | Port of the [upload page](configuration-api.md#upload-page). Off by default. |
+| `GATEWAY_CONFIG_PORT` | Port of the [configuration API](configuration-api.md). Off by default. |
+| `GATEWAY_CONFIG_HOST` | Address on which these two listen. The default is `127.0.0.1`. |
 
-See [operational precautions](operations.md) before enabling either configuration listener. Supply concrete values in YAML. The gateway does not perform general shell variable expansion in component fields.
+See [Change the configuration of a running gateway](configuration-api.md) before enabling either configuration listener. Supply concrete values in YAML. The gateway does not perform general shell variable expansion in component fields.
 
 ## Define component instances
 
@@ -51,6 +52,7 @@ Servers:
 Subscribe to `mqtt/plant/path/sensors/temperature` on port 1884 to request `sensors/temperature` from the upstream broker. Use different listener and upstream addresses to avoid loops.
 
 - Set `Id` explicitly. A missing ID becomes a random UUID. Records are keyed by component type and ID. Use distinct IDs, especially across loggers that share storage.
+- Each server needs its own `Port`. If two MQTT or GraphQL servers have the same one, only the first is started and the log shows an error.
 - For driver IDs use ASCII letters, digits and underscores. Start with a letter for GraphQL field names. Match case in every topic.
 - `LogLevel` selects component logging, normally `INFO`. Use `FINE` temporarily with a compatible handler level.
 - `ReadinessCheck: false` on a driver or logger excludes it from [`/ready`](operations.md#readiness). The default is true.

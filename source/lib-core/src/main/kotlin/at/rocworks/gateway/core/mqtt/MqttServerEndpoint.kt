@@ -5,6 +5,7 @@ import at.rocworks.gateway.core.data.EventBus
 import at.rocworks.gateway.core.data.LastValueFilter
 import at.rocworks.gateway.core.data.Topic
 import at.rocworks.gateway.core.data.TopicValue
+import at.rocworks.gateway.core.service.SubscriptionKeeper
 import io.netty.handler.codec.mqtt.MqttProperties
 import io.netty.handler.codec.mqtt.MqttQoS
 import io.netty.handler.codec.mqtt.MqttSubscriptionOption.RetainedHandlingPolicy
@@ -48,6 +49,7 @@ class MqttServerEndpoint(
     }
 
     private val subscriptions = mutableMapOf<String, Subscription>()
+    private val keeper by lazy { SubscriptionKeeper(vertx, logger, endpoint.clientIdentifier()) }
     private var heldBackCount = 0 // of all subscriptions
 
     private val receivedMessages = HashSet<Int>() // with QoS 2, the client has not released them yet
@@ -68,7 +70,11 @@ class MqttServerEndpoint(
     override fun stop(stopPromise: Promise<Void>) {
         logger.info("Client endpoint stop [${endpoint.clientIdentifier()}]")
         super.stop()
-        endpoint.close()
+        try {
+            endpoint.close()
+        } catch (e: IllegalArgumentException) { // the client has left at the same time
+            logger.fine { "Already closed [${endpoint.clientIdentifier()}]" }
+        }
         stopPromise.complete()
     }
 
@@ -121,6 +127,7 @@ class MqttServerEndpoint(
         if (!unsubscribeAllDone) {
             logger.fine { "Unsubscribe all [${this.subscriptions.size}]" }
             unsubscribeAllDone = true
+            keeper.close()
             unsubscribeTopics(this.subscriptions.keys.toList())
             publisher.logDropped()
         }
@@ -202,6 +209,7 @@ class MqttServerEndpoint(
         // a driver answers pending requests of these topics with an error
         val removed = names.mapNotNull { subscriptions.remove(it) }
         removed.forEach {
+            keeper.remove(it.topic.topicName)
             it.consumer.unregister()
             clearHeldBack(it)
         }
@@ -234,6 +242,7 @@ class MqttServerEndpoint(
         subscription.consumer = vertx.eventBus().consumer<DataPoint>(topic.topicName) { valueConsumer(subscription, it) }
         subscription.result = ret.future()
         subscriptions[topic.topicName] = subscription
+        keeper.add(topic, subscription.result)
         eventBus.requestSubscribeTopic(vertx, clientId, topic, subscription.filter.takeIf { lastValues }).onComplete {
             // Not found if the client has unsubscribed in the meantime
             if (it.failed() && subscriptions.remove(topic.topicName, subscription)) {

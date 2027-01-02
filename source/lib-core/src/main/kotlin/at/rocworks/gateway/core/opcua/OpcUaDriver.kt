@@ -254,11 +254,13 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun connect(): Future<Boolean> {
+        startWriter()
         gapFiller = if (historyFillGaps) OpcUaGapFiller(context, logger, historyReader, historyMaxGapHours, historyParallelNodes, historyPageSize, GapConnection()) else null
         return createClientAsync().compose {
             client!!.addSessionActivityListener(sessionListener(client!!))
             connectClientAsync()
         }.compose {
+            if (stopped) return@compose Future.failedFuture("Driver is stopped")
             client!!.addFaultListener { fault -> if (!stopped) logger.warning("Service Fault: $fault") }
             createSubscription()
         }
@@ -297,6 +299,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     override fun disconnect(): Future<Boolean> {
+        writer = null
         val current = client ?: return Future.succeededFuture(true)
         return Future.fromCompletionStage(current.disconnectAsync()).map(true)
     }
@@ -332,6 +335,7 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     private fun createClientThread(promise: Promise<Boolean>) {
+        if (stopped) return promise.fail("Driver is stopped")
         thread {
             try {
                 client = OpcUaClient.create(
@@ -374,12 +378,15 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     }
 
     private fun connectClient(promise: Promise<Boolean>) {
-        if (client == null) {
+        if (stopped) {
+            promise.fail("Driver is stopped")
+        } else if (client == null) {
             promise.fail("ConnectClientAsync where client==null!")
         } else {
             client!!.connectAsync().whenComplete { _, e ->
                 if (e == null) {
                     logger.info("OpcUaClient connected [${id}] [${endpointUrl}]")
+                    if (stopped) client!!.disconnectAsync() // it was stopped during this attempt
                     promise.complete(true)
                 } else {
                     logger.info("OpcUaClient connect failed! Wait and retry... " + e.message)
@@ -515,9 +522,11 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
     private val structureReadQueue = ExecutionQueue(MiloStack.sharedExecutor()) // requests don't wait for a new connection
     private val queuedValues = ConcurrentHashMap<String, Int>() // the number of values in the queue by topic name
 
-    private val writeValueThread =
-        thread(isDaemon = true) {
-            while (true) {
+    @Volatile private var writer: Thread? = null
+
+    private fun startWriter() {
+        thread(start = false, isDaemon = true) {
+            while (writer === Thread.currentThread() && !stopped) {
                 val requests = ArrayList<WriteRequest>()
                 var got = writeValueQueue.poll(1, TimeUnit.SECONDS)?.let(requests::addAll) ?: false
                 while (got && requests.size < writeParametersBlockSize) {
@@ -532,7 +541,14 @@ class OpcUaDriver(config: JsonObject) : DriverBase(config) {
                     }
                 }
             }
+            if (stopped) generateSequence { writeValueQueue.poll() }.flatten().forEach {
+                it.promise.tryFail(WriteException("Write to [${it.nodeId.toParseableString()}] failed: The driver is stopped"))
+            }
+        }.also {
+            writer = it
+            it.start()
         }
+    }
 
     /** The types are read here and not before the queue, so that the values are written in the order of the requests. */
     private fun writeValues(client: OpcUaClient, requests: List<WriteRequest>) {

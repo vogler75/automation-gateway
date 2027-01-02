@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.lang.reflect.InvocationTargetException
@@ -367,6 +368,35 @@ class JdbcLoggerTest {
         waitFor("attempt") { log.any { it.startsWith("Error writing batch") } }
         publishUntil(1) { skipped().size == 1 }
         assertTrue("v0" !in texts())
+    }
+
+    /** A server that accepts the connection but does not answer would block the logger, and it could not be stopped. */
+    @ParameterizedTest
+    @CsvSource("postgresql,20", "mysql,20000")
+    fun limitsTheTimeOfTheLoginOnly(type: String, timeout: String) {
+        val url = "jdbc:$type://$id/test"
+        val events = CopyOnWriteArrayList<String>()
+        val other = object : Driver by driver {
+            override fun acceptsURL(url: String) = url.contains(id)
+            override fun connect(url: String, info: Properties): Connection? {
+                if (!acceptsURL(url)) return null
+                events.add("login with ${info["user"]}/${info["password"]} and ${info["socketTimeout"]}")
+                return Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Connection::class.java)) { _, method, args ->
+                    if (method.name == "setNetworkTimeout") null.also { events.add("open with ${args[1]}") } else throw SQLException("end of the test")
+                } as Connection
+            }
+        }
+        DriverManager.registerDriver(other)
+        try {
+            fun open(url: String) = JdbcLogger(JsonObject().put("Id", id).put("Url", url).put("Username", "u").put("Password", "p")).open()
+            open(url)
+            assertEquals(listOf("login with u/p and $timeout", "open with 0"), events)
+            events.clear()
+            open("$url?socketTimeout=5")
+            assertEquals(listOf("login with u/p and null"), events)
+        } finally {
+            DriverManager.deregisterDriver(other)
+        }
     }
 
     @Test

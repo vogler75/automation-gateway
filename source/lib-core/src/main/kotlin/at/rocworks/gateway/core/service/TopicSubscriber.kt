@@ -35,6 +35,7 @@ class TopicSubscriber(
         var attempt = 0 // answers and retries of older attempts are ignored
         var requested = false // the driver can know this client
         var failed = false // was logged
+        var complete = false // has the last values, from then on every value arrives by the consumer
     }
 
     private val eventBus = EventBus(logger)
@@ -43,8 +44,12 @@ class TopicSubscriber(
     private var attempts = 0
     @Volatile private var stopped = false
 
+    private var serviceHandler: ServiceHandler? = null
+
+    @Synchronized
     fun start() {
-        val handler = ServiceHandler(vertx, logger)
+        if (stopped) return
+        val handler = ServiceHandler(vertx, logger).also { serviceHandler = it }
         subscriptions.groupBy { Pair(it.topic.systemType.name, it.topic.systemName) }.forEach { (driver, list) ->
             handler.observeService(driver.first, driver.second) { service ->
                 logger.info("Service [${service.name}] changed status [${service.status}]")
@@ -57,6 +62,7 @@ class TopicSubscriber(
     fun stop() {
         if (stopped) return
         stopped = true
+        serviceHandler?.close()
         subscriptions.forEach { it.consumer?.unregister() }
         val topics = subscriptions.filter { it.requested }.map { it.topic }
         eventBus.requestUnsubscribeTopics(vertx, clientId, topics) { _, _ -> }
@@ -72,7 +78,8 @@ class TopicSubscriber(
             if (it.consumer == null) it.consumer = vertx.eventBus().consumer(it.topic.topicName) { message ->
                 if (it.filter.received(message) && !stopped) onMessage(message.body())
             }
-            eventBus.requestSubscribeTopic(vertx, clientId, it.topic, it.filter.takeIf { lastValues }, missedValues).onSuccess { values ->
+            eventBus.requestSubscribeTopic(vertx, clientId, it.topic, it.filter.takeIf { _ -> lastValues && !it.complete }, missedValues).onSuccess { values ->
+                it.complete = true
                 values.forEach { value -> if (!stopped) onMessage(value) }
             }
         }

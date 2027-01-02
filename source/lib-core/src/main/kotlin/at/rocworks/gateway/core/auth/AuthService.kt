@@ -33,9 +33,13 @@ class AuthService(
     private val vertx: Vertx,
     private val secretKey: String,
     private val tokenExpirationMinutes: Int = 15,
-    private val clock: Clock = Clock.systemUTC()
+    private val clock: Clock = Clock.systemUTC(),
+    adminPassword: String? = System.getenv("ADMIN_PASSWORD")
 ) {
     companion object {
+        /** Used by the data API if there is no other one. It is public, so it must not protect anything that can change the gateway. */
+        const val DEFAULT_PASSWORD = "changeme"
+
         /** After this time the password is needed again */
         val MAX_LOGIN_TIME: Duration = Duration.ofHours(12)
         private const val LOGIN_TIME = "auth_time"
@@ -46,6 +50,9 @@ class AuthService(
 
     // In-memory user store - In production, integrate with external identity provider
     private val users = ConcurrentHashMap<String, User>()
+
+    /** The ids of the tokens that are not valid anymore, with the end of their time */
+    private val revoked = ConcurrentHashMap<String, Instant>()
 
     data class User(
         val username: String,
@@ -65,17 +72,16 @@ class AuthService(
     init {
         // Initialize with default admin user if no users exist
         // In production, this should be configured via environment variables
-        val adminPassword = System.getenv("ADMIN_PASSWORD") ?: "changeme"
         val adminUser = User(
             username = "admin",
-            passwordHash = BCrypt.hashpw(adminPassword, BCrypt.gensalt()),
+            passwordHash = BCrypt.hashpw(adminPassword ?: DEFAULT_PASSWORD, BCrypt.gensalt()),
             roles = setOf("admin", "operator", "viewer"),
             email = "admin@automation-gateway.local"
         )
         users[adminUser.username] = adminUser
 
         logger.info("AuthService initialized with ${users.size} user(s)")
-        logger.warning("Default admin user created - change password immediately in production!")
+        if (adminPassword == null) logger.warning("Default admin user created - change password immediately in production!")
     }
 
     private fun <T : Any> executeBlockingNonNull(block: () -> T): Future<T> {
@@ -131,6 +137,7 @@ class AuthService(
         val expiration = now.plus(tokenExpirationMinutes.toLong(), ChronoUnit.MINUTES)
 
         val token = Jwts.builder()
+            .id(UUID.randomUUID().toString())
             .subject(user.username)
             .claim("roles", user.roles.toList())
             .claim("email", user.email)
@@ -160,11 +167,19 @@ class AuthService(
                     .build()
                     .parseSignedClaims(token)
                     .payload
+                    .also { if (it.id != null && revoked.containsKey(it.id)) throw AuthenticationException("The token was revoked") }
             } catch (e: Exception) {
-                logger.warning("Token validation failed: ${e.message}")
+                logger.warning("Token validation failed: ${e.javaClass.simpleName}") // the text can contain parts of the token
                 throw AuthenticationException("Invalid or expired token", e)
             }
         }
+    }
+
+    /** The token is not valid anymore. Fails if it was not valid before. */
+    fun revoke(token: String): Future<Void> = validateToken(token).map { claims ->
+        revoked.values.removeIf { it < clock.instant() }
+        revoked[claims.id] = claims.expiration.toInstant()
+        null
     }
 
     /**

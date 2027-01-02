@@ -31,7 +31,7 @@ The shared factory in `Component` and each application's `App.kt` determine what
 | `test` | Runnable demonstrations under `src/main` and native integration tests under `src/test` |
 | `buildSrc`, `gradle/libs.versions.toml` | Shared build conventions and dependency versions |
 
-A consumer requests a subscription through the event bus. `DriverBase` and `Registry` track clients and monitored items. They use only the Vert.x context of the driver, so a driver has to call `resubscribe` there after a new connection. `subscribeTopics` returns a result for each topic. Components with configured topics use `TopicSubscriber`, which tries failed topics again. The driver publishes a `DataPoint` containing a `Topic` and `TopicValue`. Servers translate the update into client protocol messages. `LoggerBase` queues selected points for a destination writer. Shared subscriptions reduce duplicate upstream work. Use identical topic strings when sharing a subscription.
+A consumer requests a subscription through the event bus. `DriverBase` and `Registry` track clients and monitored items. They use only the Vert.x context of the driver, so a driver has to call `resubscribe` there after a new connection. `subscribeTopics` returns a result for each topic. Components with configured topics use `TopicSubscriber`, which tries failed topics again. Servers whose clients choose the topics use `SubscriptionKeeper`. Both subscribe again when a driver was started again, because it has a new instance that does not know its clients. The driver publishes a `DataPoint` containing a `Topic` and `TopicValue`. Servers translate the update into client protocol messages. `LoggerBase` queues selected points for a destination writer. Shared subscriptions reduce duplicate upstream work. Use identical topic strings when sharing a subscription.
 
 ## Compile, test and package
 
@@ -77,7 +77,7 @@ Verify `/healthz` on the host. A driver configured with `localhost` inside a con
 
 ## Siemens Industrial Edge example
 
-The Compose file under `docker/SIEMENS-Industrial-Edge` pins image version 1.34. Review the image version and configuration before using it with this manual. The service expects `config-simatic-panel.yaml` in the mounted `cfg-data` directory and retries every five seconds. The example maps host ports 30001 and 30002 to MQTT and GraphQL. Port 30000 exposes configuration upload. Disable the upload listener and remove that mapping when provisioning files directly.
+The Compose file under `docker/SIEMENS-Industrial-Edge` pins image version 1.34. Review the image version and configuration before using it with this manual. It needs the environment variable `ADMIN_PASSWORD` for the user `admin` of the [upload page](configuration-api.md#upload-page). Image 1.34 does not ask for this login, newer versions than 1.39 do. The service expects `config-simatic-panel.yaml` in the mounted `cfg-data` directory and retries every five seconds. The example maps host ports 30001 and 30002 to MQTT and GraphQL. Port 30000 exposes configuration upload. Disable the upload listener and remove that mapping when provisioning files directly.
 
 ## GraalVM native builds
 
@@ -97,4 +97,4 @@ When changing dependencies, exercise required integrations with the tracing agen
 1. Implement the driver, server or logger following the corresponding module pattern. Keep blocking I/O off Vert.x event loops.
 2. Register the type and group, add the factory mapping and include the implementation and runtime dependencies in each applicable application.
 3. Update `doc/yaml-json-schema.json`, provide a credential-free example and document supported builds, defaults and operational limitations.
-4. Stop everything in the `stop` method. It is also used when the process ends, so do not add shutdown hooks. Test startup, invalid configuration, shutdown and reconnect behavior. For drivers test subscription sharing and topic mapping. For loggers test queue overflow and destination failures.
+4. Do not open connections or files in the constructor. It is also used to check a configuration, and then nobody stops the component. Stop everything in the `stop` method. It is also used when the process ends, so do not add shutdown hooks. Test startup, invalid configuration, shutdown and reconnect behavior. For drivers test subscription sharing and topic mapping. For loggers test queue overflow and destination failures.

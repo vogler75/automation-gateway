@@ -14,7 +14,6 @@ import io.vertx.core.json.JsonObject
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.logging.Level
 import kotlin.concurrent.thread
 
 class OpcUaServer(config: JsonObject): Component(config) {
@@ -66,7 +65,6 @@ class OpcUaServer(config: JsonObject): Component(config) {
 
     private fun writerThread() = thread(start = true) {
         logger.info("Writer thread with queue size [${writeValueQueue.remainingCapacity()}]")
-        writeValueStop.set(false)
         while (!writeValueStop.get()) {
             writeValueQueue.poll(10, TimeUnit.MILLISECONDS)?.let { data ->
                 try {
@@ -92,7 +90,6 @@ class OpcUaServer(config: JsonObject): Component(config) {
         bindAddresses = config.getJsonArray("BindAddresses")?.filterIsInstance<String>()
             ?: listOf("0.0.0.0")
 
-        logger.level = Level.parse(config.getString("LogLevel", "INFO"))
         logger.info("BindAddresses: ${bindAddresses.joinToString(", ")}")
     }
 
@@ -110,18 +107,20 @@ class OpcUaServer(config: JsonObject): Component(config) {
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
+        writeValueStop.set(false)
         thread {
-            // we must do this in a thread because getHostnames takes some time, and we don't want to block the verticle
-            endpointAddresses = config.getJsonArray("EndpointAddresses")?.filterIsInstance<String>()
-                ?: HostnameUtil.getHostnames(HostnameUtil.getHostname()).toList()
-            logger.info("EndpointAddresses: ${endpointAddresses.joinToString(", ")}")
-
-            // start the writer thread
-            writeValueThread = writerThread()
-
-            // start the server instance
             try {
-                serverInstance = OpcUaServerInstance(this).also {
+                // we must do this in a thread because getHostnames takes some time, and we don't want to block the verticle
+                endpointAddresses = config.getJsonArray("EndpointAddresses")?.filterIsInstance<String>()
+                    ?: HostnameUtil.getHostnames(HostnameUtil.getHostname()).toList()
+                logger.info("EndpointAddresses: ${endpointAddresses.joinToString(", ")}")
+
+                // start the writer thread
+                writeValueThread = writerThread()
+
+                // start the server instance
+                OpcUaServerInstance(this).let {
+                    serverInstance = it
                     it.startup()
                     topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, lastValues = true, onMessage = ::valueConsumerDataPoint).also { it.start() }
                 }
@@ -132,18 +131,32 @@ class OpcUaServer(config: JsonObject): Component(config) {
                 val address = "${bindAddresses.joinToString(", ")} port $bindPort"
                 if (noEndpoint) logger.severe("Can't listen on $address, is the port in use? [${e.message}]")
                 else logger.severe("Failed to start OPC UA server: ${e.message}")
-                writeValueStop.set(true)
+                close()
                 if (noEndpoint) startPromise.fail("Can't listen on $address, is the port in use?") else startPromise.fail(e)
+            } catch (e: LinkageError) {
+                close()
+                startPromise.fail(e)
             }
+        }
+    }
+
+    /** Waits until the port is closed. */
+    private fun close() {
+        topicSubscriber?.stop()
+        writeValueStop.set(true)
+        try {
+            serverInstance?.shutdown()
+        } catch (e: Exception) {
+            logger.warning("Error while stopping the OPC UA server: $e")
         }
     }
 
     override fun stop(stopPromise: Promise<Void>) {
         super.stop()
-        topicSubscriber?.stop()
-        writeValueStop.set(true)
-        serverInstance?.shutdown()
-        stopPromise.complete()
+        thread {
+            close()
+            stopPromise.complete()
+        }
     }
 
     private fun valueConsumerDataPoint(data: DataPoint) {

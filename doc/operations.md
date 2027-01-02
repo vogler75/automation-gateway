@@ -23,11 +23,11 @@ Check the active file and startup messages. A driver connects outward. Changing 
 
 ## Configuration administration
 
-Leave both optional management listeners disabled on untrusted networks. They are separate from the [data API](graphql.md) and its JWT authentication.
+The [configuration API and the upload page](configuration-api.md) can change the gateway. Both are off by default.
 
-- `GATEWAY_CONFIG_HTTP` enables an upload page at `/` and accepts `POST /upload`. Uploads can replace the selected configuration file. A base name receives a YAML extension. This can bootstrap a missing file when `GATEWAY_CONFIG_RETRY` is positive. Restart to apply a replacement to an already running gateway.
-- `GATEWAY_CONFIG_PORT` enables configuration GraphQL on `/admin/api` and `/graphql` on its own port. The service can list components and messages and create, delete, enable or disable components. Its token creation does not verify credentials. Treat network access as administrative access.
-- Configuration saves use a JSON filename. Use an explicit filename with extension for management. After a save check which file will load on restart. A base name selects JSON before YAML, while an explicit YAML path keeps selecting YAML.
+- They need `ADMIN_PASSWORD` and do not start without it.
+- They only listen on 127.0.0.1 unless you set `GATEWAY_CONFIG_HOST`. Who can use them controls the gateway, so do not open them for untrusted networks. They use HTTP without encryption.
+- Changes with the API are lost at the next start until they are saved. An uploaded file needs a restart.
 
 ## Monitor an installation
 
@@ -41,7 +41,7 @@ A connection does not prove that values arrive. Also monitor a changing referenc
 
 ### Connection state
 
-Each driver and logger is `Connected`, `Disconnected` or `Stopped`. The query [`Connections`](graphql.md#show-the-connection-state) shows it together with the last error. A component that could not be started is `Disconnected`. A driver that is disabled before its first connection stops only after it could connect once, until then it stays `Disconnected`. It does not count for `/ready`.
+Each driver and logger is `Connected`, `Disconnected` or `Stopped`. The query [`Connections`](graphql.md#show-the-connection-state) shows it together with the last error. A component that could not be started is `Disconnected`. A driver that is disabled before its first connection stops trying to connect.
 
 - **Drivers and the MQTT logger:** The state follows the connection. A broken network without a closed connection is noticed after the timeouts of the protocol.
 - **JDBC, IoTDB and Neo4j loggers:** The state changes with the result of a write. Without values the connection is checked every 10 seconds.

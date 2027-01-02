@@ -118,6 +118,7 @@ class ConnectionStatusTest {
             repeat(300) {
                 listOf("://".repeat(1330), "a://x@" + "://".repeat(1330), "pwd={" + "a".repeat(3900), "pwd={" + "}}".repeat(1950), "pwd={ ".repeat(660)).forEach(filter::hide)
             }
+            SecretFilter(JsonObject().put("Url", "://".repeat(60_000)))
         }
     }
 
@@ -127,5 +128,20 @@ class ConnectionStatusTest {
         val text = "x".repeat(1000) + "\n  at top-secret\n"
         assertEquals(text.replace("top-secret", "***"), filter.hide(text))
         assertEquals("x".repeat(300) + "...", filter.remove(text))
+    }
+
+    @Test
+    fun `errors contain no part of a password in a URL`() {
+        mapOf(
+            "jdbc:postgresql://h/db?user=u&password=se;cret,tail99" to "se;cret,tail99",
+            "jdbc:postgresql://h/db?user=u&password=my tail99" to "my tail99",
+            "http://user:my tail99@h" to "my tail99",
+            "jdbc:postgresql://h:1/db?user=u&password=a@tail99" to "a@tail99",
+            "jdbc:sqlserver://h:1;password=a:b@tail99;encrypt=true" to "a:b@tail99"
+        ).forEach { (url, password) ->
+            val filter = SecretFilter(JsonObject().put("Url", url))
+            assertEquals("login with *** failed", filter.hide("login with $password failed"))
+            assertFalse("tail99" in filter.hide("can't connect to $url"))
+        }
     }
 }

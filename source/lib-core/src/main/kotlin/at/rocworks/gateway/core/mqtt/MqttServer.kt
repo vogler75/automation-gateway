@@ -22,7 +22,6 @@ import io.vertx.mqtt.messages.MqttPublishMessage
 import io.vertx.mqtt.messages.MqttSubscribeMessage
 import io.vertx.mqtt.messages.MqttUnsubscribeMessage
 
-import java.util.logging.Level
 import java.util.logging.Logger
 
 class MqttServer(config: JsonObject) : Component(config) {
@@ -46,10 +45,6 @@ class MqttServer(config: JsonObject) : Component(config) {
         .setUseWebSocket(ws)
 
     private lateinit var server : io.vertx.mqtt.MqttServer
-
-    init {
-        logger.level = Level.parse(config.getString("LogLevel", "INFO"))
-    }
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
@@ -76,7 +71,7 @@ class MqttServer(config: JsonObject) : Component(config) {
                 logger.info("MQTT server started and listening on port " + server.actualPort() + " "+(if (ws) "Websocket" else "")+" MaxMessageSize: "+maxMessageSize)
                 startPromise.complete()
             } else {
-                logger.severe("MQTT server error on start" + result.cause().message)
+                logger.severe("MQTT server error on start: " + result.cause().message)
                 startPromise.fail(result.cause())
             }
         }
@@ -84,8 +79,7 @@ class MqttServer(config: JsonObject) : Component(config) {
 
     override fun stop(stopPromise: Promise<Void>) {
         super.stop()
-        server.close()
-        stopPromise.complete()
+        server.close().onComplete { stopPromise.complete() } // the port must be free then
     }
 
     override fun getComponentGroup() = ComponentGroup.Server

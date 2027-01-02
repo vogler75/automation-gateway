@@ -56,6 +56,12 @@ class ConnectionStatus(config: JsonObject, private val onConnected: () -> Unit =
 
     fun error(error: Throwable) = error(textOf(error))
 
+    /** Keeps the last error, like after a reconnect. */
+    @Synchronized
+    internal fun continueFrom(previous: ConnectionStatus) {
+        previous.current.let { current = current.copy(lastError = it.lastError, lastErrorTime = it.lastErrorTime) }
+    }
+
     private fun change(state: State) {
         if (current.state != state) current = current.copy(state = state, since = Instant.now())
     }

@@ -10,6 +10,7 @@ import io.vertx.core.json.JsonObject
 import java.sql.*
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
+import java.util.Properties
 
 
 class JdbcLogger(config: JsonObject) : LoggerBase(config) {
@@ -268,10 +269,25 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
         }
     }
 
-    private fun getConnection(): Connection = (if (username == "" && password == "")
-        DriverManager.getConnection(url)
-    else
-        DriverManager.getConnection(url, username, password))
+    /**
+     * These drivers would wait forever for a server that accepts the connection but does not answer, and the logger could
+     * not be stopped. The time is only limited until the connection is open, statements can take longer.
+     */
+    private fun getConnection(): Connection {
+        val properties = Properties()
+        if (username != "" || password != "") {
+            properties["user"] = username
+            properties["password"] = password
+        }
+        val loginTimeout = when {
+            "socketTimeout" in url -> null // the user has set it, also for the statements
+            url.startsWith("jdbc:postgresql:") -> "$LOGIN_SECONDS"
+            url.startsWith("jdbc:mysql:") -> "${LOGIN_SECONDS * 1000}"
+            else -> null
+        } ?: return DriverManager.getConnection(url, properties)
+        properties["socketTimeout"] = loginTimeout
+        return DriverManager.getConnection(url, properties).also { it.setNetworkTimeout(Runnable::run, 0) }
+    }
 
     override fun close(): Future<Unit> {
         closeConnections()
@@ -319,6 +335,7 @@ class JdbcLogger(config: JsonObject) : LoggerBase(config) {
     }
 
     companion object {
+        private const val LOGIN_SECONDS = 20 // less than the time that the stop of a component may take
         private const val CONNECTION_CHECK_SECONDS = 5
         private const val MAX_FAILED_ROWS = 100
         private const val MAX_ROW_FAILURES = 2

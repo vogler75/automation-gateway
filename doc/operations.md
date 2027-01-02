@@ -4,7 +4,7 @@
 
 1. Start with one read-only test point and one consumer. Verify its value, source timestamp and status against the source system.
 2. Restrict network access to the required listeners. The data API uses HTTP. Terminate TLS at a trusted proxy when crossing a network boundary. Protect WebSocket upgrades as well.
-3. Set `ADMIN_PASSWORD` and `JWT_SECRET` before starting GraphQL. The fallback administrator password is fixed. Keep configuration files, logs, certificate material and queue files private. The MQTT server can log supplied credentials on failed authentication.
+3. Set `ADMIN_PASSWORD` and `JWT_SECRET` before starting GraphQL. Without `ADMIN_PASSWORD` the password of the user `admin` is `changeme`, also for the [dashboard](dashboard.md), which is on by default. Keep configuration files, logs, certificate material and queue files private. The MQTT server logs the user name of a refused login. Versions up to 1.39 also log the password.
 4. Review every possible write path. MQTT publishes, GraphQL mutations and node fields, OPC UA writes and BACnet Present Value writes can reach upstream drivers. Use upstream access controls. The integrated OPC UA server allows anonymous sessions. GraphQL can also submit SQL to a JDBC logger.
 5. Persist the `security` directory and any logger disk buffers. Back up configuration and key material before upgrades. Check free disk space and permissions under the actual gateway account.
 
@@ -30,6 +30,8 @@ Leave both optional management listeners disabled on untrusted networks. They ar
 - Configuration saves use a JSON filename. Use an explicit filename with extension for management. After a save check which file will load on restart. A base name selects JSON before YAML, while an explicit YAML path keeps selecting YAML.
 
 ## Monitor an installation
+
+The [dashboard](dashboard.md) on `/ui/` of the GraphQL server shows the state, the throughput and the messages of all components in the browser. `DashboardEnabled: false` removes it.
 
 Messages of components with more than 4,000 characters are shortened in the middle. The gateway looks for `logging.properties` in the working directory before the bundled Java logging configuration. Check individual component startup messages and connection errors. Increase `LogLevel` only for the component under investigation. Redact logs before sharing.
 
@@ -139,13 +141,13 @@ The exit code is 143 after `SIGTERM` and 130 after `SIGINT`. Docker waits 10 sec
 | --- | --- |
 | Gateway stops immediately | Look for the effective config path. Check the working directory, lowercase extension, JSON precedence and YAML indentation. |
 | Unknown component or no startup message | Verify [application support](configuration.md), exact capitalization, list syntax and `Enabled`. Give every instance a distinct ID. |
-| HTTP 401 or missing GraphQL UI | Sign in again and pass the Bearer token to `/graphql`. Use an external client. Check the configured port and any schema browse delay. |
+| HTTP 401 or missing GraphQL UI | Sign in again and pass the Bearer token to `/graphql`. The [dashboard](dashboard.md) on `/ui/` has no editor for queries, use an external client. Check the configured port and any schema browse delay. |
 | OPC UA connection fails | Check the discovered address, endpoint policy, certificate trust, persistent security directory and account permissions. |
 | Connected but no updates | Search the log for `Can't subscribe`, it shows the reason, see [failed subscriptions](configuration.md#subscriptions-that-fail). Subscribe to one concrete address. Match the driver ID, verify the upstream value changes and check the topic selector. For PLC polling set a positive interval. |
 | MQTT receives unexpected JSON | Inspect the [envelope](topics.md). Check driver decoding, subscription suffix and publisher format separately. |
 | BACnet device missing | Verify UDP port, network adapter, broadcast address, device instance and firewall. Send Who-Is on the correct subnet. |
 | Logger write queue is full | Inspect destination availability and write errors. Compare incoming and outgoing rates. Check [queue units](logging.md) before resizing. A full buffer can lose samples. |
-| `/ready` returns 503 | The response names the components without a connection. Query [`Connections`](graphql.md#show-the-connection-state) for the error. |
+| `/ready` returns 503 | The response names the components without a connection. Open the [dashboard](dashboard.md) or query [`Connections`](graphql.md#show-the-connection-state) for the error. |
 | Empty history | Check the logger ID, actual stored node identifier, time range and destination data. Verify that the logger implements history queries. |
 
 ## Migrate older configurations

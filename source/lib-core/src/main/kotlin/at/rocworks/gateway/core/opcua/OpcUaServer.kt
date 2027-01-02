@@ -120,10 +120,20 @@ class OpcUaServer(config: JsonObject): Component(config) {
             writeValueThread = writerThread()
 
             // start the server instance
-            serverInstance = OpcUaServerInstance(this).also {
-                it.startup()
-                topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, lastValues = true, onMessage = ::valueConsumerDataPoint).also { it.start() }
+            try {
+                serverInstance = OpcUaServerInstance(this).also {
+                    it.startup()
+                    topicSubscriber = TopicSubscriber(vertx, logger, id, topics, subscribeRetry, lastValues = true, onMessage = ::valueConsumerDataPoint).also { it.start() }
+                }
                 startPromise.complete()
+            } catch (e: Exception) {
+                // Milo does not tell the address and the reason
+                val noEndpoint = e.message?.contains("No endpoints bound") == true
+                val address = "${bindAddresses.joinToString(", ")} port $bindPort"
+                if (noEndpoint) logger.severe("Can't listen on $address, is the port in use? [${e.message}]")
+                else logger.severe("Failed to start OPC UA server: ${e.message}")
+                writeValueStop.set(true)
+                if (noEndpoint) startPromise.fail("Can't listen on $address, is the port in use?") else startPromise.fail(e)
             }
         }
     }

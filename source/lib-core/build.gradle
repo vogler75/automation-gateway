@@ -42,3 +42,11 @@ dependencies {
 
     testImplementation libs.hsqldb
 }
+
+// The gateway shows its version. The file is missing if only the folder source is available, for example in gradle-docker.sh.
+def writeVersion = tasks.register('writeVersion', WriteProperties) {
+    destinationFile = layout.buildDirectory.file('generated/version/at/rocworks/gateway/version.properties')
+    property 'version', providers.fileContents(rootProject.layout.projectDirectory.file('../docker/version.txt'))
+        .asText.map { it.trim() }.orElse('unknown')
+}
+sourceSets.main.resources.srcDir files(layout.buildDirectory.dir('generated/version')) { builtBy writeVersion }

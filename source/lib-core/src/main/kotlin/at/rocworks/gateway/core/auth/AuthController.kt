@@ -12,6 +12,7 @@ import java.util.logging.Logger
  *
  * Provides:
  * - POST /auth/login - Authenticate and receive JWT token
+ * - POST /auth/refresh - Receive a new token for a valid one
  * - POST /auth/logout - Invalidate token (client-side)
  * - GET /auth/me - Get current user info
  * - POST /auth/users - Create new user (admin only)
@@ -36,6 +37,7 @@ class AuthController(
         // Protected endpoints (require authentication)
         val authHandler = JWTAuthHandler(authService, exemptPaths = setOf("/auth/login", "/healthz", "/ready", "/metrics"))
         router.get("/auth/me").handler(authHandler).handler(this::handleGetCurrentUser)
+        router.post("/auth/refresh").handler(authHandler).handler(this::handleRefresh)
         router.post("/auth/logout").handler(authHandler).handler(this::handleLogout)
 
         // Admin-only endpoints
@@ -67,14 +69,7 @@ class AuthController(
 
             authService.authenticate(username, password)
                 .onSuccess { authToken ->
-                    val response = JsonObject()
-                        .put("access_token", authToken.accessToken)
-                        .put("token_type", authToken.tokenType)
-                        .put("expires_in", authToken.expiresIn)
-                        .put("username", authToken.username)
-                        .put("roles", authToken.roles.toList())
-
-                    sendJson(context, 200, response)
+                    sendToken(context, authToken)
                     logger.info("User logged in: $username")
                 }
                 .onFailure { error ->
@@ -86,6 +81,29 @@ class AuthController(
             logger.severe("Login error: ${e.message}")
             sendError(context, 400, "Invalid request body")
         }
+    }
+
+    /**
+     * POST /auth/refresh
+     * Response: the same as for the login. Refused after 12 hours, or if the user was removed.
+     */
+    private fun handleRefresh(context: RoutingContext) {
+        authService.refresh(JWTAuthHandler.requireUserContext(context))
+            .onSuccess { sendToken(context, it) }
+            .onFailure { error ->
+                logger.warning("Refresh of the token failed: ${error.message}")
+                sendError(context, 401, error.message ?: "Unauthorized")
+            }
+    }
+
+    private fun sendToken(context: RoutingContext, authToken: AuthService.AuthToken) {
+        val response = JsonObject()
+            .put("access_token", authToken.accessToken)
+            .put("token_type", authToken.tokenType)
+            .put("expires_in", authToken.expiresIn)
+            .put("username", authToken.username)
+            .put("roles", authToken.roles.toList())
+        sendJson(context, 200, response)
     }
 
     /**

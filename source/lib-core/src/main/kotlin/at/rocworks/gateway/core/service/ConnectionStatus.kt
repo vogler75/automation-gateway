@@ -60,14 +60,16 @@ class ConnectionStatus(config: JsonObject, private val onConnected: () -> Unit =
         if (current.state != state) current = current.copy(state = state, since = Instant.now())
     }
 
-    private fun textOf(error: Throwable): String {
-        val cause = if (error is CompletionException || error is ExecutionException) error.cause ?: error else error
-        val name = cause.javaClass.simpleName
-        val message = cause.message
-        return when {
-            message.isNullOrBlank() -> name
-            name.startsWith("NoStackTrace") -> message // Vert.x futures that failed with a text
-            else -> "$name: $message"
+    companion object {
+        internal fun textOf(error: Throwable): String {
+            val cause = if (error is CompletionException || error is ExecutionException) error.cause ?: error else error
+            val name = cause.javaClass.simpleName
+            val message = cause.message
+            return when {
+                message.isNullOrBlank() -> name
+                name.startsWith("NoStackTrace") -> message // Vert.x futures that failed with a text
+                else -> "$name: $message"
+            }
         }
     }
 }

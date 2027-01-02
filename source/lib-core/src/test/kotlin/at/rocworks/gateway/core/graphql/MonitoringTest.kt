@@ -273,6 +273,7 @@ class MonitoringTest {
         handler.createComponent(ComponentType.KafkaLogger, JsonObject().put("Id", id)) // not known to the default factory
         waitForReady("KafkaLogger/$id Disconnected")
         assertEquals(0.0, samples()["gateway_component_connected" + labels("KafkaLogger", id)])
+        assertEquals("This application does not support the type KafkaLogger", handler.getComponents().first { it.id == id }.getConnection()?.lastError)
     }
 
     @Test

@@ -33,6 +33,7 @@ The report is in `source/<module>/build/reports/tests/test/index.html`. Gradle s
 | PLC4X driver | `Plc4xDriverTest`, `Plc4xRequestTest` | Do S7 and Modbus values arrive and follow changes? Does one unreadable address or dead device leave the others alone? |
 | MQTT driver and server | `MqttDriverTest`, `MqttTlsTest`, `MqttServerQosTest`, `MqttServerSubscribeTest` | Are messages acknowledged and delivered with the requested QoS? Does TLS check the certificate? |
 | GraphQL and monitoring | `GraphQLFailureTest`, `GraphQLSubscriptionTest`, `MonitoringTest`, `ConnectionStatusTest` | Does every query get an answer, also when the device is gone? Do `/ready` and `/metrics` follow the connections? Do error texts hide passwords? |
+| Dashboard | `DashboardTest`, `DashboardFilesTest`, `DashboardSamplerTest`, `ComponentEndpointTest`, `AuthRefreshTest` | Is the page served with its security headers, and no data without a login? Are rates right, also after a component was replaced? Do endpoints and messages hide passwords? Does a login end after 12 hours? |
 | Subscriptions and last values | `DriverBaseTest`, `TopicSubscriberTest`, `LastValueTest`, `OpcUaLastValueTest`, `TopicTest` | Are failed topics tried again? Does a new client get the current value once, and never an old one after a newer one? |
 | Logger queues | `LoggerQueueDiskTest`, `LoggerQueueCodecTest`, `LoggerBaseTest`, `LoggerPublisherTest`, `UniqueEventTimesTest` | Do values survive a restart? What happens when the queue is full or damaged? Are files of version 1.38.1 converted? |
 | Loggers | `JdbcLoggerTest`, `InfluxDBLoggerTest`, `IoTDBLoggerTest`, `Neo4jLoggerTest`, `OpenSearchLoggerTest`, `MqttLoggerTest`, `KafkaLoggerTest` | Are values kept while the destination is down? Does one rejected value leave the others alone? |
@@ -93,7 +94,7 @@ The suite uses temporary working directories and local services. Check the HTML 
 | `startsWithoutKeystore` | Each executable creates a keystore and accepts an MQTT connection. |
 | `routesMqttMessages` | Binary payloads survive routing. A JSON temperature reading retains its value and timestamp. |
 | `writesKafkaRecords` | A local Kafka consumer reads the expected key, value and timestamp from the gateway topic. |
-| `servesMultipleProtocols` | GraphQL rejects unauthenticated access, then reads and subscribes to OPC UA data after login. The PLC4X build also reads a simulated PLC tag. |
+| `servesMultipleProtocols` | GraphQL rejects unauthenticated access, then reads and subscribes to OPC UA data after login. It also serves the page of the [dashboard](dashboard.md) and its data. The PLC4X build also reads a simulated PLC tag. |
 | `forwardsModbusToOpenSearchAndImply` | The PLC4X executable reads a Modbus TCP register and sends the measurement to both local recording endpoints. |
 
 ## Focused PLC4X logger test
@@ -149,6 +150,18 @@ These checks were made by hand during the development. They were not all repeate
 Not tested: a real PLC, OPC UA servers of PLC manufacturers, older servers with type dictionaries, a BACnet client, RisingWave, TimescaleDB, InfluxDB Cloud and 3, a real Imply service, a power failure, runs of many hours, and the native executables of this version on Windows.
 
 Seen once and not explained: a native test failed because the gateway closed an MQTT WebSocket connection while it was set up. It did not happen again in the later runs. If you see it, keep the log of the gateway.
+
+## Checks of the dashboard
+
+The regular tests check the server side of the [dashboard](dashboard.md), but not the page itself. After a change of the page, open it in a browser with the console of the developer tools and check these points. The console must stay without errors, except for the answers 401 and 503 that belong to a check.
+
+1. Sign in with a wrong and with the right password, reload the page and sign out.
+2. Open all pages with a wide window and with a width of 360 pixels. Nothing may be cut off.
+3. Use a gateway with a logger whose destination is not reachable, a server on a used port and a disabled driver. All problems must be in **Needs attention**. Start the destination, then the logger must recover.
+4. Compare the counters with `/metrics`.
+5. Stop the gateway while the page is open and start it again with the same `JWT_SECRET`. The page must show that the data is old, and then continue.
+6. Open the page of a GraphQL server whose `Schemas` need a driver without a connection. It must show that the gateway is starting.
+7. Check `AuthEnabled: false` and `DashboardEnabled: false`.
 
 ## Additional release checks
 

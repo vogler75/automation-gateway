@@ -1,5 +1,6 @@
 package at.rocworks.gateway.core.service
 
+import at.rocworks.gateway.core.dashboard.ComponentSources
 import io.vertx.core.Future
 import io.vertx.core.Promise
 import io.vertx.core.Vertx
@@ -26,7 +27,10 @@ class ComponentHandler internal constructor(
     ) {
         /** False when the component is disabled, also when this was done while the gateway is running */
         @Volatile var isActive = isEnabled()
-            internal set
+            internal set(value) {
+                if (field != value && deploymentId == null) deploymentSince = Instant.now()
+                field = value
+            }
 
         internal var deploymentId: String? = null // null if it is not running
         internal var isDeploymentPending = false // the start or stop has not ended
@@ -35,12 +39,29 @@ class ComponentHandler internal constructor(
 
         private val created = Instant.now()
 
+        /** Time of the last start or stop, also if the start has failed */
+        @Volatile internal var deploymentSince: Instant = created
+
+        /** Why the component could not be created or started, drivers and loggers that exist have their own errors */
+        @Volatile internal var startError: String? = null
+            private set
+        @Volatile internal var startErrorTime: Instant? = null
+            private set
+
+        internal fun startFailed(error: String) {
+            startErrorTime = Instant.now()
+            startError = SecretFilter(config).remove(error)
+        }
+
+        /** See [ComponentSources]. Kept, because many topics take a while to parse. */
+        internal val sources by lazy { ComponentSources.of(this) }
+
         val isReadinessCheck get() = config.getValue("ReadinessCheck") != false
 
         /** Null for servers. A driver or logger that could not be started is not connected. */
         fun getConnection(): ConnectionStatus.Snapshot? {
             if (group != Component.ComponentGroup.Driver && group != Component.ComponentGroup.Logger) return null
-            val status = component?.connectionStatus?.current ?: ConnectionStatus.Snapshot(ConnectionStatus.State.Stopped, created)
+            val status = component?.connectionStatus?.current ?: ConnectionStatus.Snapshot(ConnectionStatus.State.Stopped, created, startError, startErrorTime)
             return if (isActive && status.state == ConnectionStatus.State.Stopped) status.copy(state = ConnectionStatus.State.Disconnected) else status
         }
 
@@ -129,15 +150,22 @@ class ComponentHandler internal constructor(
         }
     }
 
+    private fun notSupported(record: ComponentRecord): Component? {
+        record.startFailed("This application does not support the type ${record.type}")
+        return null
+    }
+
     /** One component with a wrong configuration must not prevent the start of the others. */
     private fun createOrNull(record: ComponentRecord): Component? {
         fun failed(e: Throwable): Component? {
             val reason = SecretFilter(record.config).remove(e.toString())
             logger.severe("Component [${record.type}/${record.id}] can't be created, check its configuration: $reason")
+            record.startFailed("Can't be created, check the configuration: ${ConnectionStatus.textOf(e)}")
             return null
         }
         return try {
             factory(record.type, record.config)
+                ?: notSupported(record)
         } catch (e: Exception) {
             failed(e)
         } catch (e: LinkageError) { // a missing or incompatible library
@@ -192,7 +220,7 @@ class ComponentHandler internal constructor(
 
     fun createComponent(type: Component.ComponentType, config: JsonObject) {
         val record = createRecord(type, config) ?: return
-        if (record.isEnabled()) record.component = factory(type, config)
+        if (record.isEnabled()) record.component = factory(type, config) ?: notSupported(record)
         addRecord(record)
         deployRecord(record)
     }
@@ -268,6 +296,7 @@ class ComponentHandler internal constructor(
                 } else if (!isStopping) {
                     logger.severe("Failed to start component: " + result.cause())
                 }
+                if (result.failed()) record.startFailed(ConnectionStatus.textOf(result.cause()))
                 deploymentChanged(record, result.result())
                 if (result.succeeded()) adjustDeployment(record)
             }
@@ -288,6 +317,7 @@ class ComponentHandler internal constructor(
         synchronized(record) {
             record.deploymentId = deploymentId
             record.isDeploymentPending = false
+            record.deploymentSince = Instant.now()
         }
         if (isStopping && deploymentId == null) record.finalStop.tryComplete()
     }

@@ -12,11 +12,18 @@ Automation Gateway connects OPC UA servers, MQTT brokers and industrial controll
 - **Build a dashboard with GraphQL.** [Browse OPC UA nodes](doc/graphql.md), read values and quality codes, subscribe to changes over WebSocket and query stored history.
 - **Bring different systems into one view.** Expose selected values through the [integrated OPC UA server](doc/opcua.md) or map them to [BACnet/IP objects](doc/bacnet.md) for building automation.
 - **Forward and store changes.** Publish to [MQTT or Kafka](doc/logging.md), or write to [JDBC databases, InfluxDB, IoTDB, Neo4j, OpenSearch and Imply](doc/databases.md).
+- **See what the gateway does.** The [dashboard](doc/dashboard.md) shows connections, throughput, lost values and log messages in the browser.
 - **Write back to equipment.** When the driver and device support writes, clients can update a setpoint through the gateway. Review [access controls](doc/operations.md) before connecting writable equipment.
 
 ## Try it locally
 
 With JDK 21 installed, follow the [quickstart](doc/getting-started.md) to start the authenticated GraphQL API and check its health. You can run this first test without a PLC, broker or database.
+
+## Dashboard
+
+Every GraphQL server offers a web page on `/ui/`, for example `http://127.0.0.1:4000/ui/`. It is on by default and needs a login. The user is `admin` with the password from `ADMIN_PASSWORD`, or `changeme` if that is not set. See [Dashboard](doc/dashboard.md).
+
+![Overview page of the dashboard with connected components, values per second and the data flow.](images/Dashboard.png)
 
 ## Available connectors
 

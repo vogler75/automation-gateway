@@ -31,6 +31,10 @@
   }, {
     "pattern":"\\QMETA-INF/vertx/vertx-version.txt\\E"
   }, {
+    "pattern":"\\Qat/rocworks/gateway/version.properties\\E"
+  }, {
+    "pattern":"\\Qat/rocworks/gateway/dashboard/\\E.*"
+  }, {
     "pattern":"\\Qkafka/kafka-version.properties\\E"
   }, {
     "pattern":"\\Qlogging.properties\\E"

@@ -10,9 +10,12 @@ import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.mindrot.jbcrypt.BCrypt
 import java.nio.charset.StandardCharsets
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Logger
 import javax.crypto.SecretKey
 
@@ -29,13 +32,20 @@ import javax.crypto.SecretKey
 class AuthService(
     private val vertx: Vertx,
     private val secretKey: String,
-    private val tokenExpirationMinutes: Int = 15
+    private val tokenExpirationMinutes: Int = 15,
+    private val clock: Clock = Clock.systemUTC()
 ) {
+    companion object {
+        /** After this time the password is needed again */
+        val MAX_LOGIN_TIME: Duration = Duration.ofHours(12)
+        private const val LOGIN_TIME = "auth_time"
+    }
+
     private val logger = Logger.getLogger(javaClass.name)
     private val signingKey: SecretKey = Keys.hmacShaKeyFor(secretKey.toByteArray(StandardCharsets.UTF_8))
 
     // In-memory user store - In production, integrate with external identity provider
-    private val users = mutableMapOf<String, User>()
+    private val users = ConcurrentHashMap<String, User>()
 
     data class User(
         val username: String,
@@ -100,16 +110,31 @@ class AuthService(
     }
 
     /**
+     * Returns a new token for a user with a valid one. The time of the login stays the same,
+     * the roles are the current ones of the user.
+     */
+    fun refresh(context: UserContext): Future<AuthToken> {
+        return executeBlockingNonNull {
+            val user = users[context.username]
+                ?: throw AuthenticationException("User does not exist anymore")
+            if (!clock.instant().isBefore(context.loginTime.plus(MAX_LOGIN_TIME)))
+                throw AuthenticationException("The login is too old")
+            generateToken(user, context.loginTime)
+        }
+    }
+
+    /**
      * Generate JWT token for authenticated user.
      */
-    private fun generateToken(user: User): AuthToken {
-        val now = Instant.now()
+    private fun generateToken(user: User, loginTime: Instant = clock.instant()): AuthToken {
+        val now = clock.instant()
         val expiration = now.plus(tokenExpirationMinutes.toLong(), ChronoUnit.MINUTES)
 
         val token = Jwts.builder()
             .subject(user.username)
             .claim("roles", user.roles.toList())
             .claim("email", user.email)
+            .claim(LOGIN_TIME, loginTime.epochSecond)
             .issuedAt(Date.from(now))
             .expiration(Date.from(expiration))
             .signWith(signingKey)
@@ -131,6 +156,7 @@ class AuthService(
             try {
                 Jwts.parser()
                     .verifyWith(signingKey)
+                    .clock { Date.from(clock.instant()) }
                     .build()
                     .parseSignedClaims(token)
                     .payload
@@ -153,7 +179,9 @@ class AuthService(
         return UserContext(
             username = username,
             roles = roles,
-            email = email
+            email = email,
+            loginTime = (claims[LOGIN_TIME] as? Number)?.let { Instant.ofEpochSecond(it.toLong()) }
+                ?: claims.issuedAt?.toInstant() ?: Instant.EPOCH // a token of an older version
         )
     }
 
@@ -239,7 +267,8 @@ class AuthService(
 data class UserContext(
     val username: String,
     val roles: Set<String>,
-    val email: String?
+    val email: String?,
+    val loginTime: Instant
 ) {
     fun hasRole(role: String): Boolean = roles.contains(role)
 

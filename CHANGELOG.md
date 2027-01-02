@@ -2,6 +2,19 @@
 
 ## Next version
 
+### Dashboard in the browser
+
+Every GraphQL server now has a web page with the state of the gateway: connections, values per second, lost values, queues, the data flow and the log messages. Open `/ui/` on the port of the GraphQL server, for example `http://127.0.0.1:4000/ui/`. See [Dashboard](doc/dashboard.md).
+
+- **It is on by default.** `DashboardEnabled: false` on the GraphQL server removes it. The page can't change anything.
+- **Check the password.** The page needs the login of the GraphQL server. If `ADMIN_PASSWORD` is not set, the user `admin` has the password `changeme`. This was the case before, but with the page it is easier to find.
+- **Queries:** The data is also available [with GraphQL](doc/graphql.md#read-the-state-of-the-gateway): `Gateway`, `Components`, `ComponentHistory`, `GatewayHistory` and `Messages`.
+- **Login:** `POST /auth/refresh` returns a new token for a valid one, up to 12 hours after the login.
+
+### Errors at the start of a component are shown
+
+When a component can't be created or started, the reason is now in `LastError` of the query `Connections` and in the dashboard. An OPC UA server whose port is in use logs its address and port, before it stayed silent and never became ready. A GraphQL server without `Schemas` closes its port when it is stopped.
+
 ### Uploaded files are no longer stored
 
 The GraphQL server and the configuration service stored every uploaded file in the directory `file-uploads` of the working directory, also when the request had no valid login. They don't need files, so uploads are ignored now. Check this directory after the upgrade. The gateway does not use it, so you can delete it.

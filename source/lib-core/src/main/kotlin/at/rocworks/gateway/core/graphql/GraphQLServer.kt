@@ -3,6 +3,7 @@ package at.rocworks.gateway.core.graphql
 import at.rocworks.gateway.core.auth.AuthController
 import at.rocworks.gateway.core.auth.AuthService
 import at.rocworks.gateway.core.auth.JWTAuthHandler
+import at.rocworks.gateway.core.dashboard.Dashboard
 import at.rocworks.gateway.core.data.*
 import at.rocworks.gateway.core.service.Common
 import at.rocworks.gateway.core.service.Component
@@ -26,6 +27,7 @@ import io.vertx.core.*
 import io.vertx.core.eventbus.DeliveryOptions
 import io.vertx.core.eventbus.ReplyException
 import io.vertx.core.eventbus.ReplyFailure
+import io.vertx.core.http.HttpServer
 import io.vertx.core.http.HttpServerOptions
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
@@ -65,6 +67,9 @@ class GraphQLServer(config: JsonObject) : Component(config) {
     private val authEnabled: Boolean = config.getBoolean("AuthEnabled", true)
     private val timeFormatterISO = DateTimeFormatter.ISO_DATE_TIME
 
+    private lateinit var dashboard: Dashboard
+    @Volatile private var httpServer: HttpServer? = null
+
     init {
         logger.level = Level.parse(config.getString("LogLevel", "INFO"))
     }
@@ -83,6 +88,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     override fun start(startPromise: Promise<Void>) {
         super.start()
+        val dashboard = Dashboard(config, logger).also { dashboard = it }
+        startPromise.future().onSuccess { dashboard.start() }.onFailure { dashboard.stop() }
         fun build(schema: String, wiring: RuntimeWiring.Builder): GraphQL {
             val typeDefinitionRegistry = SchemaParser().parse(schema)
             val graphQLSchema = SchemaGenerator().makeExecutableSchema(typeDefinitionRegistry, wiring.build())
@@ -163,7 +170,10 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     override fun stop(stopPromise: Promise<Void>) {
         super.stop()
-        stopPromise.complete()
+        dashboard.stop()
+        // It was not started by the thread of this component, so Vert.x does not close it
+        val closed = httpServer?.close() ?: Future.succeededFuture()
+        closed.onComplete { stopPromise.complete() }
     }
 
     private fun fetchSchema(system: String, nodeIds: List<String>): Future<Boolean> {
@@ -419,7 +429,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
                 TypeRuntimeWiring.newTypeWiring("Value")
                     .dataFetcher("History", getValueHistory())
             )
-        return Pair(schema, runtimeWiring)
+        dashboard.queries.addFetchers(runtimeWiring)
+        return Pair(schema + dashboard.queries.schema, runtimeWiring)
     }
 
     /** Everything except the queries, their route is only protected here. */
@@ -471,6 +482,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
             }
         }
 
+        dashboard.addRoutes(router)
+
         // GraphQL endpoints with authentication
         if (authEnabled) {
             val authHandler = JWTAuthHandler(authService)
@@ -489,10 +502,12 @@ class GraphQLServer(config: JsonObject) : Component(config) {
     private fun listen(router: Router): Future<Void> {
         val httpServerOptions = HttpServerOptions()
             .setWebSocketSubProtocols(listOf("graphql-transport-ws"))
+            .setCompressionSupported(true) // the history of the dashboard can have some megabytes
         val httpServer = vertx.createHttpServer(httpServerOptions)
         val httpPort = config.getInteger("Port", 4000)
         val host = config.getString("Host", "0.0.0.0")
         return httpServer.requestHandler(router).listen(httpPort, host).map { server ->
+            this.httpServer = server
             logger.info("GraphQL server started on port ${server.actualPort()} (auth: $authEnabled)")
             null
         }

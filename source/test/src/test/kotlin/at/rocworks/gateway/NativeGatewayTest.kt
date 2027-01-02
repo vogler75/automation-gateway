@@ -213,6 +213,13 @@ class NativeGatewayTest {
                     val login = post("auth/login", JsonObject().put("username", "admin").put("password", password))
                     assertEquals(200, login.statusCode())
                     val token = JsonObject(login.body()).getString("access_token")
+                    val page = client.send(HttpRequest.newBuilder(URI("http://$host:$httpPort/ui/")).build(), HttpResponse.BodyHandlers.ofString())
+                    assertEquals(200, page.statusCode()) // its resources are in the executable
+                    val gateway = post("graphql", JsonObject().put("query", "{ Gateway { Version HeapUsed Threads } Components { Id } }"), token)
+                    JsonObject(gateway.body()).let {
+                        check(!it.containsKey("errors")) { gateway.body() }
+                        check(it.getJsonObject("data").getJsonObject("Gateway").getString("Version").first().isDigit()) { gateway.body() }
+                    }
                     val response = post("graphql", query, token)
                     assertEquals(200, response.statusCode())
                     val body = JsonObject(response.body())

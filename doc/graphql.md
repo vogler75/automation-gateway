@@ -1,10 +1,10 @@
 # Automation Gateway GraphQL API
 
-Configure `Servers.GraphQL` to expose the data API. The default listener is `0.0.0.0:4000`. Set `Host: "127.0.0.1"` to restrict access to the local machine. The HTTP and WebSocket endpoint is `/graphql`. Use a separate GraphQL client. The data server does not mount a GraphiQL web page.
+Configure `Servers.GraphQL` to expose the data API. The default listener is `0.0.0.0:4000`. Set `Host: "127.0.0.1"` to restrict access to the local machine. The HTTP and WebSocket endpoint is `/graphql`. Use a separate GraphQL client, the data server does not mount a GraphiQL web page. The [dashboard](dashboard.md) on `/ui/` shows the state of the gateway.
 
 ## Sign in and test a query
 
-Set `ADMIN_PASSWORD` and `JWT_SECRET` before startup as described in the [quickstart](getting-started.md). Use a random signing secret of at least 32 bytes. Without an explicit secret the server generates one at startup. `AuthEnabled` defaults to true. Disabling it removes the GraphQL authentication check while the authentication routes remain mounted.
+Set `ADMIN_PASSWORD` and `JWT_SECRET` before startup as described in the [quickstart](getting-started.md). Without `ADMIN_PASSWORD` the password of `admin` is `changeme`. Use a random signing secret of at least 32 bytes. Without an explicit secret the server generates one at startup. `AuthEnabled` defaults to true. Disabling it removes the GraphQL authentication check while the authentication routes remain mounted.
 
 In Bash with curl and jq, run this in a shell with the same `ADMIN_PASSWORD` as the gateway. Use loopback for this local HTTP example.
 
@@ -22,10 +22,12 @@ The response should be `{"data":{"__typename":"Query"}}`. Send other operations 
 | Route | Behavior |
 | --- | --- |
 | `POST /auth/login` | Accepts `username` and `password`. Returns `access_token`, `token_type`, `expires_in`, `username` and `roles`. Default lifetime is 900 seconds. |
+| `POST /auth/refresh` | Needs a valid Bearer token. Returns the same as the login with a new token and the current roles of the user. Returns 401 when the login is older than 12 hours or the user was removed. |
 | `GET /auth/me` | Returns the authenticated user's details. |
 | `POST /auth/logout` | Client must discard the token. Logout does not revoke a signed token. |
 | `POST /auth/users` | Admin creates a user with `username`, `password`, an array of `roles` and optional `email`. |
 | `DELETE /auth/users/{username}` | Admin removes an account. |
+| `GET /ui/` | Public files of the [dashboard](dashboard.md), its data needs the login. `/` leads there. `DashboardEnabled: false` removes both. |
 | `GET /healthz` | Public. Shows that the HTTP service works. |
 | `GET /ready` | Public. Returns 503 while a driver or logger is not connected, see [monitoring](operations.md#monitor-an-installation). |
 | `GET /metrics` | Public. Metrics for Prometheus. `MetricsEnabled: false` removes this route. |
@@ -147,6 +149,36 @@ query Problems {
 ```
 
 `State` is `Connected`, `Disconnected` or `Stopped`. `Since` is the time of the last change. `LastError` stays after a reconnect, compare `LastErrorTime` with `Since`. Passwords and tokens from the configuration are replaced with `***` in this text. The [configuration service](operations.md#configuration-administration) has the same information in the field `connection` of a component.
+
+## Read the state of the gateway
+
+The [dashboard](dashboard.md) uses these queries, and you can use them too. They need the same login as all others.
+
+```graphql
+query State {
+  Gateway { Version UptimeSeconds CpuCores HeapUsed HeapMax Threads }
+  Components {
+    Group Type Id Enabled State Since LastError Endpoint
+    Sources { Type Id }
+    ValuesIn ValuesOut ValuesLost QueueSize QueueCapacity QueueUnit
+  }
+  Messages(Level: "WARNING", Last: 20) { Time Level Type Id Message }
+}
+```
+
+| Query | Result |
+| --- | --- |
+| `Gateway` | Version, start time, CPU and memory of the process. `CpuCores` is the number of busy cores in the last 5 seconds. |
+| `Components` | All drivers, servers and loggers with the same counters as the [metrics](operations.md#metrics-for-prometheus). The state of a server is `Running`, `Failed` or `Stopped`. `Sources` are the drivers in the topics of a logger or server. It is null for drivers, and for servers that offer everything on demand. |
+| `ComponentHistory(Minutes, Type, Id)` | Samples of each component: values per second, lost values since the previous sample and the size of the queue |
+| `GatewayHistory(Minutes)` | The same for the whole gateway, with CPU and memory |
+| `Messages(Type, Id, Level, Last)` | Log messages, the newest first. `Level` is the minimum: `SEVERE`, `WARNING`, `INFO` or `FINE`. `Last` is 200 by default and at most 1000. |
+
+- All arguments are optional. `Minutes` is 15 by default and at most 60. There is one sample every 5 seconds.
+- A value that a component does not have or that is not known is null.
+- `Messages` has only what the gateway keeps in memory: about the last 1,000 messages of each component since the start. Messages below the `LogLevel` of a component do not exist.
+- Passwords and tokens from the configuration are replaced with `***`. `Endpoint` never contains user names, passwords or parameters.
+- With `DashboardEnabled: false` the histories are empty and `CpuCores` is null.
 
 ## Generate a typed OPC UA schema
 

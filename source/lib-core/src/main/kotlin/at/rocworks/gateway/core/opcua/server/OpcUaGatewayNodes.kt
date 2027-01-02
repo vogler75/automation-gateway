@@ -32,7 +32,7 @@ class OpcUaGatewayNodes(
     private val config: OpcUaServer,
     server: MiloOpcUaServer
 ) : ManagedNamespaceWithLifecycle(server, "urn:rocworks:automation-gateway:opcua:server") {
-    private val logger = ComponentLogger.getLogger(this::class.java.simpleName)
+    private val logger = ComponentLogger.getLogger(this::class.java.simpleName, config.getComponentId())
 
     private fun inverseReferenceTo(node: UaNode, targetNodeId: NodeId, typeId: NodeId) {
         node.addReference(

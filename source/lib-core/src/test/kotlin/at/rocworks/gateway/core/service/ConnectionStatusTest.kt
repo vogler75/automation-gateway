@@ -105,4 +105,27 @@ class ConnectionStatusTest {
         status.error("Connection refused, password e, http://u:e@host")
         assertEquals("Connection refused, password ***, http://***@host", status.current.lastError)
     }
+
+    @Test
+    fun `texts that are made to be slow are filtered fast and completely`() {
+        val filter = SecretFilter(JsonObject())
+        assertEquals("password=*** x", filter.hide("password={a b}}c} x"))
+        assertEquals("password=***", filter.hide("password={never closed, a b"))
+        assertEquals("a tcp://***@host b", filter.hide("a tcp://u:p@x/y@host b"))
+        assertEquals("jdbc:oracle:thin:***@host", filter.hide("jdbc:oracle:thin:u/p@host"))
+        assertEquals("http://host/a and x@y", filter.hide("http://host/a and x@y"))
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(5)) {
+            repeat(300) {
+                listOf("://".repeat(1330), "a://x@" + "://".repeat(1330), "pwd={" + "a".repeat(3900), "pwd={" + "}}".repeat(1950), "pwd={ ".repeat(660)).forEach(filter::hide)
+            }
+        }
+    }
+
+    @Test
+    fun `the filter for messages keeps the length and the lines`() {
+        val filter = SecretFilter(JsonObject().put("Password", "top-secret"))
+        val text = "x".repeat(1000) + "\n  at top-secret\n"
+        assertEquals(text.replace("top-secret", "***"), filter.hide(text))
+        assertEquals("x".repeat(300) + "...", filter.remove(text))
+    }
 }

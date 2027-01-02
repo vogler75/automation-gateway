@@ -3,7 +3,9 @@
     "includes": [
       {"pattern":"\\QMETA-INF/services/io.vertx.core.spi.JsonFactory\\E"},
       {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Serializer\\E"},
-      {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Deserializer\\E"}
+      {"pattern":"\\QMETA-INF/services/io.jsonwebtoken.io.Deserializer\\E"},
+      {"pattern":"\\Qat/rocworks/gateway/version.properties\\E"},
+      {"pattern":"\\Qat/rocworks/gateway/dashboard/\\E.*"}
     ]
   },
   "bundles": [

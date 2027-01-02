@@ -1,6 +1,7 @@
 package at.rocworks.gateway.core.service
 
 import java.util.LinkedList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.logging.Filter
 import java.util.logging.Handler
@@ -15,7 +16,7 @@ class ComponentLogger(private val className: String, private val id: String) : H
         private const val MAX_START = 3000
         private const val MAX_END = 1000
 
-        private val loggers = mutableMapOf<String, ComponentLogger>()
+        private val loggers = ConcurrentHashMap<String, ComponentLogger>()
 
         private fun getId(className: String, id: String="") = "$className"+(if (id.isNotEmpty()) "/$id" else "")
 
@@ -42,6 +43,10 @@ class ComponentLogger(private val className: String, private val id: String) : H
         fun getMessages(className: String, id: String, last: Int): List<LogRecord> {
             return loggers[getId(className, id)]?.getMessages(last) ?: listOf()
         }
+
+        /** The messages of all classes that log with this id, not sorted. */
+        fun getMessages(id: String, isClass: (String) -> Boolean): List<LogRecord> =
+            loggers.values.filter { it.id == id && isClass(it.className) }.flatMap { it.getMessages(0) }
     }
 
     init {

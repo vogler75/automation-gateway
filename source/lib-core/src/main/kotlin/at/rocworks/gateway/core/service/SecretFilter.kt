@@ -13,7 +13,9 @@ class SecretFilter(config: JsonObject) {
         private val SECRET_NAME = Regex("$NAMES|jaas", RegexOption.IGNORE_CASE)
         private const val SHORT_LENGTH = 4
         private val USER_INFO = Regex("""(://|jdbc:oracle:\w+:)(\S+)@""") // up to the last @, passwords can contain / and @
-        private val ASSIGNMENT = Regex("""((?:$NAMES)["']?\s*[=:]\s*)("[^"]*"|'[^']*'|\{(?:[^}]|}})*}|[^\s&;,]+)""", RegexOption.IGNORE_CASE)
+        private val ASSIGNMENT = Regex("""((?:$NAMES)["']?\s*[=:]\s*)("[^"]*"|'[^']*'|\{[^}]*+(?:}}[^}]*+)*+}?|[^\s&;,]+)""", RegexOption.IGNORE_CASE)
+        private val USER_INFO_START = Regex("""://|jdbc:oracle:\w+:""")
+        private val WORD = Regex("""\S+""")
     }
 
     private val secrets: List<String> = ArrayList<String>()
@@ -56,11 +58,21 @@ class SecretFilter(config: JsonObject) {
         }
     }
 
+    /** The same result as with [USER_INFO], but fast for every text. Clients can send texts that are made to be slow. */
+    private fun hideUserInfo(word: String): String {
+        val end = word.lastIndexOf('@')
+        val start = (if (end < 0) null else USER_INFO_START.find(word))?.let { it.range.last + 1 } ?: return word
+        return if (start < end) word.take(start) + HIDDEN + word.substring(end) else word
+    }
+
+    /** Keeps the length and the line breaks of the text. */
+    fun hide(text: String): String = patterns.fold(text) { result, secret -> result.replace(secret, HIDDEN) }
+        .replace(WORD) { hideUserInfo(it.value) }
+        .replace(ASSIGNMENT) { it.groupValues[1] + HIDDEN }
+
+    /** For short error texts in one line. */
     fun remove(text: String): String {
-        val visible = patterns.fold(text) { result, secret -> result.replace(secret, HIDDEN) }
-            .replace(USER_INFO) { it.groupValues[1] + HIDDEN + "@" }
-            .replace(ASSIGNMENT) { it.groupValues[1] + HIDDEN }
-            .replace(Regex("\\s+"), " ").trim()
+        val visible = hide(text).replace(Regex("\\s+"), " ").trim()
         return if (visible.length <= MAX_LENGTH) visible else visible.take(MAX_LENGTH) + "..."
     }
 }

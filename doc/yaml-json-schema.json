@@ -422,6 +422,7 @@
                 "LogLevel": {
                     "$ref": "#/definitions/LogLevel"
                 },
+                "DashboardEnabled": { "type": "boolean", "default": true, "description": "Offer the web page with the state of the gateway on /ui/" },
                 "MetricsEnabled": { "type": "boolean", "default": true, "description": "Offer metrics for Prometheus on /metrics" },
                 "LastValueEnabled": { "type": "boolean", "default": true, "description": "Send the last known value to new subscribers" },
                 "AuthEnabled": { "type": "boolean", "default": true },

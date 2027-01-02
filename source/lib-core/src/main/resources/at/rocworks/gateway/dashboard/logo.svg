@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 42" fill="none">
+  <title>Automation Gateway</title>
+  <rect x="2" y="2" width="38" height="38" rx="11" fill="#66e5c4"/>
+  <path stroke="#0b2933" stroke-width="3" stroke-linecap="round" d="M9 12c6 0 5 9 12 9M9 30c6 0 5-9 12-9M9 21h24"/>
+  <circle cx="21" cy="21" r="6" fill="#0b2933"/>
+  <circle cx="21" cy="21" r="2.2" fill="#ecfff9"/>
+  <path stroke="#0b2933" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m29 16 5 5-5 5"/>
+</svg>

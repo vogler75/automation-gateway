@@ -22,7 +22,7 @@ For example, setting `GATEWAY_CONFIG=plant` selects `plant.json` even if `plant.
 | --- | --- |
 | `GATEWAY_CONFIG_RETRY` | Positive integer seconds between missing-file checks. Default 0 stops the gateway. A parse error still requires correction. |
 | `GATEWAY_SECURITY_DIRECTORY` | Parent of the `security` directory. Defaults to the working directory. |
-| `ADMIN_PASSWORD` | Initial password for the data API account `admin`. Set before startup. |
+| `ADMIN_PASSWORD` | Initial password of the account `admin` for the data API and the [dashboard](dashboard.md). Set before startup, the default is `changeme`. |
 | `JWT_SECRET` | Signing secret for the data API. Overrides `Servers.GraphQL[].JWTSecret`. |
 | `GATEWAY_CONFIG_HTTP` | Positive port enables the file upload service. Off by default. |
 | `GATEWAY_CONFIG_PORT` | A parseable integer enables a separate configuration GraphQL listener. Leave unset to disable. |

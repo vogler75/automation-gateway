@@ -1,6 +1,15 @@
 # Release notes
 
-## Next version
+## 1.40
+
+### Check before upgrading
+
+These changes can need an action from you:
+
+- **Dashboard:** Every GraphQL server now has a [web page](#dashboard-in-the-browser), which is on by default. Set `ADMIN_PASSWORD`, otherwise the password is `changeme`.
+- **Configuration API and upload page:** They [need `ADMIN_PASSWORD` and only listen on 127.0.0.1](#configuration-api-and-upload-page-are-protected). Before, they had no working login.
+- **Duplicates:** Components of the same type with the same `Id`, and MQTT or GraphQL servers with the same `Port`, [are no longer all started](#components-can-be-changed-while-the-gateway-is-running).
+- **Old files:** Check the directory [`file-uploads`](#uploaded-files-are-no-longer-stored), and who can read log files with [passwords of refused MQTT logins](#passwords-of-refused-mqtt-logins-are-no-longer-logged) or of the Neo4j logger.
 
 ### Dashboard in the browser
 

@@ -4,7 +4,7 @@ This page describes what the automated tests cover, how to run them, how to writ
 
 | Kind of test | Command in `source/` | What it uses | Duration |
 | --- | --- | --- | --- |
-| [Regular tests](#regular-tests), 497 in version 1.39 | `./gradlew test` or `build` | Simulated devices, servers and brokers in the test process | About 7 minutes for the full build |
+| [Regular tests](#regular-tests), 644 in version 1.40 | `./gradlew test` or `build` | Simulated devices, servers and brokers in the test process | About 7 minutes for the full build |
 | [Native tests](#native-integration-suite), 9 | `./gradlew :test:nativeTest` | The finished native executables with local services | About 1 minute, plus the native builds |
 | [Checks by hand](#checks-with-real-servers) | See below | Real databases, brokers and devices | Depends on the destination |
 

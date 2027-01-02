@@ -10,6 +10,10 @@ The GraphQL server and the configuration service stored every uploaded file in t
 
 The MQTT server wrote the password of a refused login into the log, which can be a real one with a typing error. Now only the user name is logged. Check who can read existing log files. The client now gets an answer and the connection is closed, before it was left waiting.
 
+### One wrong component does not stop the others
+
+A wrong setting of one component, for example a text as `Port`, prevented the start of all components after it. Now the log names the component and the reason, and the others start. A driver or logger that can't be created is `Disconnected`, so `/ready` returns 503.
+
 ## 1.39
 
 ### Check before upgrading

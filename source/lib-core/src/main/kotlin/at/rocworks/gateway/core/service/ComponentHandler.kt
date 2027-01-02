@@ -108,9 +108,13 @@ class ComponentHandler internal constructor(
                                 logger.severe("Unknown component type [$name]!")
                                 Component.ComponentType.None
                             }
-                            createRecord(componentType, config)?.let {
-                                records.add(it)
-                                addRecord(it)
+                            try {
+                                createRecord(componentType, config)?.let {
+                                    records.add(it)
+                                    addRecord(it)
+                                }
+                            } catch (e: Exception) {
+                                logger.severe("Invalid configuration of a component [$name]: $e")
                             }
                         }
                 }
@@ -120,8 +124,24 @@ class ComponentHandler internal constructor(
         if (shutdown?.isRunning == true) isStopping = true
         for (record in records) {
             if (isStopping) break
-            if (record.isEnabled()) record.component = factory(record.type, record.config)
+            if (record.isEnabled()) record.component = createOrNull(record)
             deployRecord(record)
+        }
+    }
+
+    /** One component with a wrong configuration must not prevent the start of the others. */
+    private fun createOrNull(record: ComponentRecord): Component? {
+        fun failed(e: Throwable): Component? {
+            val reason = SecretFilter(record.config).remove(e.toString())
+            logger.severe("Component [${record.type}/${record.id}] can't be created, check its configuration: $reason")
+            return null
+        }
+        return try {
+            factory(record.type, record.config)
+        } catch (e: Exception) {
+            failed(e)
+        } catch (e: LinkageError) { // a missing or incompatible library
+            failed(e)
         }
     }
 

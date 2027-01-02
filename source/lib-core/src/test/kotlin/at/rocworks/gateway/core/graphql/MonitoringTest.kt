@@ -276,6 +276,34 @@ class MonitoringTest {
     }
 
     @Test
+    fun `a component with a wrong configuration does not prevent the start of the others`() {
+        source.start()
+        target.start()
+        start(driverOptions = JsonObject().put("Port", "abc"))
+        waitForReady(missingDriver)
+        waitFor("logger") { loggerSample("connected") == 1.0 }
+    }
+
+    @Test
+    fun `a wrong type of Enabled only affects its component`() {
+        target.start()
+        start(driverOptions = JsonObject().put("Enabled", "maybe"))
+        waitForReady()
+        assertEquals(setOf("api", logger), handler.getComponents().map { it.id }.toSet())
+    }
+
+    @Test
+    fun `a missing library only affects its component`() {
+        val created = mutableListOf<String>()
+        val config = JsonObject().put("Drivers", JsonObject().put("Mqtt", JsonArray().add(JsonObject().put("Id", "a")).add(JsonObject().put("Id", "b"))))
+        handler = ComponentHandler(vertx, config) { _, options ->
+            created.add(options.getString("Id"))
+            throw NoClassDefFoundError("x")
+        }
+        assertEquals(listOf("a", "b"), created)
+    }
+
+    @Test
     fun `uploaded files are not stored`() {
         target.start()
         source.start()

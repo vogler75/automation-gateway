@@ -28,7 +28,7 @@ class AuthController(
      */
     fun mount(router: Router) {
         // Enable body parsing for POST requests
-        router.route("/auth/*").handler(BodyHandler.create())
+        router.route("/auth/*").handler(BodyHandler.create(false))
 
         // Public endpoints
         router.post("/auth/login").handler(this::handleLogin)

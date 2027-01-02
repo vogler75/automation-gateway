@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
@@ -272,6 +273,25 @@ class MonitoringTest {
         handler.createComponent(ComponentType.KafkaLogger, JsonObject().put("Id", id)) // not known to the default factory
         waitForReady("KafkaLogger/$id Disconnected")
         assertEquals(0.0, samples()["gateway_component_connected" + labels("KafkaLogger", id)])
+    }
+
+    @Test
+    fun `uploaded files are not stored`() {
+        target.start()
+        source.start()
+        start(auth = true)
+        waitForReady()
+        val directory = File("file-uploads")
+        fun files() = directory.list()?.toSet() ?: emptySet()
+        val before = files()
+        val body = "--x\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--x--\r\n"
+        listOf("$httpPort/graphql", "$httpPort/auth/login", "$httpPort/healthz", "$configPort/graphql", "$configPort/admin/api").forEach {
+            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$it")).header("Content-Type", "multipart/form-data; boundary=x")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build()
+            val status = http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()
+            assertTrue(status >= 400) { "$it $status" }
+        }
+        assertEquals(before, files())
     }
 
     @Test

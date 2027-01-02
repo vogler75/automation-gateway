@@ -64,7 +64,7 @@ class ConfigServer(private val componentHandler: ComponentHandler, private val p
 
     private fun startGraphQLServer(graphql: GraphQL) {
         val router = Router.router(vertx)
-        router.route().handler(BodyHandler.create())
+        router.route().handler(BodyHandler.create(false))
 
         val pathWithCors = "/admin/api"
         val pathWithoutCors = "/graphql" // needed for access with tools like Altair-GraphQL-Client origin [electron://altair]

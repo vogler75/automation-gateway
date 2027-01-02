@@ -1,5 +1,11 @@
 # Release notes
 
+## Next version
+
+### Uploaded files are no longer stored
+
+The GraphQL server and the configuration service stored every uploaded file in the directory `file-uploads` of the working directory, also when the request had no valid login. They don't need files, so uploads are ignored now. Check this directory after the upgrade. The gateway does not use it, so you can delete it.
+
 ## 1.39
 
 ### Check before upgrading

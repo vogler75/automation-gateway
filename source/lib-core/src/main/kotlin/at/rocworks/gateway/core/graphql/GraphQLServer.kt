@@ -424,7 +424,8 @@ class GraphQLServer(config: JsonObject) : Component(config) {
 
     /** Everything except the queries, their route is only protected here. */
     private fun addPublicRoutes(router: Router) {
-        router.route().handler(BodyHandler.create())
+        // Without file uploads, they would be stored before the login is checked
+        router.route().handler(BodyHandler.create(false))
 
         // Initialize authentication
         val jwtSecret = System.getenv("JWT_SECRET")
